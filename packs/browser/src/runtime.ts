@@ -39,7 +39,7 @@ import { existsSync, type FSWatcher, watch } from "node:fs";
 import { join } from "node:path";
 import { type ConnectionObservations, isPublicSite, siteHost } from "./connection.js";
 import { checkNewProfile, cleanAvatar, isProfileColour, matchProfiles, PROFILE_COLOURS, type ResolvedProfileMeta, resolveProfileMeta } from "./profile-meta.js";
-import { DEFAULT_PROFILE, profileSlug, RELAY_PROFILE } from "./profile-name.js";
+import { profileSlug, RELAY_PROFILE } from "./profile-name.js";
 import { buildProfileList, type HoldFact } from "./profile-list.js";
 import { probeFor, readProbe, SETTLE_MS, type SiteProbe, type ProbeVerdict } from "./probes.js";
 import type {
@@ -50,8 +50,6 @@ import type {
 	ControlMode,
 	NewProfileRequest,
 	ProfileListing,
-	ProfileConsent,
-	ArtifactoryLoopPrincipal,
 	EffectGuard,
 	LeaveOutcome,
 	OpenBrowserListing,
@@ -105,18 +103,12 @@ import type { EngineDriver, EngineState, EvalOutcome, LiveFrame, PageReader, Pas
 import { AnnotationFiles } from "./annotation-file.js";
 import { clampRegion, MAX_FRAME_BYTES } from "./image.js";
 import { type AdmittedInput, admitInput } from "./input.js";
-import { PublishApprovals } from "./publish-approval.js";
 import { type Publication, cancel, confirm, isPending, prepare, publishRecord, requirePending, validateMode, validateRecipe, waitSettled } from "./publish.js";
 import { blockedReason, DEFAULT_READ_CHARS, MAX_READ_CHARS, READ_TIMEOUT_MS, readPolicy, TIMEOUT_REASON } from "./read.js";
 import { ActionNotDispatched, fail, MAX_PROFILES, ProfileStore, validateProfile } from "./store.js";
 import { type RunningWorker, releaseSpare, startWorker } from "./task.js";
 import { createGuardedTaskEndpoint } from "./task-authority.js";
 import type { CodeLifetime, CodeSeam, EndListener, EndWhy } from "./code/host/runtime-port.js";
-/** Stable authority identity excludes mutable human-facing label. */
-function samePrincipal(a: ProfileConsent["subject"], b: ProfileConsent["subject"]): boolean {
-	return a === b || (a !== undefined && b !== undefined && a.id === b.id && a.workspaceId === b.workspaceId && a.origin === b.origin);
-}
-
 // ---------------------------------------------------------------------------
 // Bounds. Every unbounded thing in a long-lived runtime is a leak or a weapon.
 // ---------------------------------------------------------------------------
@@ -357,7 +349,6 @@ interface Entry {
 
 export class BrowserRuntime implements BrowserRuntimePort {
 	private readonly store: ProfileStore;
-	private readonly publishApprovals: PublishApprovals;
 	private readonly annotationFiles: AnnotationFiles;
 	/** The key every profile's saved passwords are sealed under: one file in the root, beside `profiles/` (credentials.ts). */
 	private readonly credentialKey: CredentialKey;
@@ -395,11 +386,6 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	private disposed = false;
 	/** The opener of a saved profile whose browser is still launching, so the same chat opening it twice gets one browser. */
 	private readonly openers = new Map<string, BrowserOpener>();
-	/** Only a newly claimed model profile may join its same-chat initial launch before consent exists. */
-	private readonly openingCreations = new Set<string>();
-	/** Chat-local choices and pending requests, never a source of stable identity. */
-	private readonly profilePermissions = new Map<string, Map<string, { status: "pending" | "granted"; expiresAt: number; principal?: ArtifactoryLoopPrincipal }>>();
-	private readonly profilePrincipals = new Map<string, ArtifactoryLoopPrincipal>();
 	/** The last passive observation per profile and site, so a page that reloads does not rewrite the same fact. */
 	private readonly lastNoted = new Map<string, { key: string; at: number }>();
 	private readonly connectionListeners = new Set<() => void>();
@@ -431,7 +417,6 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		this.store = new ProfileStore(options.rootDir);
 		this.annotationFiles = new AnnotationFiles(join(this.store.rootDir, "annotations"));
 		this.credentialKey = new CredentialKey(this.store.rootDir);
-		this.publishApprovals = new PublishApprovals(join(this.store.rootDir, "publish-approvals"));
 		// Only what a dead server abandoned: a live server's throwaway browsers are never touched.
 		this.store.sweepEphemeral();
 	}
@@ -480,11 +465,9 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		// The relay is the human's own Chrome: there is nothing to make throwaway,
 		// so no profile means the one it has.
 		const profile = named ?? (engine === "chrome-relay" && !attachedElsewhere ? RELAY_PROFILE : null);
-		if (code !== undefined && profile !== null && profile !== RELAY_PROFILE) fail("code_profile_refused", "browser_run cannot use a saved profile; use ordinary browser tools after the person approves access.");
-		if (profile !== null && profile !== RELAY_PROFILE && opener.caller !== "app") {
-			if (opener.caller !== "model" || opener.session === undefined) fail("profile_consent_required", "Saved profiles require an authenticated host-stamped model session and human approval.");
-			const ownCreation = this.openingCreations.has(profile) && this.openers.get(profile)?.session === opener.session;
-			if (this.store.exists(profile) && !ownCreation) this.requireProfileName(profile, opener.session);
+		if (code !== undefined && profile !== null && profile !== RELAY_PROFILE) fail("code_profile_refused", "browser_run cannot use a saved profile; use profileTool or the ordinary browser tools.");
+		if (profile !== null && profile !== RELAY_PROFILE && opener.caller !== "app" && (opener.caller !== "model" || opener.session === undefined)) {
+			fail("session_required", "Saved profiles require a host-stamped model session.");
 		}
 
 		// The relay is ONE already-running Chrome with ONE cookie jar, chosen by
@@ -533,37 +516,19 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			await this.makeRoom(opener.session);
 		}
 		assertEngineAvailable(engine);
-		// The person's own `default` is never made by a model: it goes through the same approval as any existing profile, even before its folder exists.
-		const createdForChat = profile !== null && profile !== RELAY_PROFILE && profile !== DEFAULT_PROFILE && opener.caller === "model" && this.store.claimNewProfile(profile);
-		if (createdForChat && profile !== null) this.openingCreations.add(profile);
-		if (profile !== null && profile !== RELAY_PROFILE && opener.caller === "model" && !createdForChat) this.requireProfileName(profile, opener.session);
 
 		// A throwaway browser has no name to guard; its slot only counts against the bound. `:` is not a slug character.
 		const slot = profile ?? `ephemeral:${randomBytes(8).toString("hex")}`;
 		const started = this.launch(profile, engine, viewport, opener, code, attach)
 			.then(async (entry) => {
 				try {
-					const authorize: EffectGuard = Object.assign(() => guard?.(), { assertCurrent: () => {
-						guard?.assertCurrent();
-						if (this.disposed) fail("disposed", "runtime has been disposed");
-						// Only this launch may inspect its new profile before its creator grant exists.
-						if (!createdForChat) this.requireProfileAccess(entry.browserId, opener.caller, opener.session);
-					} });
-					const state = await this.state(entry.browserId, authorize);
+					const state = await this.state(entry.browserId, guard);
 					if (guard !== undefined) await guard();
 					guard?.assertCurrent();
-					// Final local authority and commit share one synchronous continuation.
 					if (this.disposed) fail("disposed", "runtime has been disposed");
-					if (!createdForChat) this.requireProfileAccess(entry.browserId, opener.caller, opener.session);
 					if (entry.closed || this.byId.get(entry.browserId) !== entry) this.refuseGone(entry.browserId);
 					const completed = { entry, state: entry.notice === undefined ? state : { ...state, notice: entry.notice } };
 					delete entry.notice;
-					// No further authority-dependent work may fail after granting the creator.
-					if (createdForChat && profile !== null && opener.session) {
-						const permissions = this.profilePermissions.get(opener.session) ?? new Map<string, { status: "pending" | "granted"; expiresAt: number; principal?: ArtifactoryLoopPrincipal }>();
-						permissions.set(profile, { status: "granted", expiresAt: Number.POSITIVE_INFINITY, principal: this.profilePrincipals.get(opener.session) });
-						this.profilePermissions.set(opener.session, permissions);
-					}
 					return completed;
 				} catch (error) {
 					// Revoked authority must not prevent rollback of the entry this launch owns.
@@ -579,7 +544,6 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			.finally(() => {
 				this.opening.delete(slot);
 				this.openers.delete(slot);
-				if (profile !== null) this.openingCreations.delete(profile);
 			});
 		this.opening.set(slot, started);
 		this.openers.set(slot, opener);
@@ -754,8 +718,6 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	async dispose(): Promise<void> {
 		this.disposed = true;
 		this.connectionListeners.clear();
-		this.profilePermissions.clear();
-		this.profilePrincipals.clear();
 		this.profileWatcher?.close();
 		this.profileWatcher = undefined;
 		// The spare task worker waiting for the next task belongs to no browser: it goes with the runtime.
@@ -1294,37 +1256,10 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		return this.require(browserId).annotations.save(json);
 	}
 
-	/** This method receives only the result of the server's authenticated host read, never model-supplied metadata. */
-	setProfilePrincipal(sessionId: string, principal: ArtifactoryLoopPrincipal | undefined): void {
-		if (principal === undefined) this.profilePrincipals.delete(sessionId);
-		else this.profilePrincipals.set(sessionId, principal);
-		const permissions = this.profilePermissions.get(sessionId);
-		for (const [profile, permission] of permissions ?? []) {
-			if (!samePrincipal(permission.principal, principal)) permissions!.delete(profile);
-		}
-	}
-
 	async endProfileSession(sessionId: string): Promise<void> {
-		this.profilePermissions.delete(sessionId);
-		this.profilePrincipals.delete(sessionId);
 		for (const entry of this.byId.values()) {
 			if (entry.worker && entry.taskSession === sessionId) await this.stopTask(entry);
 		}
-	}
-
-	private requireProfileName(profile: string, session: string | undefined): void {
-		if (session === undefined) fail("profile_consent_required", `Ask the person to approve access to profile "${profile}" in Browser profiles. A host-stamped session is required.`);
-		const permissions = this.profilePermissions.get(session);
-		const principal = this.profilePrincipals.get(session);
-		const standing = permissions?.get(profile);
-		if (standing?.status === "granted" && samePrincipal(standing.principal, principal)) return;
-		if (principal && this.store.hasLoopConsent(principal, profile)) return;
-		const pending = permissions ?? new Map<string, { status: "pending" | "granted"; expiresAt: number; principal?: ArtifactoryLoopPrincipal }>();
-		this.profilePermissions.set(session, pending);
-		const current = pending.get(profile);
-		if (current?.status !== "pending" || current.expiresAt <= Date.now() || !samePrincipal(current.principal, principal))
-			pending.set(profile, { status: "pending", expiresAt: Date.now() + 10 * 60_000, principal });
-		fail("profile_consent_required", `Ask the person to approve access to profile "${profile}" in the Browser profile menu. Access is currently blocked; actions dispatched before revocation may already have occurred.`);
 	}
 
 	needsProfileAuthority(browserId: string): boolean {
@@ -1342,8 +1277,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		}
 		if (entry.closed && !allowClosed) this.refuseGone(browserId);
 		if (caller === "app" || entry.profile === null || entry.profile === RELAY_PROFILE) return;
-		if (caller !== "model" || session === undefined) fail("profile_consent_required", "A host-stamped model session is required for saved-profile access.");
-		this.requireProfileName(entry.profile, session);
+		if (caller !== "model" || session === undefined) fail("session_required", "A host-stamped model session is required for saved-profile access.");
 	}
 
 	requireSavedProfileAccess(browserId: string, caller?: ToolCaller, session?: string, allowClosed = false): void {
@@ -1351,65 +1285,6 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		if (entry === undefined || (entry.closed && !allowClosed)) this.refuseGone(browserId);
 		if (entry.profile === null || entry.profile === RELAY_PROFILE) fail("profile_required", "This ordinary operation requires a saved profile.");
 		this.requireProfileAccess(browserId, caller, session, allowClosed);
-	}
-
-	profileConsents(session?: string): ProfileConsent[] {
-		if (session === undefined) return [];
-		const permissions = this.profilePermissions.get(session);
-		const principal = this.profilePrincipals.get(session);
-		if (!permissions && !principal) return [];
-		const now = Date.now();
-		const subject = principal === undefined ? {} : { subject: { workspaceId: principal.workspaceId, id: principal.id, origin: principal.origin } };
-		const listed = buildProfileList(this.store, slug => this.holdFact(slug, session), now);
-		// A request can name a profile whose folder does not exist yet (the person's own `default` on a fresh install); the person must still see it to decide it.
-		const onDisk = new Set(listed.map(profile => profile.name));
-		const awaiting = [...(permissions?.entries() ?? [])]
-			.filter(([name, permission]) => permission.status === "pending" && !onDisk.has(name))
-			.map(([name]) => ({ name, label: name === DEFAULT_PROFILE ? "Default" : name, sites: [] }));
-		return [...listed, ...awaiting].flatMap(profile => {
-			const rows: ProfileConsent[] = [];
-			const permission = permissions?.get(profile.name);
-			if (permission?.status === "pending" && (permission.expiresAt <= now || !samePrincipal(permission.principal, principal))) permissions?.delete(profile.name);
-			else if (permission?.status === "granted") rows.push({ name: profile.name, label: profile.label, sites: profile.sites, status: "granted", scope: "chat", ...subject });
-			else if (permission?.status === "pending") rows.push({ name: profile.name, label: profile.label, sites: profile.sites, status: "pending", scope: principal ? "loop" : "chat", expiresAt: permission.expiresAt, ...(principal ? { loopLabel: principal.label || principal.id } : {}), ...subject });
-			if (principal && this.store.hasLoopConsent(principal, profile.name)) rows.push({ name: profile.name, label: profile.label, sites: profile.sites, status: "granted", scope: "loop", loopLabel: principal.label || principal.id, ...subject });
-			return rows;
-		});
-	}
-
-	async decideProfileConsent(name: string, decision: "allow" | "deny" | "revoke", caller?: ToolCaller, session?: string, scope: "chat" | "loop" = "chat", expectedSubject?: ProfileConsent["subject"]): Promise<void> {
-		if (caller !== "app" || session === undefined) fail("human_only", "Only the person in the Browser View can decide profile access.");
-		if (scope !== "chat" && scope !== "loop") fail("bad_scope", "Unknown consent scope.");
-		const principal = this.profilePrincipals.get(session);
-		if (!samePrincipal(expectedSubject, principal)) fail("consent_missing", "The verified subject changed since this decision was shown. Refresh the Browser profile menu.");
-		const profile = this.resolveProfile(name, "chromium");
-		const permissions = this.profilePermissions.get(session);
-		let current = permissions?.get(profile);
-		if (current?.status === "pending" && !samePrincipal(current.principal, principal)) {
-			permissions?.delete(profile);
-			current = undefined;
-		}
-		if (decision === "allow") {
-			if (current?.status !== "pending" || current.expiresAt <= Date.now()) fail("consent_missing", "The request expired. Ask the agent to request this profile again.");
-			if (scope === "loop") {
-				if (!principal || !samePrincipal(current.principal, principal)) fail("consent_missing", "The Loop requesting this profile is no longer verified.");
-				this.store.setLoopConsent(principal, profile, true);
-				permissions!.delete(profile);
-			} else permissions!.set(profile, { status: "granted", expiresAt: Number.POSITIVE_INFINITY, principal });
-		} else if (decision === "deny") {
-			if (current?.status !== "pending" || current.expiresAt <= Date.now()) fail("consent_missing", "There is no live pending request for this profile.");
-			permissions!.delete(profile);
-		} else {
-			if (scope === "loop") {
-				if (!principal || !this.store.hasLoopConsent(principal, profile)) fail("consent_missing", "There is no Loop grant to revoke.");
-				this.store.setLoopConsent(principal, profile, false);
-			} else {
-				if (current?.status !== "granted") fail("consent_missing", "There is no chat grant to revoke.");
-				permissions!.delete(profile);
-			}
-			const entry = this.byProfile.get(profile);
-			if (entry?.worker && (entry.taskSession === session || (scope === "loop" && entry.taskSession !== undefined && samePrincipal(this.profilePrincipals.get(entry.taskSession), principal)))) await this.stopTask(entry);
-		}
 	}
 
 	async profileList(asker?: string): Promise<ProfileListing[]> {
@@ -2111,7 +1986,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			guard?.assertCurrent();
 			if (caller === "model" && entry.profile !== null && entry.profile !== RELAY_PROFILE) {
 				const authorize = workerGuard ?? guard;
-				if (authorize === undefined) fail("profile_consent_required", "Saved-profile tasks require current host authority.");
+				if (authorize === undefined) fail("host_authority_required", "Saved-profile tasks require current host authority.");
 				endpoint = await createGuardedTaskEndpoint(entry.driver.cdpEndpoint(), authorize);
 				await authorize();
 				authorize.assertCurrent();
@@ -2234,9 +2109,6 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			entry.starting = "post";
 			let outcome: PublishCheck | Publication;
 			try {
-				// A post the user did not approve is refused before the page is opened: the model cannot even show the human text nobody approved.
-				// Inside the `starting` window, so the wheel cannot be taken while the approval is looked up.
-				if (selected === "post") await this.publishApprovals.require({ origin: valid.origin, profile, ...(preset === undefined ? {} : { preset: preset.name }), values: valid.fields.map((field) => field.value) }, "park");
 				if (guard !== undefined) await guard();
 				guard?.assertCurrent();
 				outcome = await prepare(entry.driver, profile, valid, selected, guard);
@@ -2270,20 +2142,9 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			if (entry.task?.status === "running") {
 				fail("task_running", "a browser_task owns this page; wait for it or cancel it");
 			}
-			// The approval covers what the record holds NOW (the values the page read back, the origin, the profile and the preset), and
-			// spending it is the lock: it happens before the click, for the View's Post too, so a post the human pressed cannot be posted again by the agent.
-			const { record } = publication;
-			const spent = await this.publishApprovals.consume({ origin: record.origin, profile: record.profile, ...(record.preset === undefined ? {} : { preset: record.preset.name }), values: record.fields.map((field) => field.value) }, "confirm");
-			try {
-				if (guard !== undefined) await guard();
-				guard?.assertCurrent();
-			} catch (error) {
-				await spent.release();
-				throw error;
-			}
+			if (guard !== undefined) await guard();
+			guard?.assertCurrent();
 			await confirm(entry.driver, publication, guard);
-			// `failed` is provably nothing submitted: the approval is the user's still, for the confirm that follows. Anything else may have posted.
-			if (publication.record.status === "failed") await spent.release();
 			if (publication.record.status === "posted") this.observeConnection(publication.record.profile, publication.recipe.origin, true, this.redact(entry, publication.account));
 			return this.redact(entry, publishRecord(publication));
 		}, { guard });

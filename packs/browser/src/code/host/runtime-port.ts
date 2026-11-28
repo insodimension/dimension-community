@@ -145,7 +145,7 @@ export class RuntimeCodeBrowsers implements CodeBrowserPort {
 
   async acquire(session: string, req: Parameters<CodeBrowserPort["acquire"]>[1], signal: AbortSignal): Promise<AcquiredBrowser> {
     if (req.profile !== undefined) {
-      throw new BrowserRuntimeError("code_needs_consent", savedProfileRefusal(req.profile));
+      throw new BrowserRuntimeError("code_profile_refused", savedProfileRefusal(req.profile));
     }
     const key = `${session}\u0000${describeKind(req.kind)}`;
     let launch = this.#launching.get(key);

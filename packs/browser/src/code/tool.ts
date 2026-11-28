@@ -12,7 +12,7 @@ import { ToolAbortError } from "./errors.js";
 import promptText from "./prompt.md";
 import { saveSpill, sessionFolder } from "./spill.js";
 
-/** What the model reads: OMP's `browser.md` as the pack ports it, without the licence comment that heads the file. prompt.md is the one place it says how a saved profile is reached (`profileTool`), and what the person's approval covers. */
+/** What the model reads: OMP's `browser.md` as the pack ports it, without the licence comment that heads the file. prompt.md is the one place it says how a saved profile is reached (`profileTool`) */
 export const BROWSER_RUN_DESCRIPTION = promptText.replace(/^<!--[\s\S]*?-->\s*/, "").trim();
 
 /** The host times an MCP call out at 30 s and does not reset the timer on progress (doc 77 §7.8, settled by L1); a call waits at most this long. */
