@@ -118,7 +118,8 @@ sign-in. Whatever the user can see in Slack, this can read. Whatever it sends ap
 - `slack_read`: runs a `[read]` tool: search messages, files, users and channels, read
   a channel or thread, read a canvas or list. Refuses anything not marked `[read]`.
   An image Slack returns, such as a screenshot read with its file tool, comes back as
-  an image you can see, after the file's details.
+  an image you can see, in the place Slack put it among the text. A file Slack sends as
+  a resource is named by a `[resource <uri>]` line just before its image.
 - `slack_act`: runs a `[write]` tool: send, schedule or draft a message, add a
   reaction, create a channel, canvas or list entry, upload a file.
 

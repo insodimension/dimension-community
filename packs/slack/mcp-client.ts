@@ -20,15 +20,17 @@ export interface McpTool {
 	readonly annotations: McpToolAnnotations;
 }
 
-export interface McpImage {
-	readonly data: string;
-	readonly mimeType: string;
-}
+export type McpContent =
+	| { readonly type: "text"; readonly text: string }
+	| { readonly type: "image"; readonly data: string; readonly mimeType: string };
 
 export interface McpToolResult {
-	readonly text: string;
-	readonly images: readonly McpImage[];
+	readonly content: readonly McpContent[];
 	readonly isError: boolean;
+}
+
+export function textOfResult(result: McpToolResult): string {
+	return result.content.flatMap(block => (block.type === "text" ? [block.text] : [])).join("\n");
 }
 
 interface McpSession {
@@ -127,21 +129,21 @@ function toTool(raw: unknown): McpTool[] {
 	];
 }
 
-function imageOf(block: unknown): McpImage | undefined {
+function imageOf(block: unknown): Extract<McpContent, { type: "image" }> | undefined {
 	if (!isRecord(block)) return undefined;
 	if (block.type === "image" && typeof block.data === "string" && typeof block.mimeType === "string") {
-		return { data: block.data, mimeType: block.mimeType };
+		return { type: "image", data: block.data, mimeType: block.mimeType };
 	}
 	if (block.type !== "resource" || !isRecord(block.resource)) return undefined;
 	const { blob, mimeType } = block.resource;
 	if (typeof blob === "string" && typeof mimeType === "string" && mimeType.startsWith("image/")) {
-		return { data: blob, mimeType };
+		return { type: "image", data: blob, mimeType };
 	}
 	return undefined;
 }
 
 function renderBlock(block: unknown): string {
-	if (!isRecord(block) || imageOf(block)) return "";
+	if (!isRecord(block) || (block.type === "image" && imageOf(block))) return "";
 	if (block.type === "text" && typeof block.text === "string") return block.text;
 	if (block.type === "resource" && isRecord(block.resource)) {
 		const { text, uri } = block.resource;
@@ -152,14 +154,24 @@ function renderBlock(block: unknown): string {
 	return JSON.stringify(block);
 }
 
-function renderContent(content: unknown): string {
-	if (!Array.isArray(content)) return "";
-	return content.map(renderBlock).filter(Boolean).join("\n");
-}
-
-function imagesOf(content: unknown): McpImage[] {
+function contentOf(content: unknown): McpContent[] {
 	if (!Array.isArray(content)) return [];
-	return content.flatMap(block => imageOf(block) ?? []);
+	const blocks: McpContent[] = [];
+	let lines: string[] = [];
+	const flushText = () => {
+		if (lines.length > 0) blocks.push({ type: "text", text: lines.join("\n") });
+		lines = [];
+	};
+	for (const block of content) {
+		const line = renderBlock(block);
+		if (line) lines.push(line);
+		const image = imageOf(block);
+		if (!image) continue;
+		flushText();
+		blocks.push(image);
+	}
+	flushText();
+	return blocks;
 }
 
 export function createMcpClient(options: McpClientOptions): McpClient {
@@ -272,9 +284,11 @@ export function createMcpClient(options: McpClientOptions): McpClient {
 		if (!isRecord(result)) {
 			throw new McpRequestError(`Slack's MCP server returned an unreadable result for ${name}`);
 		}
-		const rendered = renderContent(result.content);
-		const text = rendered || (result.structuredContent === undefined ? "" : JSON.stringify(result.structuredContent));
-		return { text, images: imagesOf(result.content), isError: result.isError === true };
+		const content = contentOf(result.content);
+		if (result.structuredContent !== undefined && !content.some(block => block.type === "text")) {
+			content.unshift({ type: "text", text: JSON.stringify(result.structuredContent) });
+		}
+		return { content, isError: result.isError === true };
 	}
 
 	return { listTools, callTool };

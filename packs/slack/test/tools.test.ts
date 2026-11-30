@@ -58,7 +58,7 @@ function harness(
 			options.callTool ??
 			(async (name, args) => {
 				calls.push({ name, args });
-				return { text: `ran ${name}`, images: [], isError: false };
+				return { content: [{ type: "text", text: `ran ${name}` }], isError: false };
 			}),
 	};
 	const credential: StoredCredential = options.credential ?? { access: "xoxp-1", scopes: ["chat:write"] };
@@ -123,18 +123,22 @@ test("slack_read runs a read-only tool with the arguments it was given", async (
 	expect(calls).toEqual([{ name: "slack_search_public", args: { query: "launch" } }]);
 });
 
-test("slack_read hands an image Slack's MCP server returns for a file to the model as image content", async () => {
-	const screenshot = { type: "image", mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUg==" };
+function clientReturning(content: readonly unknown[]): McpClient {
 	const slackMcp = (async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
 		const message = JSON.parse(String(init?.body)) as { id?: number; method: string };
 		if (message.method === "notifications/initialized") return new Response(null, { status: 202 });
 		const result =
-			message.method === "initialize"
-				? { protocolVersion: "2025-06-18", capabilities: {} }
-				: { content: [{ type: "text", text: "F0123 screenshot.png image/png 190 KB" }, screenshot] };
+			message.method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: {} } : { content };
 		return Response.json({ jsonrpc: "2.0", id: message.id, result });
 	}) as typeof fetch;
-	const client = createMcpClient({ fetch: slackMcp, accessToken: async () => "xoxp-1", renewRejected: async t => t });
+	return createMcpClient({ fetch: slackMcp, accessToken: async () => "xoxp-1", renewRejected: async t => t });
+}
+
+test("slack_read hands an image Slack's MCP server returns for a file to the model as image content", async () => {
+	const client = clientReturning([
+		{ type: "text", text: "F0123 screenshot.png image/png 190 KB" },
+		{ type: "image", mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUg==" },
+	]);
 	const { deps } = harness({ tools: [READ_FILE], callTool: client.callTool });
 
 	const result = await run(createSlackReadTool(deps), { tool: "slack_read_file", arguments: { file_id: "F0123" } });
@@ -143,6 +147,62 @@ test("slack_read hands an image Slack's MCP server returns for a file to the mod
 		{ type: "text", text: "F0123 screenshot.png image/png 190 KB" },
 		{ type: "image", mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUg==" },
 	]);
+});
+
+test("slack_read hands the model two images with the text between them, in the order Slack returned them", async () => {
+	const client = clientReturning([
+		{ type: "text", text: "F0123 first.png" },
+		{ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
+		{ type: "text", text: "F0456 second.jpg" },
+		{ type: "resource", resource: { uri: "slack://file/F0456", mimeType: "image/jpeg", blob: "/9j/4AAQ" } },
+		{ type: "text", text: "2 files" },
+	]);
+	const { deps } = harness({ tools: [READ_FILE], callTool: client.callTool });
+
+	const result = await run(createSlackReadTool(deps), { tool: "slack_read_file", arguments: { file_id: "F0123" } });
+
+	expect(result.content).toEqual([
+		{ type: "text", text: "F0123 first.png" },
+		{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
+		{ type: "text", text: "F0456 second.jpg\n[resource slack://file/F0456]" },
+		{ type: "image", data: "/9j/4AAQ", mimeType: "image/jpeg" },
+		{ type: "text", text: "2 files" },
+	]);
+});
+
+test("a result longer than the cap keeps every image and cuts only the text that runs past it", async () => {
+	const png = { type: "image" as const, data: "iVBORw0KGgo=", mimeType: "image/png" };
+	const jpeg = { type: "image" as const, data: "/9j/4AAQ", mimeType: "image/jpeg" };
+	const { deps } = harness({
+		tools: [READ_FILE],
+		callTool: async () => ({
+			content: [
+				{ type: "text", text: "a".repeat(100_000) },
+				png,
+				{ type: "text", text: "b".repeat(30_000) },
+				jpeg,
+				{ type: "text", text: "tail" },
+			],
+			isError: false,
+		}),
+	});
+
+	const result = await run(createSlackReadTool(deps), { tool: "slack_read_file", arguments: { file_id: "F0123" } });
+
+	expect(result.content).toEqual([
+		{ type: "text", text: "a".repeat(100_000) },
+		png,
+		{ type: "text", text: `${"b".repeat(20_000)}[...10004 more chars]` },
+		jpeg,
+	]);
+});
+
+test("a result with no content at all says so instead of returning nothing", async () => {
+	const { deps } = harness({ callTool: async () => ({ content: [], isError: false }) });
+
+	const result = await run(createSlackReadTool(deps), { tool: "slack_search_public", arguments: {} });
+
+	expect(result.content).toEqual([{ type: "text", text: "(no output)" }]);
 });
 
 test("slack_act runs a write tool", async () => {
@@ -278,7 +338,9 @@ test("Slack's refusals reach the agent as actionable errors", async () => {
 		"may not have approved the Dimension app",
 	);
 
-	const failing = harness({ callTool: async () => ({ text: "channel_not_found", images: [], isError: true }) });
+	const failing = harness({
+		callTool: async () => ({ content: [{ type: "text", text: "channel_not_found" }], isError: true }),
+	});
 	await expect(run(createSlackActTool(failing.deps), { tool: "slack_send_message", arguments: {} })).rejects.toThrow(
 		"Slack slack_send_message failed: channel_not_found",
 	);
@@ -297,7 +359,7 @@ test.each([
 			callTool: (_toolName, _args, signal) => {
 				reachedSlack = true;
 				const answer = Promise.withResolvers<McpToolResult>();
-				if (!signal) answer.resolve({ text: "Slack answered anyway", images: [], isError: false });
+				if (!signal) answer.resolve({ content: [{ type: "text", text: "Slack answered anyway" }], isError: false });
 				else if (signal.aborted) answer.reject(cancelled);
 				else signal.addEventListener("abort", () => answer.reject(cancelled), { once: true });
 				return answer.promise;
