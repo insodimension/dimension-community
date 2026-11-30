@@ -62,9 +62,10 @@ async function scrolledTallPage(ratio: number): Promise<{ runtime: BrowserRuntim
 	const fixture = startFixture();
 	const { runtime } = await createRuntime();
 	const { browserId } = await runtime.open({ viewport: VIEWPORT }, { caller: "app", session: CHAT });
-	await perform(runtime, browserId, { kind: "navigate", url: fixture.url("/tall") });
-	await runtime.resize(browserId, VIEWPORT, ratio);
-	await runtime.actMany(browserId, [{ kind: "eval", expression: `window.scrollTo(0, ${SCROLLED_TO})` }]);
+	const navigated = await runtime.act(browserId, { kind: "navigate", url: fixture.url("/tall") }, "app", CHAT);
+	if (navigated.status !== "completed") throw new Error(`the tall page did not load: ${navigated.error ?? navigated.status}`);
+	await runtime.resize(browserId, VIEWPORT, ratio, CHAT);
+	await runtime.actMany(browserId, [{ kind: "eval", expression: `window.scrollTo(0, ${SCROLLED_TO})` }], "app", CHAT);
 	return { runtime, browserId };
 }
 
@@ -74,7 +75,7 @@ describeWithChrome("a frozen frame of a page this pack owns", () => {
 		async ({ ratio }) => {
 			const { runtime, browserId } = await scrolledTallPage(ratio);
 
-			const frame = await runtime.frame(browserId);
+			const frame = await runtime.frame(browserId, CHAT);
 
 			expect(frame.state.viewport).toEqual(VIEWPORT);
 			const png = Buffer.from(frame.data, "base64");

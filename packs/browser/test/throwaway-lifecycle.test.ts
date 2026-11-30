@@ -83,6 +83,7 @@ interface Throwaway {
 	browserId: string;
 	/** Its directory's name under `ephemeral/`, which is also what its Chrome's command line carries. */
 	dir: string;
+	session: string;
 }
 
 /** A throwaway browser's Chrome as the operating system sees it. */
@@ -97,7 +98,7 @@ async function openThrowaway(runtime: BrowserRuntime, rootDir: string, session: 
 	const { browserId } = await runtime.open({ viewport: VIEWPORT }, { ...asSession(session, caller), ...(tool === undefined ? {} : { tool }) });
 	const dir = (await entries(join(rootDir, "ephemeral"))).find((name) => !before.includes(name));
 	if (dir === undefined) throw new Error("the throwaway browser made no directory");
-	return { browserId, dir };
+	return { browserId, dir, session };
 }
 
 async function chromeOf(rootDir: string, throwaway: Throwaway): Promise<RunningChrome> {
@@ -107,8 +108,8 @@ async function chromeOf(rootDir: string, throwaway: Throwaway): Promise<RunningC
 }
 
 /** What the Browser View does to a browser it shows: it joins its live stream. Returns what ends the watching. */
-function watching(runtime: BrowserRuntime, browserId: string): () => void {
-	const release = runtime.viewing(browserId);
+function watching(runtime: BrowserRuntime, throwaway: Throwaway): () => void {
+	const release = runtime.viewing(throwaway.browserId, throwaway.session);
 	leases.push(release);
 	return release;
 }
@@ -329,10 +330,10 @@ describeWithChrome("what a full pool never gives up", () => {
 			const second = await openThrowaway(runtime, rootDir, "s2");
 			const third = await openThrowaway(runtime, rootDir, "s3");
 			const fourth = await openThrowaway(runtime, rootDir, "s4");
-			watching(runtime, first.browserId);
-			const secondsView = watching(runtime, second.browserId);
-			watching(runtime, third.browserId);
-			watching(runtime, fourth.browserId);
+			watching(runtime, first);
+			const secondsView = watching(runtime, second);
+			watching(runtime, third);
+			watching(runtime, fourth);
 
 			expect((await refusal(() => runtime.open({ viewport: VIEWPORT }, asSession("s5")))).code).toBe("too_many_browsers");
 			for (const browser of [first, second, third, fourth]) expect((await runtime.state(browser.browserId)).browserId).toBe(browser.browserId);
@@ -359,7 +360,7 @@ describeWithChrome("what a full pool never gives up", () => {
 			for (let n = 1; n <= 4; n += 1) {
 				const browser = await openThrowaway(runtime, rootDir, `s${n}`);
 				four.push(browser);
-				const { origin, token } = await channel.mint(browser.browserId);
+				const { origin, token } = await channel.mint(browser.browserId, undefined);
 				const abort = new AbortController();
 				streams.push(abort);
 				aborts.push(abort);
@@ -395,7 +396,7 @@ describeWithChrome("what a full pool never gives up", () => {
 			const taken = await openThrowaway(runtime, rootDir, "s1");
 			const others = [await openThrowaway(runtime, rootDir, "s2"), await openThrowaway(runtime, rootDir, "s3"), await openThrowaway(runtime, rootDir, "s4")];
 			await runtime.control(taken.browserId, "take", "app");
-			for (const browser of others) watching(runtime, browser.browserId);
+			for (const browser of others) watching(runtime, browser);
 
 			// Nothing else can go, and the person's page has no View joined (a hidden document closes its stream): the open is refused.
 			const chrome = await chromeOf(rootDir, taken);
@@ -450,8 +451,8 @@ describeWithChrome("what a full pool never gives up", () => {
 			expect((await runtime.state(private_.browserId)).browserId).toBe(private_.browserId);
 
 			// Every browser is held by a View: nothing can be given up.
-			const privateView = watching(runtime, private_.browserId);
-			for (const browser of [m2, m3, n1]) watching(runtime, browser.browserId);
+			const privateView = watching(runtime, private_);
+			for (const browser of [m2, m3, n1]) watching(runtime, browser);
 			expect((await refusal(() => runtime.open({ viewport: VIEWPORT }, asSession("s6")))).code).toBe("too_many_browsers");
 			expect((await runtime.state(private_.browserId)).browserId).toBe(private_.browserId);
 
@@ -700,7 +701,7 @@ describeWithChrome("a throwaway nobody calls", () => {
 			const waiting = await openThrowaway(runtime, rootDir, "s2");
 			const wait = runtime.wait(waiting.browserId, { text: "__never_on_this_page__", timeoutMs: 8_000 });
 			const shown = await openThrowaway(runtime, rootDir, "s3");
-			watching(runtime, shown.browserId);
+			watching(runtime, shown);
 			const silent = await openThrowaway(runtime, rootDir, "s4");
 			const silentChrome = await chromeOf(rootDir, silent);
 

@@ -194,17 +194,17 @@ describeWithChrome("a sign-in the person makes in the View", () => {
 			const { site, runtime } = await setup([markerProbe("in.localhost"), markerProbe("out.localhost")]);
 			const throwaway = await runtime.open({ viewport: VIEWPORT }, HUMAN);
 			const work = await runtime.open({ profile: "work", viewport: VIEWPORT }, HUMAN);
-			expect((await runtime.liveState(work.browserId)).signedInTo).toEqual([]);
-			expect((await runtime.liveState(throwaway.browserId)).signedInTo).toEqual([]);
+			expect((await runtime.liveState(work.browserId, undefined)).signedInTo).toEqual([]);
+			expect((await runtime.liveState(throwaway.browserId, undefined)).signedInTo).toEqual([]);
 
 			await perform(runtime, work.browserId, { kind: "navigate", url: site.url("in.localhost", "/signed-in") });
 			await waitUntil("work's sign-in", () => sitesOf(runtime, "work"), (list) => list.length === 1);
-			expect((await runtime.liveState(work.browserId)).signedInTo).toEqual(["in.localhost"]);
+			expect((await runtime.liveState(work.browserId, undefined)).signedInTo).toEqual(["in.localhost"]);
 
 			// A site seen signed out is not one it is signed in to.
 			await perform(runtime, work.browserId, { kind: "navigate", url: site.url("out.localhost", "/") });
 			await waitUntil("work's sign-out", () => sitesOf(runtime, "work"), (list) => list.length === 2);
-			expect((await runtime.liveState(work.browserId)).signedInTo).toEqual(["in.localhost"]);
+			expect((await runtime.liveState(work.browserId, undefined)).signedInTo).toEqual(["in.localhost"]);
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);

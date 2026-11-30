@@ -4814,6 +4814,8 @@ var OwnedPids = class {
 var ownedPids = new OwnedPids();
 
 // src/engines/puppeteer.ts
+var NOT_YOUR_TAB = 'not_your_tab: a tab another chat opened is theirs to drive; each chat opens, activates and closes only its own tabs. Open one of yours with tab new ({"kind":"tab","op":"new"}) and work there.';
+var NO_TAB_OF_YOURS = 'no_tab_of_yours: you have no tab of your own in this browser; each chat works on its own tabs. Open one first with tab new ({"kind":"tab","op":"new"}) or browser_open with a url.';
 var NAVIGATE_TIMEOUT_MS = 3e4;
 var MAX_SNAPSHOT_FRAMES = 16;
 var FRAME_SELECTOR = /^@(\d{1,3}(?:\.\d{1,3}){0,7})~([0-9a-f]{8})\s+([\s\S]+)$/;
@@ -5144,7 +5146,7 @@ async function settledRead(page, limit) {
 }
 async function prepareTab(page, viewport, scale = 1, early, foreign = false, agent, screen) {
   const { cdp, dialogs } = early ?? await guardPage(await page.createCDPSession(), foreign);
-  const tab = { id: "", documentId: "", page, target: page.target(), cdp, loading: false, navSeq: 0, dialogs, log: [] };
+  const tab = { id: "", documentId: "", page, target: page.target(), cdp, loading: false, navSeq: 0, dialogs, log: [], seat: void 0 };
   cdp.on("Page.frameNavigated", ({ frame }) => {
     if (frame.parentId === void 0) tab.documentId = frame.loaderId;
   });
@@ -5200,15 +5202,13 @@ var FREEZE_TIMEOUT_MS = 3e3;
 var PuppeteerDriver = class {
   app;
   #browser;
-  /** Every tab this driver owns, in opening order. */
   #tabs = [];
-  /** The tab being shown and driven. */
-  #active;
-  /** In-flight and finished adoptions, so one target never becomes two tabs. */
+  #seats = /* @__PURE__ */ new Map();
+  #taskClaims = /* @__PURE__ */ new Map();
+  #launchTabs;
+  #keepAlive;
   #adopting = /* @__PURE__ */ new Map();
   #viewport;
-  /** Device pixel ratio the page renders at, so the live view is crisp on HiDPI. */
-  #scale = 1;
   #ownsBrowser;
   #agent;
   #screen;
@@ -5218,31 +5218,18 @@ var PuppeteerDriver = class {
   #onPageLoaded;
   #onTargetCreated;
   #onDisconnected;
-  /** Everyone watching: the active tab is cast while this is not empty, and not otherwise. */
-  #watchers = /* @__PURE__ */ new Set();
-  #cast;
-  #cardWatchers = /* @__PURE__ */ new Map();
-  #cardCasts = /* @__PURE__ */ new Map();
-  #cardChains = /* @__PURE__ */ new Map();
-  #cardRestartDirty = /* @__PURE__ */ new Set();
-  /** Screencast start/stop run in order; a tab switch never interleaves with another. */
-  #castChain = Promise.resolve();
   #frameSeq = 0;
   #logSeq = 0;
   #closed = false;
   #closing;
   /** The launch tab while it is still blank and has not been handed to a code worker (`openTab` with `reuseBlank`); then undefined. */
   #fresh;
-  /** Defer automatic setup until guarded creates have identified and retained their own targets. */
-  #guardedOpenCount = 0;
+  #opensInFlight = 0;
   #deferredOpenTargets = /* @__PURE__ */ new Set();
   /** Exact IDs we created but could not yet register or confirm reclaimed. */
   #unregisteredOwnedTargets = /* @__PURE__ */ new Set();
   /** Retained tabs whose initial viewport/focus setup was interrupted. */
   #pendingNativeTabSetup = /* @__PURE__ */ new Set();
-  #shownPicker = null;
-  #pickerRead;
-  #pickerStale = false;
   /** One read in flight per tab: a renderer that cannot answer keeps its own, and is not asked again until it does. */
   #pickerProbes = /* @__PURE__ */ new WeakMap();
   constructor(parts) {
@@ -5258,20 +5245,21 @@ var PuppeteerDriver = class {
     this.#onPageLoaded = parts.onPageLoaded;
     const first = parts.tabs[0];
     if (!first) fail("no_tab", "the browser has no page tab");
-    this.#active = first;
     if (parts.tabs.length === 1) this.#fresh = first;
+    this.#launchTabs = [...parts.tabs];
     for (const tab of parts.tabs) {
       this.#tabs.push(tab);
       this.#adopting.set(tab.target, Promise.resolve(tab));
       this.#wire(tab);
     }
     this.#onTargetCreated = (target) => {
-      if (target.type() === "page" && this.#guardedOpenCount > 0) {
+      if (target.type() !== "page") return;
+      if (this.#opensInFlight > 0) {
         this.#deferredOpenTargets.add(target);
         return;
       }
-      if (target.type() !== "page" || this.#closed || !this.#owns(target)) return;
-      void this.#adopt(target, true, this.#attached).catch(() => void 0);
+      if (this.#closed || !this.#owns(target)) return;
+      void this.#adoptUnclaimed(target).catch(() => void 0);
     };
     this.#onDisconnected = () => {
       if (this.#ownsBrowser) {
@@ -5285,16 +5273,204 @@ var PuppeteerDriver = class {
     parts.browser.on("disconnected", this.#onDisconnected);
     if (!first.foreign) void first.page.bringToFront().catch(() => void 0);
   }
+  seat(key) {
+    this.#assertOpen();
+    return (this.#seats.get(key) ?? this.#makeSeat(key)).page;
+  }
+  ownerOf(tabId) {
+    return this.#tabs.find((tab) => tab.id === tabId)?.seat?.key;
+  }
+  async dropSeat(key) {
+    const seat = this.#seats.get(key);
+    if (seat === void 0 || this.#closed) return;
+    seat.dropped = true;
+    this.#seats.delete(key);
+    for (const [claim, holder] of this.#taskClaims) if (holder === seat) this.#taskClaims.delete(claim);
+    await this.#silence(seat);
+    const leaving = this.#tabsOf(seat);
+    if (leaving.length === 0) return;
+    const keepsBrowser = this.#tabs.some((tab) => tab.seat !== seat && !tab.foreign);
+    if (!keepsBrowser && (this.#ownsBrowser || leaving.some((tab) => !tab.foreign))) await this.#openKeepAlive();
+    await Promise.all(leaving.map(async (tab) => {
+      if (tab.foreign) this.#forget(tab);
+      else await tab.page.close().catch(() => void 0);
+    }));
+  }
+  moveSeat(from, to) {
+    const seat = this.#seats.get(from);
+    if (seat === void 0 || this.#closed || from === to) return;
+    this.#seats.delete(from);
+    const into = this.#seats.get(to);
+    if (into === void 0) {
+      seat.key = to;
+      this.#seats.set(to, seat);
+      return;
+    }
+    seat.dropped = true;
+    for (const [claim, holder] of this.#taskClaims) if (holder === seat) this.#taskClaims.set(claim, into);
+    const moving = this.#tabsOf(seat);
+    for (const tab of moving) {
+      tab.seat = into;
+      if (!tab.foreign && (seat.viewport.width !== into.viewport.width || seat.viewport.height !== into.viewport.height || seat.scale !== into.scale)) {
+        void this.#fit(tab, into.viewport, into.scale).catch(() => void 0);
+      }
+    }
+    const shown2 = seat.active;
+    void this.#silence(seat);
+    if (into.active === void 0 && shown2 !== void 0 && moving.includes(shown2)) void this.#activate(into, shown2).catch(() => void 0);
+  }
+  #makeSeat(key) {
+    const seat = {
+      key,
+      active: void 0,
+      viewport: this.#viewport,
+      scale: 1,
+      dropped: false,
+      watchers: /* @__PURE__ */ new Set(),
+      cast: void 0,
+      castChain: Promise.resolve(),
+      cardWatchers: /* @__PURE__ */ new Map(),
+      cardCasts: /* @__PURE__ */ new Map(),
+      cardChains: /* @__PURE__ */ new Map(),
+      cardRestartDirty: /* @__PURE__ */ new Set(),
+      shownPicker: null,
+      pickerRead: void 0,
+      pickerStale: false,
+      page: {
+        get key() {
+          return seat.key;
+        },
+        state: () => this.#state(seat),
+        activeTabId: () => seat.active?.id,
+        screenshot: () => this.#screenshot(seat),
+        shotForModel: (request) => this.#shotForModel(seat, request),
+        logs: () => this.#logs(seat),
+        evaluate: (expression, limit) => this.#evaluate(seat, expression, limit),
+        watchFrames: (listener, size) => this.#watchFrames(seat, listener, size),
+        previewStill: () => this.#previewStill(seat),
+        input: (events) => this.#input(seat, events),
+        picker: () => this.#picker(seat),
+        snapshot: (limit) => this.#snapshot(seat, limit),
+        elements: (regions, limit) => this.#elements(seat, regions, limit),
+        scroll: () => this.#scroll(seat),
+        perform: (action, password, guard) => this.#performOnce(seat, action, password, guard),
+        upload: (request, guard) => this.#performOnce(seat, { kind: "upload", ...request }, void 0, guard),
+        fill: (selector3, text2, guard) => this.#fill(seat, selector3, text2, guard),
+        waitFor: (condition, timeoutMs, mask) => this.#waitFor(seat, condition, timeoutMs, mask),
+        inspect: (selector3) => this.#inspect(seat, selector3),
+        hasElement: (selector3) => this.#hasElement(seat, selector3),
+        readField: (selector3) => this.#readField(seat, selector3),
+        readText: (selector3, limit) => this.#readText(seat, selector3, limit),
+        readLabel: (selector3, limit) => this.#readLabel(seat, selector3, limit),
+        linkHrefs: (selector3, limit) => this.#linkHrefs(seat, selector3, limit),
+        openTab: (url, options, guard) => this.#openTab(seat, url, options, guard),
+        tabs: () => this.#tabRefs(seat),
+        navigateTab: (tabId, url, options, guard) => this.#navigateTab(seat, tabId, url, options, guard),
+        setDialogPolicy: (tabId, policy) => this.#setDialogPolicy(seat, tabId, policy),
+        setFrozen: (tabId, frozen) => this.#setFrozen(seat, tabId, frozen),
+        adoptTab: (options) => this.#adoptTab(seat, options),
+        activateTab: (tabId, guard) => this.#activateTab(seat, tabId, guard),
+        closeTab: (tabId, guard) => this.#closeTab(seat, tabId, guard),
+        resize: (viewport, scale, guard) => this.#resize(seat, viewport, scale, guard),
+        claimNewTabs: () => this.#claimNewTabs(seat)
+      }
+    };
+    this.#seats.set(key, seat);
+    const launched = (this.#launchTabs ?? []).filter((tab) => tab.seat === void 0 && this.#tabs.includes(tab));
+    this.#launchTabs = void 0;
+    for (const tab of launched) tab.seat = seat;
+    seat.active = launched[0];
+    if (seat.active !== void 0 && !seat.active.foreign) void seat.active.page.bringToFront().catch(() => void 0);
+    return seat;
+  }
+  #tabsOf(seat) {
+    return this.#tabs.filter((tab) => tab.seat === seat);
+  }
+  #silence(seat) {
+    seat.watchers.clear();
+    const widths = [...seat.cardWatchers.keys()];
+    seat.cardWatchers.clear();
+    return Promise.all([this.#stopScreencast(seat), ...widths.map((width) => this.#restartCard(seat, width))]).then(() => void 0);
+  }
+  #claimNewTabs(seat) {
+    const claim = Symbol("task-claim");
+    this.#taskClaims.set(claim, seat);
+    return () => {
+      this.#taskClaims.delete(claim);
+    };
+  }
+  #taskClaimant() {
+    let claimant;
+    for (const seat of this.#taskClaims.values()) {
+      if (claimant !== void 0 && claimant !== seat) return void 0;
+      claimant = seat;
+    }
+    return claimant?.dropped === false ? claimant : void 0;
+  }
+  async #adoptUnclaimed(target) {
+    const opener = target.opener();
+    if (opener === void 0) return await this.#adopt(target, this.#taskClaimant(), true, this.#attached);
+    const parent = this.#adopting.get(opener);
+    const openedBy2 = parent === void 0 ? void 0 : await parent.catch(() => void 0);
+    return await this.#adopt(target, openedBy2?.seat, true, this.#attached);
+  }
+  async #opening(open2) {
+    this.#opensInFlight++;
+    try {
+      return await open2();
+    } finally {
+      await this.#endOpen();
+    }
+  }
+  async #endOpen() {
+    if (--this.#opensInFlight > 0) return;
+    const deferred = [...this.#deferredOpenTargets];
+    this.#deferredOpenTargets.clear();
+    for (const target of deferred) {
+      if (this.#adopting.has(target)) continue;
+      if (this.#unregisteredOwnedTargets.size > 0) {
+        const probe = await target.createCDPSession().catch(() => null);
+        if (probe === null) continue;
+        try {
+          const info = await probe.send("Target.getTargetInfo");
+          if (this.#unregisteredOwnedTargets.has(info.targetInfo.targetId)) continue;
+        } catch {
+          continue;
+        } finally {
+          await probe.detach().catch(() => void 0);
+        }
+      }
+      this.#onTargetCreated(target);
+    }
+  }
+  async #openKeepAlive() {
+    const blank = await this.#opening(async () => {
+      const page = await this.#browser.newPage(this.#newPageOptions());
+      return await this.#adopt(page.target(), void 0, false);
+    });
+    if (blank !== void 0) this.#keepAlive = blank;
+  }
+  #releaseKeepAlive() {
+    const blank = this.#keepAlive;
+    this.#keepAlive = void 0;
+    if (blank === void 0 || blank.seat !== void 0 || blank.page.isClosed()) return;
+    void blank.page.close().catch(() => void 0);
+  }
+  #newPageOptions() {
+    return this.#ownsBrowser ? { type: "window" } : void 0;
+  }
   // -----------------------------------------------------------------------
   // Reads
   // -----------------------------------------------------------------------
-  async state() {
-    const active = this.#activeTab();
+  async #state(seat) {
+    this.#assertOpen();
+    if (seat.active === void 0) return { url: "", title: "", documentId: "", viewport: seat.viewport, tabs: [], activeTabId: "", loading: false, canGoBack: false, canGoForward: false, dialogs: [] };
+    const active = this.#activeTab(seat);
     const [history, { viewport }] = await Promise.all([this.#read(() => active.cdp.send("Page.getNavigationHistory")), this.#geometry(active)]);
     const current = history.entries[history.currentIndex];
     if (!current) fail("no_document", "The browser did not report a current navigation entry.");
     const tabs = await Promise.all(
-      this.#tabs.map(async (tab) => {
+      this.#tabsOf(seat).map(async (tab) => {
         let url = current.url;
         let title = current.title;
         if (tab !== active) {
@@ -5320,15 +5496,15 @@ var PuppeteerDriver = class {
       dialogs: active.dialogs.entries.map(({ type, message, handled }) => ({ type, message, handled }))
     };
   }
-  async screenshot() {
-    const shot = await this.#activeTab().page.screenshot({ type: "png", captureBeyondViewport: false });
+  async #screenshot(seat) {
+    const shot = await this.#activeTab(seat).page.screenshot({ type: "png", captureBeyondViewport: false });
     if (shot.length > MAX_FRAME_BYTES) {
       fail("frame_too_large", `screenshot is ${shot.length} bytes, above the ${MAX_FRAME_BYTES} byte limit`);
     }
     return shot;
   }
-  async shotForModel(request) {
-    const tab = this.#activeTab();
+  async #shotForModel(seat, request) {
+    const tab = this.#activeTab(seat);
     const [metrics, { scale: pixelRatio }] = await Promise.all([this.#read(() => tab.cdp.send("Page.getLayoutMetrics")), this.#geometry(tab)]);
     const view = metrics.cssVisualViewport;
     let region = { x: view.pageX, y: view.pageY, width: view.clientWidth, height: view.clientHeight };
@@ -5362,11 +5538,11 @@ var PuppeteerDriver = class {
       await handle.dispose().catch(() => void 0);
     }
   }
-  logs() {
-    return this.#active.log.map((entry) => ({ ...entry }));
+  #logs(seat) {
+    return seat.active?.log.map((entry) => ({ ...entry })) ?? [];
   }
-  async evaluate(expression, limit) {
-    const tab = this.#activeTab();
+  async #evaluate(seat, expression, limit) {
+    const tab = this.#activeTab(seat);
     const run = await withTimeout(
       tab.cdp.send("Runtime.evaluate", { expression, awaitPromise: true, replMode: true, returnByValue: false, timeout: EVAL_TIMEOUT_MS, objectGroup: EVAL_GROUP }),
       EVAL_TIMEOUT_MS + 5e3,
@@ -5401,46 +5577,46 @@ var PuppeteerDriver = class {
       await tab.cdp.send("Runtime.releaseObjectGroup", { objectGroup: EVAL_GROUP }).catch(() => void 0);
     }
   }
-  async previewStill() {
-    const tab = this.#activeTab();
+  async #previewStill(seat) {
+    const tab = this.#activeTab(seat);
     return await this.#stillOf(tab, tab.cdp, 50, 480);
   }
-  watchFrames(listener, size = "view") {
+  #watchFrames(seat, listener, size = "view") {
     this.#assertOpen();
     if (size !== "view") {
       const width = size.maxWidth;
-      let watchers = this.#cardWatchers.get(width);
-      if (!watchers) this.#cardWatchers.set(width, watchers = /* @__PURE__ */ new Set());
+      let watchers = seat.cardWatchers.get(width);
+      if (!watchers) seat.cardWatchers.set(width, watchers = /* @__PURE__ */ new Set());
       watchers.add(listener);
-      if (watchers.size === 1) void this.#restartCard(width);
-      const cast = this.#cardCasts.get(width);
+      if (watchers.size === 1) void this.#restartCard(seat, width);
+      const cast = seat.cardCasts.get(width);
       const shown2 = cast?.frame;
-      if (shown2 && cast?.tab === this.#active && cast.viewport === this.#viewport) {
+      if (shown2 && cast?.tab === seat.active && cast.viewport === seat.viewport) {
         queueMicrotask(() => {
-          if (watchers.has(listener) && this.#cardCasts.get(width) === cast && cast.tab === this.#active && cast.viewport === this.#viewport) listener(shown2);
+          if (watchers.has(listener) && seat.cardCasts.get(width) === cast && cast.tab === seat.active && cast.viewport === seat.viewport) listener(shown2);
         });
       }
       return () => {
         if (!watchers.delete(listener) || watchers.size > 0) return;
-        this.#cardWatchers.delete(width);
-        void this.#restartCard(width);
+        seat.cardWatchers.delete(width);
+        void this.#restartCard(seat, width);
       };
     }
-    this.#watchers.add(listener);
-    if (this.#watchers.size === 1) void this.#restartScreencast().catch(() => void 0);
+    seat.watchers.add(listener);
+    if (seat.watchers.size === 1) void this.#restartScreencast(seat).catch(() => void 0);
     else {
-      const shown2 = this.#cast?.frame;
+      const shown2 = seat.cast?.frame;
       if (shown2) queueMicrotask(() => {
-        if (this.#watchers.has(listener)) listener(shown2);
+        if (seat.watchers.has(listener)) listener(shown2);
       });
     }
     return () => {
-      if (!this.#watchers.delete(listener) || this.#watchers.size > 0) return;
-      void this.#stopScreencast().catch(() => void 0);
+      if (!seat.watchers.delete(listener) || seat.watchers.size > 0) return;
+      void this.#stopScreencast(seat).catch(() => void 0);
     };
   }
-  async input(events) {
-    const tab = this.#activeTab();
+  async #input(seat, events) {
+    const tab = this.#activeTab(seat);
     await withTimeout(
       (async () => {
         let sent = false;
@@ -5460,31 +5636,35 @@ var PuppeteerDriver = class {
       "input"
     );
     const canOpenOrClose = events.some((event) => event.kind !== "wheel" && !(event.kind === "mouse" && event.type === "move"));
-    if (canOpenOrClose && this.#watchers.size > 0) await withTimeout(this.#readPicker(true), PICKER_READ_MS, "picker").catch(() => void 0);
+    if (canOpenOrClose && seat.watchers.size > 0) await withTimeout(this.#readPicker(seat, true), PICKER_READ_MS, "picker").catch(() => void 0);
   }
-  picker() {
-    if (this.#watchers.size === 0) return null;
-    void this.#readPicker(false);
-    const shown2 = this.#shownPicker;
-    return shown2 !== null && shown2.tab === this.#active ? shown2.picker : null;
+  #picker(seat) {
+    if (seat.watchers.size === 0 || seat.active === void 0) return null;
+    void this.#readPicker(seat, false);
+    const shown2 = seat.shownPicker;
+    return shown2 !== null && shown2.tab === seat.active ? shown2.picker : null;
   }
-  #readPicker(fresh) {
-    if (this.#pickerRead !== void 0) {
-      if (fresh) this.#pickerStale = true;
-      return this.#pickerRead;
+  #readPicker(seat, fresh) {
+    if (seat.pickerRead !== void 0) {
+      if (fresh) seat.pickerStale = true;
+      return seat.pickerRead;
     }
     const read2 = async () => {
       do {
-        this.#pickerStale = false;
-        const tab = this.#active;
+        seat.pickerStale = false;
+        const tab = seat.active;
+        if (tab === void 0) {
+          seat.shownPicker = null;
+          return;
+        }
         const picker = await this.#probePicker(tab);
-        this.#shownPicker = picker === null ? null : { tab, picker };
-      } while (this.#pickerStale && !this.#closed);
+        seat.shownPicker = picker === null ? null : { tab, picker };
+      } while (seat.pickerStale && !this.#closed);
     };
     const pending = read2().finally(() => {
-      this.#pickerRead = void 0;
+      seat.pickerRead = void 0;
     });
-    this.#pickerRead = pending;
+    seat.pickerRead = pending;
     return pending;
   }
   /** A busy tab answers "no list" after PICKER_READ_MS, so it never holds up the read of the tab the person switched to, nor their input. */
@@ -5549,8 +5729,8 @@ var PuppeteerDriver = class {
    * its selectors prefixed `@<ref> ` for browser_act and its centers in
    * main-viewport pixels. A frame that is not rendered (no box) is left out.
    */
-  async snapshot(limit) {
-    const tab = this.#activeTab();
+  async #snapshot(seat, limit) {
+    const tab = this.#activeTab(seat);
     const page = tab.page;
     const parts = [await this.#duringNavigation(tab, () => page.evaluate(PAGE_TEXT_SCRIPT, limit, null, 0, 0))];
     let left = limit - (parts[0]?.length ?? 0);
@@ -5565,36 +5745,36 @@ var PuppeteerDriver = class {
     }
     return parts.join("\n\n");
   }
-  async elements(regions, limit) {
-    return await this.#activeTab().page.evaluate(ELEMENTS_IN_REGIONS_SCRIPT, [...regions], limit, {
+  async #elements(seat, regions, limit) {
+    return await this.#activeTab(seat).page.evaluate(ELEMENTS_IN_REGIONS_SCRIPT, [...regions], limit, {
       tag: MAX_ELEMENT_TAG_CHARS,
       id: MAX_ELEMENT_ID_CHARS,
       label: MAX_ELEMENT_LABEL_CHARS,
       count: MAX_ELEMENTS_PER_REGION
     });
   }
-  async scroll() {
-    return await this.#activeTab().page.evaluate(SCROLL_SCRIPT);
+  async #scroll(seat) {
+    return await this.#activeTab(seat).page.evaluate(SCROLL_SCRIPT);
   }
   // -----------------------------------------------------------------------
   // Publish — reads with fixed scripts, and one guarded fill
   // -----------------------------------------------------------------------
-  async fill(selector3, text2, guard) {
-    await withTimeout(guard === void 0 ? this.#type(this.#activeTab().page, selector3, text2, true) : this.#guardedFill(selector3, text2, guard), ACTION_TIMEOUT_MS + 5e3, "fill");
+  async #fill(seat, selector3, text2, guard) {
+    await withTimeout(guard === void 0 ? this.#type(this.#activeTab(seat).page, selector3, text2, true) : this.#guardedFill(seat, selector3, text2, guard), ACTION_TIMEOUT_MS + 5e3, "fill");
   }
   // Publish reads: hasElement/readField/readText resolve the selector through
   // puppeteer's own query handlers (so `pierce/` reaches into shadow roots),
   // then run a fixed data-only script on the element handle. linkHrefs runs one
   // fixed script that takes the selector as a data argument (CSS or `pierce/`
   // only). No selector ever becomes page code.
-  async hasElement(selector3) {
-    const handle = await this.#activeTab().page.$(selector3);
+  async #hasElement(seat, selector3) {
+    const handle = await this.#activeTab(seat).page.$(selector3);
     if (handle === null) return false;
     await handle.dispose().catch(() => void 0);
     return true;
   }
-  async readField(selector3) {
-    const handle = await this.#activeTab().page.$(selector3);
+  async #readField(seat, selector3) {
+    const handle = await this.#activeTab(seat).page.$(selector3);
     if (handle === null) return { state: "absent" };
     try {
       return await handle.evaluate(READ_FIELD_SCRIPT);
@@ -5602,8 +5782,8 @@ var PuppeteerDriver = class {
       await handle.dispose().catch(() => void 0);
     }
   }
-  async readText(selector3, limit) {
-    const handle = await this.#activeTab().page.$(selector3);
+  async #readText(seat, selector3, limit) {
+    const handle = await this.#activeTab(seat).page.$(selector3);
     if (handle === null) return null;
     try {
       return await handle.evaluate(ELEMENT_TEXT_SCRIPT, limit);
@@ -5611,8 +5791,8 @@ var PuppeteerDriver = class {
       await handle.dispose().catch(() => void 0);
     }
   }
-  async readLabel(selector3, limit) {
-    const handle = await this.#activeTab().page.$(selector3);
+  async #readLabel(seat, selector3, limit) {
+    const handle = await this.#activeTab(seat).page.$(selector3);
     if (handle === null) return null;
     try {
       return await handle.evaluate(ELEMENT_LABEL_SCRIPT, limit);
@@ -5620,12 +5800,12 @@ var PuppeteerDriver = class {
       await handle.dispose().catch(() => void 0);
     }
   }
-  async linkHrefs(selector3, limit) {
-    return await this.#activeTab().page.evaluate(LINK_HREFS_SCRIPT, selector3, limit);
+  async #linkHrefs(seat, selector3, limit) {
+    return await this.#activeTab(seat).page.evaluate(LINK_HREFS_SCRIPT, selector3, limit);
   }
   // waitFor and inspect read only: a selector or a substring is data, and the one script that runs is compiled in page-scripts.ts.
-  async waitFor(condition, timeoutMs, mask) {
-    const tab = this.#activeTab();
+  async #waitFor(seat, condition, timeoutMs, mask) {
+    const tab = this.#activeTab(seat);
     try {
       if ("selector" in condition) {
         const { frame, css } = aim(tab.page, condition.selector);
@@ -5658,8 +5838,8 @@ var PuppeteerDriver = class {
       throw error;
     }
   }
-  async inspect(selector3) {
-    const page = this.#activeTab().page;
+  async #inspect(seat, selector3) {
+    const page = this.#activeTab(seat).page;
     const { frame, css } = aim(page, selector3);
     const handle = await frame.$(css);
     if (!handle) return null;
@@ -5676,29 +5856,15 @@ var PuppeteerDriver = class {
   // -----------------------------------------------------------------------
   // Actions
   // -----------------------------------------------------------------------
-  /**
-   * One native dispatch, never retried, and bounded: an action that has not
-   * settled in time is reported as an error (the runtime classifies it
-   * `unknown` — it may still land). Validation, element resolution and history
-   * preparation remain undispatched. Guard refresh may await; assertCurrent
-   * and the native send share one continuation. Scroll/focus/selection/store
-   * are effects too: later rejection cannot become ActionNotDispatched.
-   */
-  async perform(action, password, guard) {
-    return await this.#performOnce(action, password, guard);
-  }
-  async upload(request, guard) {
-    return await this.#performOnce({ kind: "upload", ...request }, void 0, guard);
-  }
-  async #performOnce(action, password, guard) {
-    const tab = this.#activeTab();
+  async #performOnce(seat, action, password, guard) {
+    const tab = this.#activeTab(seat);
     const seen = tab.dialogs.seq;
-    const outcome = await withTimeout(this.#dispatch(action, password, guard), NAVIGATE_TIMEOUT_MS + 5e3, `${action.kind}`);
+    const outcome = await withTimeout(this.#dispatch(seat, action, password, guard), NAVIGATE_TIMEOUT_MS + 5e3, `${action.kind}`);
     const dialogs = tab.dialogs.entries.filter((dialog) => dialog.seq > seen).map(({ type, message, handled }) => ({ type, message, handled }));
     return dialogs.length === 0 ? outcome : { ...outcome, dialogs };
   }
-  async #dispatch(action, password, guard) {
-    const tab = this.#activeTab();
+  async #dispatch(seat, action, password, guard) {
+    const tab = this.#activeTab(seat);
     const page = tab.page;
     const started2 = tab.navSeq;
     let effectsStarted = false;
@@ -5843,7 +6009,7 @@ var PuppeteerDriver = class {
           if (action.useSavedPassword || action.generatePassword) return await this.#typePassword(await this.#resolve(page, selector3), action, password, guard);
           const text2 = requireField(action.text, "type.text", true);
           if (guard === void 0) await this.#type(page, selector3, text2, false);
-          else await this.#guardedFill(selector3, text2, guard, false);
+          else await this.#guardedFill(seat, selector3, text2, guard, false);
           return NONE;
         }
         case "select": {
@@ -5852,7 +6018,7 @@ var PuppeteerDriver = class {
           delegated = true;
           if (await this.#selectInCombobox(page, selector3, wanted, guard)) return NONE;
           if (guard !== void 0) {
-            await this.#guardedSelect(selector3, wanted, guard);
+            await this.#guardedSelect(seat, selector3, wanted, guard);
             return NONE;
           }
           const { handle } = await this.#resolve(page, selector3);
@@ -5888,7 +6054,7 @@ var PuppeteerDriver = class {
         }
         case "resize":
           delegated = true;
-          await this.resize({ width: requireNumber(action.width, "resize.width"), height: requireNumber(action.height, "resize.height") }, this.#scale, guard);
+          await this.#resize(seat, { width: requireNumber(action.width, "resize.width"), height: requireNumber(action.height, "resize.height") }, seat.scale, guard);
           return NONE;
         case "scroll": {
           if (guard !== void 0) {
@@ -5935,7 +6101,7 @@ var PuppeteerDriver = class {
           const chooserOpened = page.waitForFileChooser({ timeout: ACTION_TIMEOUT_MS, signal: stopWaiting.signal });
           void chooserOpened.catch(() => void 0);
           try {
-            await this.#dispatch({ kind: "click", selector: selector3 }, void 0, guard);
+            await this.#dispatch(seat, { kind: "click", selector: selector3 }, void 0, guard);
             const chooser = await chooserOpened;
             if (!chooser.isMultiple() && paths.length > 1) {
               await chooser.cancel();
@@ -5997,9 +6163,12 @@ var PuppeteerDriver = class {
    * a load answers from the last measurement rather than waiting; otherwise one measurement runs at a time.
    */
   async #geometry(tab) {
-    if (!tab.foreign) return { viewport: this.#viewport, scale: this.#scale };
+    if (!tab.foreign) return this.#sizeOf(tab);
     if (!(tab.loading && tab.measured)) await this.#measure(tab);
-    return tab.measured ?? { viewport: this.#viewport, scale: this.#scale };
+    return tab.measured ?? this.#sizeOf(tab);
+  }
+  #sizeOf(tab) {
+    return tab.seat === void 0 ? { viewport: this.#viewport, scale: 1 } : { viewport: tab.seat.viewport, scale: tab.seat.scale };
   }
   /** One renderer measurement at a time; `undefined` when it failed (a stalled or torn-down renderer), so a caller can
    *  tell a fresh size from the last one. */
@@ -6064,7 +6233,7 @@ var PuppeteerDriver = class {
   // -----------------------------------------------------------------------
   // Tabs
   // -----------------------------------------------------------------------
-  async openTab(url, options = {}, guard) {
+  async #openTab(seat, url, options = {}, guard) {
     this.#assertOpen();
     if (guard !== void 0) {
       let effectsStarted = false;
@@ -6075,23 +6244,23 @@ var PuppeteerDriver = class {
       let creating = false;
       try {
         options.signal?.throwIfAborted();
-        const fresh2 = options.reuseBlank === true ? this.#fresh : void 0;
+        const fresh2 = options.reuseBlank === true && this.#fresh?.seat === seat ? this.#fresh : void 0;
         let tab2;
         if (fresh2 !== void 0 && !fresh2.page.isClosed() && fresh2.page.url() === "about:blank") {
           tab2 = fresh2;
           delegated = true;
-          await this.#activate(tab2, guard);
+          await this.#activate(seat, tab2, guard);
           effectsStarted = true;
           this.#fresh = void 0;
         } else {
           root = await this.#browser.target().createCDPSession();
-          this.#guardedOpenCount++;
+          this.#opensInFlight++;
           creating = true;
           const admission = guard();
           if (admission !== void 0) await admission;
           guard.assertCurrent();
           effectsStarted = true;
-          const created = await root.send("Target.createTarget", { url: "about:blank" });
+          const created = await root.send("Target.createTarget", { url: "about:blank", newWindow: this.#ownsBrowser });
           createdTargetId = created.targetId;
           this.#unregisteredOwnedTargets.add(created.targetId);
           const target = await this.#browser.waitForTarget(async (candidate) => {
@@ -6108,12 +6277,13 @@ var PuppeteerDriver = class {
             }
           }, { timeout: NAVIGATE_TIMEOUT_MS });
           this.#deferredOpenTargets.delete(target);
-          const adopted = await this.#adopt(target, false, false, true);
+          const adopted = await this.#adopt(target, seat, false, false, true);
           if (!adopted) throw new Error("the created tab closed before it could be retained");
           tab2 = adopted;
           retained = true;
           this.#unregisteredOwnedTargets.delete(created.targetId);
-          await this.#activate(tab2, guard);
+          this.#releaseKeepAlive();
+          await this.#activate(seat, tab2, guard);
         }
         if (options.dialogs !== void 0) tab2.dialogs.policy = options.dialogs;
         if (url !== void 0) {
@@ -6134,39 +6304,23 @@ var PuppeteerDriver = class {
         throw error;
       } finally {
         await root?.detach().catch(() => void 0);
-        if (creating && --this.#guardedOpenCount === 0) {
-          const deferred = [...this.#deferredOpenTargets];
-          this.#deferredOpenTargets.clear();
-          for (const target of deferred) {
-            if (this.#adopting.has(target)) continue;
-            if (this.#unregisteredOwnedTargets.size > 0) {
-              const probe = await target.createCDPSession().catch(() => null);
-              if (probe === null) continue;
-              try {
-                const info = await probe.send("Target.getTargetInfo");
-                if (this.#unregisteredOwnedTargets.has(info.targetInfo.targetId)) continue;
-              } catch {
-                continue;
-              } finally {
-                await probe.detach().catch(() => void 0);
-              }
-            }
-            this.#onTargetCreated(target);
-          }
-        }
+        if (creating) await this.#endOpen();
       }
     }
-    const fresh = options.reuseBlank === true ? this.#fresh : void 0;
+    const fresh = options.reuseBlank === true && this.#fresh?.seat === seat ? this.#fresh : void 0;
     let tab;
     if (fresh !== void 0 && !fresh.page.isClosed() && fresh.page.url() === "about:blank") {
       this.#fresh = void 0;
       tab = fresh;
-      await this.#activate(tab);
+      await this.#activate(seat, tab);
     } else {
-      const page = await this.#browser.newPage();
-      const adopted = await this.#adopt(page.target(), true);
-      if (!adopted) fail("tab_closed", "the new tab closed before it could be shown");
-      tab = adopted;
+      tab = await this.#opening(async () => {
+        const page = await this.#browser.newPage(this.#newPageOptions());
+        const adopted = await this.#adopt(page.target(), seat, true);
+        if (!adopted) fail("tab_closed", "the new tab closed before it could be shown");
+        return adopted;
+      });
+      this.#releaseKeepAlive();
     }
     if (options.dialogs !== void 0) tab.dialogs.policy = options.dialogs;
     if (url === void 0) return await this.#refOf(tab);
@@ -6174,25 +6328,25 @@ var PuppeteerDriver = class {
     await tab.cdp.send("Page.resetNavigationHistory").catch(() => void 0);
     return await this.#refOf(tab);
   }
-  async tabs() {
+  async #tabRefs(seat) {
     this.#assertOpen();
-    return await Promise.all(this.#tabs.map((tab) => this.#refOf(tab)));
+    return await Promise.all(this.#tabsOf(seat).map((tab) => this.#refOf(tab)));
   }
-  async navigateTab(tabId, url, options, guard) {
+  async #navigateTab(seat, tabId, url, options, guard) {
     this.#assertOpen();
-    const tab = this.#tabById(tabId);
+    const tab = this.#ownTab(seat, tabId);
     await this.#goto(tab, url, options, guard);
     return await this.#refOf(tab);
   }
-  setDialogPolicy(tabId, policy) {
+  #setDialogPolicy(seat, tabId, policy) {
     this.#assertOpen();
-    const dialogs = this.#tabById(tabId).dialogs;
+    const dialogs = this.#ownTab(seat, tabId).dialogs;
     if (policy === void 0) delete dialogs.policy;
     else dialogs.policy = policy;
   }
-  async setFrozen(tabId, frozen) {
+  async #setFrozen(seat, tabId, frozen) {
     this.#assertOpen();
-    const tab = this.#tabById(tabId);
+    const tab = this.#ownTab(seat, tabId);
     await withTimeout(tab.cdp.send("Page.setWebLifecycleState", { state: frozen ? "frozen" : "active" }), FREEZE_TIMEOUT_MS, frozen ? "freezing a tab" : "thawing a tab");
   }
   /**
@@ -6256,19 +6410,18 @@ var PuppeteerDriver = class {
       signal.removeEventListener("abort", onAbort);
     }
   }
-  /** Where the tab is, from the browser process alone (a renderer call stalls while a navigation commits). */
   async #refOf(tab) {
     const history = await tab.cdp.send("Page.getNavigationHistory").catch(() => null);
     const entry = history?.entries[history.currentIndex];
-    return { tabId: tab.id, targetId: targetIdOf(tab), url: entry?.url ?? tab.page.url(), title: entry?.title ?? "", active: tab === this.#active };
+    return { tabId: tab.id, targetId: targetIdOf(tab), url: entry?.url ?? tab.page.url(), title: entry?.title ?? "", active: tab === tab.seat?.active };
   }
-  async activateTab(tabId, guard) {
+  async #activateTab(seat, tabId, guard) {
     this.#assertOpen();
-    await this.#activate(this.#tabById(tabId), guard);
+    await this.#activate(seat, this.#ownTab(seat, tabId), guard);
   }
-  async closeTab(tabId, guard) {
+  async #closeTab(seat, tabId, guard) {
     this.#assertOpen();
-    const tab = this.#tabById(tabId);
+    const tab = this.#ownTab(seat, tabId);
     if (guard !== void 0) {
       let effectsStarted = false;
       let delegated = false;
@@ -6276,13 +6429,13 @@ var PuppeteerDriver = class {
       try {
         if (!tab.foreign && this.#tabs.length === 1) {
           delegated = true;
-          await this.openTab(void 0, {}, guard);
+          await this.#openTab(seat, void 0, {}, guard);
           effectsStarted = true;
         }
-        const next = this.#tabs.find((candidate) => candidate !== tab);
-        if (this.#active === tab && next !== void 0) {
+        const next = this.#neighbour(tab);
+        if (seat.active === tab && next !== void 0) {
           delegated = true;
-          await this.#activate(next, guard);
+          await this.#activate(seat, next, guard);
           effectsStarted = true;
         }
         if (tab.foreign) {
@@ -6322,20 +6475,22 @@ var PuppeteerDriver = class {
       this.#forget(tab);
       return;
     }
-    if (this.#tabs.length === 1) await this.openTab();
+    if (this.#tabs.length === 1) await this.#openTab(seat);
     await tab.page.close();
     this.#forget(tab);
   }
-  async adoptTab(options = {}) {
+  async #adoptTab(seat, options = {}) {
     this.#assertOpen();
     if (this.#ownsBrowser) throw new ToolError("adoptTab is for a browser this driver attached to; a browser it launched has no page it did not open");
     const page = await pickAttachedPage(this.#browser, { ...options.match === void 0 ? {} : { matcher: options.match }, preferVisible: options.preferVisible ?? options.match === void 0 });
     const known = this.#tabs.find((candidate) => candidate.page === page);
-    const tab = known ?? await this.#adopt(page.target(), true, true);
+    if (known !== void 0 && known.seat !== void 0 && known.seat !== seat) fail("not_your_tab", NOT_YOUR_TAB);
+    if (known !== void 0) known.seat = seat;
+    const tab = known ?? await this.#adopt(page.target(), seat, true, true);
     if (!tab) fail("tab_closed", "the page closed before it could be adopted");
-    if (known) await this.#activate(known);
+    if (known) await this.#activate(seat, known);
     const raw = tab.target;
-    return { tabId: tab.id, targetId: raw._targetId ?? tab.id, url: tab.page.url(), title: await tab.page.title().catch(() => ""), active: tab === this.#active };
+    return { tabId: tab.id, targetId: raw._targetId ?? tab.id, url: tab.page.url(), title: await tab.page.title().catch(() => ""), active: tab === seat.active };
   }
   cdpEndpoint() {
     return this.#browser.wsEndpoint();
@@ -6360,12 +6515,7 @@ var PuppeteerDriver = class {
     this.#closed = true;
     this.#browser.off("targetcreated", this.#onTargetCreated);
     this.#browser.off("disconnected", this.#onDisconnected);
-    this.#watchers.clear();
-    await this.#stopScreencast();
-    await Promise.all([...this.#cardWatchers.keys()].map((width) => {
-      this.#cardWatchers.delete(width);
-      return this.#restartCard(width);
-    }));
+    await Promise.all([...this.#seats.values()].map((seat) => this.#silence(seat)));
     const tabs = [...this.#tabs];
     await Promise.all(tabs.map((tab) => tab.cdp.detach().catch(() => void 0)));
     if (!this.#ownsBrowser) {
@@ -6417,7 +6567,7 @@ var PuppeteerDriver = class {
       this.#closed = true;
       this.#browser.off("targetcreated", this.#onTargetCreated);
       this.#browser.off("disconnected", this.#onDisconnected);
-      this.#watchers.clear();
+      for (const seat of this.#seats.values()) void this.#silence(seat);
       await this.#closeUnregisteredTargets();
       const own2 = this.#tabs.filter((tab) => !tab.foreign && !tab.page.isClosed());
       if (own2.length > 0) await Promise.race([Promise.all(own2.map((tab) => tab.page.close().catch(() => void 0))), sleep2(KILL_TAB_CLOSE_MS)]);
@@ -6429,7 +6579,7 @@ var PuppeteerDriver = class {
     this.#closed = true;
     this.#browser.off("targetcreated", this.#onTargetCreated);
     this.#browser.off("disconnected", this.#onDisconnected);
-    this.#watchers.clear();
+    for (const seat of this.#seats.values()) void this.#silence(seat);
     const proc = this.#browser.process();
     if (proc === null) fail("kill_failed", "this browser has no process of ours to kill");
     if (!hasExited(this.#browser)) {
@@ -6453,8 +6603,7 @@ var PuppeteerDriver = class {
     const opener = target.opener();
     return opener !== void 0 && this.#tabs.some((tab) => tab.target === opener);
   }
-  /** Make `target` one of our tabs, once, however many paths race to adopt it. */
-  #adopt(target, activate, foreign = false, readOnlySetup = false) {
+  #adopt(target, seat, activate, foreign = false, readOnlySetup = false) {
     const known = this.#adopting.get(target);
     if (known) return known;
     const work = (async () => {
@@ -6464,16 +6613,19 @@ var PuppeteerDriver = class {
         await early.cdp.detach().catch(() => void 0);
         return void 0;
       }
-      const tab = await prepareTab(page, this.#viewport, this.#scale, early, foreign || readOnlySetup, this.#agent, this.#screen);
+      const home = seat?.dropped ? void 0 : seat;
+      const size = home === void 0 ? { viewport: this.#viewport, scale: 1 } : { viewport: home.viewport, scale: home.scale };
+      const tab = await prepareTab(page, size.viewport, size.scale, early, foreign || readOnlySetup, this.#agent, this.#screen);
       if (foreign) tab.foreign = true;
       if (this.#closed || page.isClosed()) {
         await tab.cdp.detach().catch(() => void 0);
         return void 0;
       }
+      tab.seat = home;
       this.#tabs.push(tab);
       if (readOnlySetup && !foreign) this.#pendingNativeTabSetup.add(tab);
       this.#wire(tab);
-      if (activate) await this.#activate(tab);
+      if (activate && home !== void 0) await this.#activate(home, tab);
       return tab;
     })();
     this.#adopting.set(target, work);
@@ -6516,11 +6668,11 @@ var PuppeteerDriver = class {
     }, this.#agent ? tab.cdp : void 0);
     this.#loadFavicon(tab);
   }
-  /** The active tab's page finished loading or changed route: the runtime may look at it. A tab behind the active one is not what is shown. */
   #pageLoaded(tab) {
-    if (this.#closed || tab !== this.#active || this.#onPageLoaded === void 0) return;
+    const seat = tab.seat;
+    if (this.#closed || seat === void 0 || seat.dropped || tab !== seat.active || this.#onPageLoaded === void 0) return;
     try {
-      this.#onPageLoaded();
+      this.#onPageLoaded(seat.key);
     } catch (error) {
       console.error("Page-loaded listener failed:", describe(error));
     }
@@ -6532,25 +6684,32 @@ var PuppeteerDriver = class {
       () => withTimeout(tab.page.evaluate(FAVICON_HREF_SCRIPT), FAVICON_SCRIPT_TIMEOUT_MS, "favicon lookup")
     ).catch(() => void 0);
   }
-  /**
-   * A closed tab leaves the model. If it was the active one, its right
-   * neighbour (else left) takes over, as in every browser. If it was the
-   * last one, a blank tab replaces it: the browser never ends from a tab close.
-   */
   #forget(tab) {
     const index = this.#tabs.indexOf(tab);
     if (index < 0) return;
+    const seat = tab.seat;
+    const next = this.#neighbour(tab);
     this.#tabs.splice(index, 1);
     this.#pendingNativeTabSetup.delete(tab);
     this.#adopting.delete(tab.target);
     void tab.cdp.detach().catch(() => void 0);
-    if (this.#closed || this.#active !== tab) return;
-    const next = this.#tabs[index] ?? this.#tabs[index - 1];
-    if (next) void this.#activate(next).catch(() => void 0);
-    else if (this.#ownsBrowser || !tab.foreign) void this.openTab().catch((err) => console.error("Could not replace the last closed tab:", err));
+    if (this.#closed) return;
+    if (seat !== void 0 && seat.active === tab) {
+      seat.active = void 0;
+      if (next !== void 0) void this.#activate(seat, next).catch(() => void 0);
+      else void this.#stopScreencast(seat).catch(() => void 0);
+    }
+    if (this.#tabs.length === 0 && (this.#ownsBrowser || !tab.foreign)) {
+      const replacing = seat === void 0 || seat.dropped ? this.#openKeepAlive() : this.#openTab(seat);
+      void replacing.catch((err) => console.error("Could not replace the last closed tab:", err));
+    }
   }
-  /** Complete only retained native tab setup; every effect has its own admission. */
-  async #prepareOwnedTab(tab, guard, viewport = this.#viewport, scale = this.#scale) {
+  #neighbour(tab) {
+    const siblings = this.#tabs.filter((candidate) => candidate.seat === tab.seat);
+    const index = siblings.indexOf(tab);
+    return siblings[index + 1] ?? siblings[index - 1];
+  }
+  async #prepareOwnedTab(tab, guard, viewport = this.#sizeOf(tab).viewport, scale = this.#sizeOf(tab).scale) {
     let effectsStarted = false;
     try {
       if (guard !== void 0) {
@@ -6574,7 +6733,7 @@ var PuppeteerDriver = class {
       throw error;
     }
   }
-  async #activate(tab, guard) {
+  async #activate(seat, tab, guard) {
     const setupNeeded = this.#pendingNativeTabSetup.has(tab);
     if (setupNeeded) await this.#prepareOwnedTab(tab, guard);
     if (guard !== void 0) {
@@ -6585,9 +6744,9 @@ var PuppeteerDriver = class {
         guard.assertCurrent();
         effectsStarted = true;
         if (!tab.foreign) await tab.cdp.send("Page.bringToFront");
-        this.#active = tab;
-        if (this.#watchers.size > 0) await this.#restartScreencast();
-        for (const width of this.#cardWatchers.keys()) void this.#restartCard(width);
+        seat.active = tab;
+        if (seat.watchers.size > 0) await this.#restartScreencast(seat);
+        for (const width of seat.cardWatchers.keys()) void this.#restartCard(seat, width);
         return;
       } catch (error) {
         if (!effectsStarted) throw error instanceof ActionNotDispatched ? error : new ActionNotDispatched("input_not_admitted", describe(error));
@@ -6595,22 +6754,24 @@ var PuppeteerDriver = class {
         throw error;
       }
     }
-    this.#active = tab;
+    seat.active = tab;
     if (!tab.foreign) await tab.page.bringToFront().catch(() => void 0);
-    if (this.#watchers.size > 0) await this.#restartScreencast();
-    for (const width of this.#cardWatchers.keys()) void this.#restartCard(width);
+    if (seat.watchers.size > 0) await this.#restartScreencast(seat);
+    for (const width of seat.cardWatchers.keys()) void this.#restartCard(seat, width);
   }
-  #tabById(tabId) {
+  #ownTab(seat, tabId) {
     const tab = this.#tabs.find((candidate) => candidate.id === tabId);
     if (!tab) throw new ActionNotDispatched("unknown_tab", `no tab ${JSON.stringify(tabId)} in this browser`);
+    if (tab.seat !== seat) throw new ActionNotDispatched("not_your_tab", NOT_YOUR_TAB);
     return tab;
   }
-  /** The active tab, or a clear refusal when the browser or that tab is gone. */
-  #activeTab() {
+  #activeTab(seat) {
     this.#assertOpen();
-    if (this.#active.page.isClosed()) fail("tab_closed", "The active tab just closed; read the state again.");
-    if (!this.#tabs.includes(this.#active)) fail("no_tab", "This browser has no page adopted right now (the one it had was let go): adopt another with the tab's name or match.");
-    return this.#active;
+    const active = seat.active;
+    if (active === void 0) fail("no_tab_of_yours", NO_TAB_OF_YOURS);
+    if (active.page.isClosed()) fail("tab_closed", "The active tab just closed; read the state again.");
+    if (!this.#tabs.includes(active)) fail("no_tab", "This browser has no page adopted right now (the one it had was let go): adopt another with the tab's name or match.");
+    return active;
   }
   #assertOpen() {
     if (this.#closed) fail("browser_closed", "The browser is closed.");
@@ -6618,18 +6779,15 @@ var PuppeteerDriver = class {
   // -----------------------------------------------------------------------
   // Internals — live screencast
   // -----------------------------------------------------------------------
-  /**
-   * Fit the page to the View: every tab gets the new viewport and pixel ratio
-   * (so a tab switch never shows a stale size) and the live cast restarts.
-   */
-  async resize(viewport, scale, guard) {
+  async #resize(seat, viewport, scale, guard) {
     this.#assertOpen();
-    if (viewport.width === this.#viewport.width && viewport.height === this.#viewport.height && scale === this.#scale && this.#pendingNativeTabSetup.size === 0) return;
+    const owned2 = this.#tabsOf(seat).filter((tab) => !tab.foreign);
+    if (viewport.width === seat.viewport.width && viewport.height === seat.viewport.height && scale === seat.scale && !owned2.some((tab) => this.#pendingNativeTabSetup.has(tab))) return;
     if (guard !== void 0) {
       let effectsStarted = false;
       let delegated = false;
       try {
-        for (const tab of this.#tabs) {
+        for (const tab of owned2) {
           if (tab.foreign) continue;
           if (this.#pendingNativeTabSetup.has(tab)) {
             delegated = true;
@@ -6646,12 +6804,12 @@ var PuppeteerDriver = class {
         const admission = guard();
         if (admission !== void 0) await admission;
         guard.assertCurrent();
-        this.#setSize(viewport, scale);
-        if (this.#watchers.size > 0) {
-          await this.#stopScreencast();
-          await this.#restartScreencast();
+        this.#setSize(seat, viewport, scale);
+        if (seat.watchers.size > 0) {
+          await this.#stopScreencast(seat);
+          await this.#restartScreencast(seat);
         }
-        for (const width of this.#cardWatchers.keys()) void this.#restartCard(width);
+        for (const width of seat.cardWatchers.keys()) void this.#restartCard(seat, width);
         return;
       } catch (error) {
         if (!effectsStarted && !delegated) throw error instanceof ActionNotDispatched ? error : new ActionNotDispatched("input_not_admitted", describe(error));
@@ -6659,18 +6817,17 @@ var PuppeteerDriver = class {
         throw error;
       }
     }
-    this.#setSize(viewport, scale);
-    await Promise.all(this.#tabs.filter((tab) => !tab.foreign).map((tab) => this.#pendingNativeTabSetup.has(tab) ? this.#prepareOwnedTab(tab) : this.#fit(tab, viewport, scale).catch(() => void 0)));
-    if (this.#watchers.size > 0) {
-      await this.#stopScreencast();
-      await this.#restartScreencast();
+    this.#setSize(seat, viewport, scale);
+    await Promise.all(owned2.map((tab) => this.#pendingNativeTabSetup.has(tab) ? this.#prepareOwnedTab(tab) : this.#fit(tab, viewport, scale).catch(() => void 0)));
+    if (seat.watchers.size > 0) {
+      await this.#stopScreencast(seat);
+      await this.#restartScreencast(seat);
     }
-    for (const width of this.#cardWatchers.keys()) void this.#restartCard(width);
+    for (const width of seat.cardWatchers.keys()) void this.#restartCard(seat, width);
   }
-  /** The size every later tab, popup and early-fitted target is given. */
-  #setSize(viewport, scale) {
-    this.#viewport = viewport;
-    this.#scale = scale;
+  #setSize(seat, viewport, scale) {
+    seat.viewport = viewport;
+    seat.scale = scale;
     if (this.#screen) {
       this.#screen.viewport = viewport;
       this.#screen.scale = scale;
@@ -6681,33 +6838,33 @@ var PuppeteerDriver = class {
     await tab.page.setViewport({ ...viewport, deviceScaleFactor: scale });
     if (this.#screen) await fitScreen(tab.cdp, viewport, scale);
   }
-  /** Serial per-size handoff prevents an old cast's detach from stopping its successor. */
-  #restartCard(width) {
-    this.#cardRestartDirty.add(width);
-    const pending = this.#cardChains.get(width);
+  #restartCard(seat, width) {
+    seat.cardRestartDirty.add(width);
+    const pending = seat.cardChains.get(width);
     if (pending) return pending;
     const step = Promise.resolve().then(async () => {
-      while (this.#cardRestartDirty.delete(width)) {
-        const old = this.#cardCasts.get(width);
-        const watchers = this.#cardWatchers.get(width);
-        const tab = this.#active;
-        const viewport = this.#viewport;
-        const wanted = !this.#closed && Boolean(watchers?.size) && !tab.page.isClosed();
+      while (seat.cardRestartDirty.delete(width)) {
+        const old = seat.cardCasts.get(width);
+        const watchers = seat.cardWatchers.get(width);
+        const tab = seat.active;
+        const viewport = seat.viewport;
+        const wanted = !this.#closed && Boolean(watchers?.size) && tab !== void 0 && !tab.page.isClosed();
         if (wanted && old?.tab === tab && old.viewport === viewport) continue;
         if (old) {
-          this.#cardCasts.delete(width);
+          seat.cardCasts.delete(width);
           old.cdp.off("Page.screencastFrame", old.onFrame);
           await old.cdp.send("Page.stopScreencast").catch(() => void 0);
           await old.cdp.detach().catch(() => void 0);
         }
-        if (!wanted) continue;
+        if (!wanted || tab === void 0) continue;
         const cdp = await tab.page.target().createCDPSession();
-        if (this.#closed || this.#active !== tab || this.#viewport !== viewport || !this.#cardWatchers.get(width)?.size) {
+        if (this.#closed || seat.active !== tab || seat.viewport !== viewport || !seat.cardWatchers.get(width)?.size) {
           await cdp.detach().catch(() => void 0);
           continue;
         }
         const scale = Math.min(1, width / viewport.width);
         const maxHeight = Math.max(1, Math.ceil(viewport.height * scale));
+        const current = (cast2) => seat.cardCasts.get(width) === cast2 && seat.active === tab && seat.viewport === cast2.viewport && !this.#closed;
         const cast = {
           cdp,
           tab,
@@ -6716,45 +6873,44 @@ var PuppeteerDriver = class {
           frame: null,
           onFrame: (event) => {
             void cdp.send("Page.screencastFrameAck", { sessionId: event.sessionId }).catch(() => void 0);
-            if (this.#cardCasts.get(width) !== cast || this.#active !== tab || this.#viewport !== cast.viewport || this.#closed) return;
+            if (!current(cast)) return;
             const jpeg = Buffer.from(event.data, "base64");
             const frame = { id: `card-${tab.id}-${++this.#frameSeq}`, jpeg, viewport: cast.viewport, capturedAt: Date.now() };
             cast.frame = frame;
-            for (const watcher of this.#cardWatchers.get(width) ?? []) watcher(frame);
+            for (const watcher of seat.cardWatchers.get(width) ?? []) watcher(frame);
           }
         };
-        this.#cardCasts.set(width, cast);
+        seat.cardCasts.set(width, cast);
         cdp.on("Page.screencastFrame", cast.onFrame);
         await cdp.send("Page.startScreencast", { format: "jpeg", quality: width === 480 ? 50 : 60, maxWidth: width, maxHeight, everyNthFrame: 15 }).catch(() => void 0);
         void (async () => {
           await sleep2(FIRST_FRAME_WAIT_MS);
-          if (this.#cardCasts.get(width) !== cast || this.#active !== tab || this.#viewport !== cast.viewport || this.#closed || cast.frame !== null) return;
+          if (!current(cast) || cast.frame !== null) return;
           const shot = await this.#stillOf(tab, cdp, width === 480 ? 50 : 60, width);
-          if (shot && this.#cardCasts.get(width) === cast && this.#active === tab && this.#viewport === cast.viewport && !this.#closed && cast.frame === null) {
+          if (shot && current(cast) && cast.frame === null) {
             const frame = { id: `card-${tab.id}-${++this.#frameSeq}`, jpeg: shot, viewport: cast.viewport, capturedAt: Date.now() };
             cast.frame = frame;
-            for (const watcher of this.#cardWatchers.get(width) ?? []) watcher(frame);
+            for (const watcher of seat.cardWatchers.get(width) ?? []) watcher(frame);
           }
         })();
       }
     }).catch(() => void 0).finally(() => {
-      if (this.#cardChains.get(width) !== step) return;
-      this.#cardChains.delete(width);
-      if (this.#cardRestartDirty.has(width)) return this.#restartCard(width);
+      if (seat.cardChains.get(width) !== step) return;
+      seat.cardChains.delete(width);
+      if (seat.cardRestartDirty.has(width)) return this.#restartCard(seat, width);
     });
-    this.#cardChains.set(width, step);
+    seat.cardChains.set(width, step);
     return step;
   }
-  /** Cast the CURRENT active tab, stopping whatever was cast before, while anyone watches. Ordered. */
-  #restartScreencast() {
-    const step = this.#castChain.then(async () => {
-      const tab = this.#active;
-      if (this.#cast?.tab === tab || this.#watchers.size === 0) return;
-      await this.#stopScreencastNow();
-      if (this.#closed || tab.page.isClosed()) return;
+  #restartScreencast(seat) {
+    const step = seat.castChain.then(async () => {
+      const tab = seat.active;
+      if (seat.cast?.tab === tab || seat.watchers.size === 0) return;
+      await this.#stopScreencastNow(seat);
+      if (this.#closed || tab === void 0 || tab.page.isClosed()) return;
       const measured = tab.foreign && !(tab.loading && tab.measured) ? await this.#measure(tab) : void 0;
       const fresh = !tab.foreign || measured !== void 0;
-      const geometry = measured ?? tab.measured ?? { viewport: this.#viewport, scale: this.#scale };
+      const geometry = measured ?? tab.measured ?? this.#sizeOf(tab);
       if (this.#closed || tab.page.isClosed()) return;
       const bounds = { width: Math.round(geometry.viewport.width * geometry.scale), height: Math.round(geometry.viewport.height * geometry.scale) };
       const cast = {
@@ -6765,28 +6921,27 @@ var PuppeteerDriver = class {
         frame: null,
         onFrame: (event) => {
           void tab.cdp.send("Page.screencastFrameAck", { sessionId: event.sessionId }).catch(() => void 0);
-          if (this.#cast !== cast) return;
+          if (seat.cast !== cast) return;
           const jpeg = Buffer.from(event.data, "base64");
-          if (tab.foreign) this.#emitFollowingWindow(cast, event.metadata, jpeg);
-          else this.#emit(cast, jpeg);
+          if (tab.foreign) this.#emitFollowingWindow(seat, cast, event.metadata, jpeg);
+          else this.#emit(seat, cast, jpeg);
         }
       };
-      this.#cast = cast;
+      seat.cast = cast;
       tab.cdp.on("Page.screencastFrame", cast.onFrame);
       await this.#castAt(tab, bounds);
-      void this.#stillIfNone(cast);
+      void this.#stillIfNone(seat, cast);
     });
-    this.#castChain = step.catch(() => void 0);
+    seat.castChain = step.catch(() => void 0);
     return step;
   }
   #castAt(tab, bounds) {
     return tab.cdp.send("Page.startScreencast", { format: "jpeg", quality: SCREENCAST_QUALITY, maxWidth: bounds.width, maxHeight: bounds.height, everyNthFrame: 1 }).then(() => void 0, () => void 0);
   }
-  /** One picture to every watcher, and the newest one kept for a watcher who joins later. */
-  #emit(cast, jpeg) {
+  #emit(seat, cast, jpeg) {
     const frame = { id: `live-${cast.tab.id}-${++this.#frameSeq}`, jpeg, viewport: cast.viewport, capturedAt: Date.now() };
     cast.frame = frame;
-    for (const listener of [...this.#watchers]) {
+    for (const listener of [...seat.watchers]) {
       try {
         listener(frame);
       } catch (error) {
@@ -6794,15 +6949,15 @@ var PuppeteerDriver = class {
       }
     }
   }
-  #emitFollowingWindow(cast, metadata, jpeg) {
-    this.#emit(cast, jpeg);
+  #emitFollowingWindow(seat, cast, metadata, jpeg) {
+    this.#emit(seat, cast, jpeg);
     const windowKey = `${metadata.deviceWidth}x${metadata.deviceHeight}`;
     if (windowKey === cast.windowKey) return;
     const previous = cast.windowKey;
     cast.windowKey = windowKey;
     if (previous === void 0 && cast.fresh) return;
     void this.#measure(cast.tab).then((geometry) => {
-      if (this.#cast !== cast) return;
+      if (seat.cast !== cast) return;
       if (geometry === void 0) {
         if (cast.windowKey === windowKey) cast.windowKey = previous;
         return;
@@ -6811,33 +6966,32 @@ var PuppeteerDriver = class {
       const bounds = { width: Math.round(viewport.width * scale), height: Math.round(viewport.height * scale) };
       if (cast.bounds !== void 0 && (bounds.width > cast.bounds.width || bounds.height > cast.bounds.height)) {
         cast.bounds = bounds;
-        this.#castChain = this.#castChain.then(async () => {
-          if (this.#cast !== cast) return;
+        seat.castChain = seat.castChain.then(async () => {
+          if (seat.cast !== cast) return;
           await cast.tab.cdp.send("Page.stopScreencast").catch(() => void 0);
-          if (this.#cast === cast) await this.#castAt(cast.tab, bounds);
+          if (seat.cast === cast) await this.#castAt(cast.tab, bounds);
         }).catch(() => void 0);
       }
       if (viewport.width === cast.viewport.width && viewport.height === cast.viewport.height) return;
       cast.viewport = viewport;
-      if (cast.frame !== null) this.#emit(cast, cast.frame.jpeg);
+      if (cast.frame !== null) this.#emit(seat, cast, cast.frame.jpeg);
     });
   }
-  /** A page that has not painted since the cast began sends nothing: capture one picture so the view is never blank. The cast's own picture wins when it comes first. */
-  async #stillIfNone(cast) {
+  async #stillIfNone(seat, cast) {
     await sleep2(FIRST_FRAME_WAIT_MS);
-    if (cast.frame !== null || this.#cast !== cast) return;
+    if (cast.frame !== null || seat.cast !== cast) return;
     const shot = await this.#read(() => cast.tab.cdp.send("Page.captureScreenshot", { format: "jpeg", quality: SCREENCAST_QUALITY })).catch(() => null);
-    if (shot !== null && cast.frame === null && this.#cast === cast) this.#emit(cast, Buffer.from(shot.data, "base64"));
+    if (shot !== null && cast.frame === null && seat.cast === cast) this.#emit(seat, cast, Buffer.from(shot.data, "base64"));
   }
-  #stopScreencast() {
-    const step = this.#castChain.then(() => this.#stopScreencastNow());
-    this.#castChain = step.catch(() => void 0);
+  #stopScreencast(seat) {
+    const step = seat.castChain.then(() => this.#stopScreencastNow(seat));
+    seat.castChain = step.catch(() => void 0);
     return step;
   }
-  async #stopScreencastNow() {
-    const cast = this.#cast;
+  async #stopScreencastNow(seat) {
+    const cast = seat.cast;
     if (!cast) return;
-    this.#cast = void 0;
+    seat.cast = void 0;
     cast.tab.cdp.off("Page.screencastFrame", cast.onFrame);
     if (!cast.tab.page.isClosed()) await cast.tab.cdp.send("Page.stopScreencast").catch(() => void 0);
   }
@@ -6862,8 +7016,8 @@ var PuppeteerDriver = class {
     return await send();
   }
   /** Guarded field replacement: utility-world preparation, then native fences. */
-  async #guardedFill(selector3, text2, guard, refusePassword = true) {
-    const tab = this.#activeTab();
+  async #guardedFill(seat, selector3, text2, guard, refusePassword = true) {
+    const tab = this.#activeTab(seat);
     const { handle, frame } = await this.#resolve(tab.page, selector3);
     let field;
     let effectsStarted = false;
@@ -6965,8 +7119,8 @@ var PuppeteerDriver = class {
     }
   }
   /** Select's read is prepared in the owned utility clone; only the fixed mutation is fenced. */
-  async #guardedSelect(selector3, wanted, guard) {
-    const { handle, frame } = await this.#resolve(this.#activeTab().page, selector3);
+  async #guardedSelect(seat, selector3, wanted, guard) {
+    const { handle, frame } = await this.#resolve(this.#activeTab(seat).page, selector3);
     let field;
     let effectsStarted = false;
     try {
@@ -8874,6 +9028,7 @@ var PACK_CONNECTION_REPORT_MAX_BYTES2 = 64 * 1024;
 
 // ../../../packages/sdk/src/artifactory/host-context.ts
 var ARTIFACTORY_HOST_CONTEXT_ENDED_METHOD = "notifications/ai.insodimension/host-context-ended";
+var ARTIFACTORY_HOST_CONTEXT_CONTINUED_METHOD = "notifications/ai.insodimension/host-context-continued";
 
 // src/code/host/code-host.ts
 import { join as join10 } from "node:path";
@@ -11543,7 +11698,7 @@ var RuntimeCodeBrowsers = class {
       };
       started2.promise.then(settle2, settle2);
       started2.promise.then(async (made) => {
-        if (made.created && started2.waiting === 0) await this.#letGo(made.browserId, { caller: "model", session });
+        if (made.created && started2.waiting === 0) await this.#letGo(made.browserId, { caller: "model", session, cell: true });
       }, () => void 0);
     }
     launch.waiting += 1;
@@ -11583,23 +11738,23 @@ var RuntimeCodeBrowsers = class {
       return { browserId: entry2.browserId, created: false, wsEndpoint: entry2.driver.cdpEndpoint() };
     }
     const size = req.viewport ?? CODE_VIEWPORT;
-    const state = await this.#seam.open({ engine: "chromium", viewport: { width: size.width, height: size.height } }, { caller: "model", session }, this.#lifetime(req.persist, kind));
+    const state = await this.#seam.open({ engine: "chromium", viewport: { width: size.width, height: size.height } }, { caller: "model", session, cell: true }, this.#lifetime(req.persist, kind));
     const entry = this.#seam.require(state.browserId);
-    if (size.scale !== void 0 && size.scale !== 1) await this.#seam.resize(state.browserId, { width: size.width, height: size.height }, size.scale);
+    if (size.scale !== void 0 && size.scale !== 1) await this.#seam.resize(state.browserId, session, { width: size.width, height: size.height }, size.scale);
     if (this.#seam.viewOf(session) === void 0) this.#seam.bindView(session, state.browserId);
     return { browserId: state.browserId, created: true, wsEndpoint: entry.driver.cdpEndpoint() };
   }
   async #acquireSaved(session, kind, profile2, req) {
     const size = req.viewport ?? CODE_VIEWPORT;
     const lifetime = this.#lifetime(req.persist, kind);
-    const state = await this.#seam.open({ profile: profile2, engine: "chromium", viewport: { width: size.width, height: size.height } }, { caller: "model", session }, lifetime);
+    const state = await this.#seam.open({ profile: profile2, engine: "chromium", viewport: { width: size.width, height: size.height } }, { caller: "model", session, cell: true }, lifetime);
     const entry = this.#seam.require(state.browserId);
     const created = entry.code === lifetime;
     if (!created) {
       if (entry.code === void 0) entry.code = lifetime;
       else if (req.persist !== void 0) entry.code.persist = req.persist || this.#never;
     }
-    if (created && size.scale !== void 0 && size.scale !== 1) await this.#seam.resize(state.browserId, { width: size.width, height: size.height }, size.scale);
+    if (created && size.scale !== void 0 && size.scale !== 1) await this.#seam.resize(state.browserId, session, { width: size.width, height: size.height }, size.scale);
     return { browserId: state.browserId, created, wsEndpoint: entry.driver.cdpEndpoint() };
   }
   /**
@@ -11620,7 +11775,7 @@ var RuntimeCodeBrowsers = class {
     try {
       signal.throwIfAborted();
       const lifetime = this.#lifetime(req.persist, kind, attach.label);
-      const state = await this.#seam.open({ engine: "chrome-relay" }, { caller: "model", session }, lifetime, attach);
+      const state = await this.#seam.open({ engine: "chrome-relay" }, { caller: "model", session, cell: true }, lifetime, attach);
       opened = state.browserId;
       const entry = this.#seam.require(state.browserId);
       const created = entry.code === lifetime;
@@ -11633,7 +11788,7 @@ var RuntimeCodeBrowsers = class {
       return { browserId: state.browserId, created, wsEndpoint: entry.driver.cdpEndpoint(), label: attach.label };
     } catch (error) {
       if (attach.terminate !== void 0) {
-        if (opened !== void 0) await this.#letGo(opened, { caller: "model", session });
+        if (opened !== void 0) await this.#letGo(opened, { caller: "model", session, cell: true });
         await attach.terminate().catch(() => void 0);
       }
       throw error;
@@ -11644,57 +11799,56 @@ var RuntimeCodeBrowsers = class {
     const entry = this.#seam.require(browserId);
     if (this.#attachedEntry(entry)) return await abortable(this.#seam.serialize(entry, () => this.#adopt(entry, o, signal)), signal);
     return await abortable(this.#seam.serialize(entry, async () => {
-      const ref = await entry.driver.openTab(o.url, {
+      return await entry.driver.seat(o.session).openTab(o.url, {
         waitUntil: o.waitUntil ?? "load",
         timeoutMs: o.timeoutMs,
         signal,
         reuseBlank: true,
         ...o.dialogs === void 0 ? {} : { dialogs: o.dialogs }
       });
-      this.#seam.claimTab(browserId, ref.tabId, o.session);
-      return ref;
     }), signal);
   }
   /** The page the person has in front (or the one `app.target` names), as it is; navigated only when the cell gave a URL. Its dialog policy is set before it navigates, as OMP's worker does. */
   async #adopt(entry, o, signal) {
     const userDriven = entry.code?.kind?.kind === "connected" || entry.code?.kind?.kind === "relay";
-    let ref = await entry.driver.adoptTab({ ...o.target === void 0 ? {} : { match: o.target }, preferVisible: userDriven && o.target === void 0 });
-    if (o.dialogs !== void 0) entry.driver.setDialogPolicy(ref.tabId, o.dialogs);
-    if (o.url !== void 0) ref = await entry.driver.navigateTab(ref.tabId, o.url, { waitUntil: o.waitUntil ?? "load", timeoutMs: o.timeoutMs, signal });
+    const page = entry.driver.seat(o.session);
+    let ref = await page.adoptTab({ ...o.target === void 0 ? {} : { match: o.target }, preferVisible: userDriven && o.target === void 0 });
+    if (o.dialogs !== void 0) page.setDialogPolicy(ref.tabId, o.dialogs);
+    if (o.url !== void 0) ref = await page.navigateTab(ref.tabId, o.url, { waitUntil: o.waitUntil ?? "load", timeoutMs: o.timeoutMs, signal });
     return ref;
   }
-  async navigateTab(browserId, tabId, o, signal) {
+  async navigateTab(browserId, session, tabId, o, signal) {
     if (this.#cmux.owns(browserId)) return await abortable(this.#cmux.navigateTab(browserId, tabId, o, signal), signal);
     const entry = this.#seam.require(browserId);
-    return await abortable(this.#seam.serialize(entry, () => entry.driver.navigateTab(tabId, o.url, { waitUntil: o.waitUntil ?? "load", timeoutMs: o.timeoutMs, signal })), signal);
+    return await abortable(this.#seam.serialize(entry, () => entry.driver.seat(session).navigateTab(tabId, o.url, { waitUntil: o.waitUntil ?? "load", timeoutMs: o.timeoutMs, signal })), signal);
   }
-  async findTab(browserId, match) {
+  async findTab(browserId, session, match) {
     const needle = match.toLowerCase();
-    return (await this.tabs(browserId)).find((tab) => tab.url.toLowerCase().includes(needle) || tab.title.toLowerCase().includes(needle));
+    return (await this.tabs(browserId, session)).find((tab) => tab.url.toLowerCase().includes(needle) || tab.title.toLowerCase().includes(needle));
   }
-  async tabs(browserId) {
+  async tabs(browserId, session) {
     if (this.#cmux.owns(browserId)) return this.#cmux.tabs(browserId);
-    return await this.#seam.require(browserId).driver.tabs();
+    return await this.#seam.require(browserId).driver.seat(session).tabs();
   }
-  async closeTab(browserId, tabId) {
+  async closeTab(browserId, session, tabId) {
     if (this.#cmux.owns(browserId)) return await this.#cmux.closeTab(browserId, tabId);
     const entry = this.#seam.require(browserId);
-    await this.#seam.serialize(entry, () => entry.driver.closeTab(tabId));
+    await this.#seam.serialize(entry, () => entry.driver.seat(session).closeTab(tabId));
   }
-  async setFrozen(browserId, tabId, frozen) {
+  async setFrozen(browserId, session, tabId, frozen) {
     if (this.#cmux.owns(browserId)) return;
     const entry = this.#seam.require(browserId);
     if (this.#attachedEntry(entry)) return;
-    await entry.driver.setFrozen(tabId, frozen);
+    await entry.driver.seat(session).setFrozen(tabId, frozen);
   }
-  setDialogPolicy(browserId, tabId, policy) {
+  setDialogPolicy(browserId, session, tabId, policy) {
     if (this.#cmux.owns(browserId)) return;
-    this.#seam.require(browserId).driver.setDialogPolicy(tabId, policy);
+    this.#seam.require(browserId).driver.seat(session).setDialogPolicy(tabId, policy);
   }
-  async resize(browserId, viewport) {
+  async resize(browserId, session, viewport) {
     if (this.#cmux.owns(browserId)) return;
     if (this.#attachedEntry(this.#seam.require(browserId))) return;
-    await this.#seam.resize(browserId, { width: viewport.width, height: viewport.height }, viewport.scale ?? 1);
+    await this.#seam.resize(browserId, session, { width: viewport.width, height: viewport.height }, viewport.scale ?? 1);
   }
   setPersist(browserId, persist) {
     if (this.#cmux.owns(browserId)) return;
@@ -11715,11 +11869,6 @@ var RuntimeCodeBrowsers = class {
     const entry = this.#seam.peek(browserId);
     if (entry === void 0 || entry.engine !== "chromium") return void 0;
     return { profile: entry.profile, onPanel: entry.viewers > 0 && this.#seam.shownTo(session)?.browserId === browserId };
-  }
-  ownedByAnotherChat(browserId, tabId, session) {
-    if (this.#cmux.owns(browserId)) return false;
-    const owner = this.#seam.tabOwner(browserId, tabId);
-    return owner !== void 0 && owner !== session;
   }
   holdWork(browserId) {
     if (this.#cmux.owns(browserId)) return this.#cmux.holdWork(browserId);
@@ -11744,6 +11893,9 @@ var RuntimeCodeBrowsers = class {
   }
   onViewed(listener) {
     return this.#seam.onViewed(listener);
+  }
+  onContinued(listener) {
+    return this.#seam.onContinued(listener);
   }
   /** The server is stopping: the splits the pack opened in cmux are closed with it. The runtime closes its own browsers. */
   async dispose() {
@@ -11919,7 +12071,10 @@ var CodeSession = class {
   #resetNote = false;
   #closed = false;
   constructor(deps) {
-    this.#d = deps;
+    this.#d = { ...deps };
+  }
+  continueAs(successor) {
+    this.#d.session = successor;
   }
   /** A cell is running in this session now. */
   get running() {
@@ -12252,7 +12407,7 @@ var CodeSession = class {
     }
     const acquired = await this.#acquire(kind, request, deadline, run);
     const { record } = acquired;
-    if (!acquired.created && request.viewport !== void 0) await browsers.resize(record.browserId, request.viewport);
+    if (!acquired.created && request.viewport !== void 0) await browsers.resize(record.browserId, this.#d.session, request.viewport);
     let ref;
     try {
       ref = await browsers.openTab(record.browserId, {
@@ -12280,9 +12435,9 @@ var CodeSession = class {
       return void 0;
     }
     if (request.persist !== void 0) browsers.setPersist(existing.browserId, request.persist);
-    if (request.dialogs !== void 0) browsers.setDialogPolicy(existing.browserId, existing.handle.tabId, request.dialogs);
-    if (request.viewport !== void 0) await browsers.resize(existing.browserId, request.viewport);
-    const ref = request.url === void 0 ? alive : await browsers.navigateTab(existing.browserId, existing.handle.tabId, { url: request.url, ...request.wait_until === void 0 ? {} : { waitUntil: request.wait_until }, timeoutMs }, deadline);
+    if (request.dialogs !== void 0) browsers.setDialogPolicy(existing.browserId, this.#d.session, existing.handle.tabId, request.dialogs);
+    if (request.viewport !== void 0) await browsers.resize(existing.browserId, this.#d.session, request.viewport);
+    const ref = request.url === void 0 ? alive : await browsers.navigateTab(existing.browserId, this.#d.session, existing.handle.tabId, { url: request.url, ...request.wait_until === void 0 ? {} : { waitUntil: request.wait_until }, timeoutMs }, deadline);
     const handle = { ...existing.handle, ...ref, created: existing.handle.created };
     this.#tabs.set(existing.name, { ...existing, handle });
     return this.#opened("Reused", existing.name, this.#browsers.get(existing.browserId) ?? existing, ref, handle, request);
@@ -12290,7 +12445,7 @@ var CodeSession = class {
   /** The page a named tab was opened on, or undefined when the page (or its browser) is gone. */
   async #aliveTab(tab) {
     try {
-      return (await this.#d.browsers.tabs(tab.browserId)).find((ref) => ref.tabId === tab.handle.tabId);
+      return (await this.#d.browsers.tabs(tab.browserId, this.#d.session)).find((ref) => ref.tabId === tab.handle.tabId);
     } catch {
       return void 0;
     }
@@ -12369,7 +12524,7 @@ var CodeSession = class {
     const tab = this.#tabs.get(name);
     if (tab === void 0) return;
     this.#forgetTab(name);
-    await this.#d.browsers.closeTab(tab.browserId, tab.handle.tabId).catch(() => void 0);
+    await this.#d.browsers.closeTab(tab.browserId, this.#d.session, tab.handle.tabId).catch(() => void 0);
     const record = this.#browsers.get(tab.browserId);
     if (record === void 0 || [...this.#tabs.values()].some((other) => other.browserId === record.browserId)) return;
     await this.#dropBrowser(record, kill && record.createdByCode);
@@ -12377,7 +12532,7 @@ var CodeSession = class {
   /** Lets go of this chat's hold on a browser. It closes only when the runtime agrees: other chats may be working on it, and the person's eyes outrank a cell's tidy-up. */
   async #dropBrowser(record, kill) {
     this.#forgetBrowser(record.browserId);
-    await this.#d.browsers.release(record.browserId, { kill, by: { caller: "model", session: this.#d.session } }).catch((error) => console.error("A cell's browser did not close:", codedMessage(error)));
+    await this.#d.browsers.release(record.browserId, { kill, by: { caller: "model", session: this.#d.session, cell: true } }).catch((error) => console.error("A cell's browser did not close:", codedMessage(error)));
   }
   #forgetTab(name) {
     this.#tabs.delete(name);
@@ -12388,7 +12543,7 @@ var CodeSession = class {
     for (const key of [...this.#frozen]) if (key.startsWith(`${browserId}\0`)) this.#frozen.delete(key);
     this.#active?.holds.get(browserId)?.();
     this.#active?.holds.delete(browserId);
-    void this.#d.browsers.release(browserId, { kill: false, by: { caller: "model", session: this.#d.session } }).catch(() => void 0);
+    void this.#d.browsers.release(browserId, { kill: false, by: { caller: "model", session: this.#d.session, cell: true } }).catch(() => void 0);
   }
   #forgetBrowser(browserId) {
     this.#browsers.delete(browserId);
@@ -12405,25 +12560,20 @@ var CodeSession = class {
     const value = [];
     for (const record of this.#known()) {
       this.#holdFor(run, record.browserId);
-      for (const ref of await this.#d.browsers.tabs(record.browserId)) {
-        if (this.#d.browsers.ownedByAnotherChat(record.browserId, ref.tabId, this.#d.session)) continue;
+      for (const ref of await this.#d.browsers.tabs(record.browserId, this.#d.session)) {
         const named = [...this.#tabs.values()].find((tab) => tab.browserId === record.browserId && tab.handle.tabId === ref.tabId);
         value.push({ ...named === void 0 ? {} : { name: named.name }, id: ref.tabId, url: ref.url, title: ref.title, active: ref.active });
       }
     }
     return { text: "", details: { action: "tabs", name: DEFAULT_TAB_NAME, value } };
   }
-  /** `browser.active()`: the tab the person is looking at, adopted like an `open` under its own name or one made up from its id. */
+  /** `browser.active()`: the tab the person is looking at in this session, adopted like an `open` under its own name or one made up from its id. */
   async #activeTab(run) {
-    let heldByAnotherChat = false;
-    for (const record of this.#known()) {
+    const known = this.#known();
+    for (const record of known) {
       this.#holdFor(run, record.browserId);
-      const current = (await this.#d.browsers.tabs(record.browserId)).find((ref) => ref.active);
+      const current = (await this.#d.browsers.tabs(record.browserId, this.#d.session)).find((ref) => ref.active);
       if (current === void 0) continue;
-      if (this.#d.browsers.ownedByAnotherChat(record.browserId, current.tabId, this.#d.session)) {
-        heldByAnotherChat = true;
-        continue;
-      }
       const named = [...this.#tabs.values()].find((tab) => tab.browserId === record.browserId && tab.handle.tabId === current.tabId);
       const name = named?.name ?? `tab-${current.tabId.slice(0, 6)}`;
       const handle = this.#handleFor(current, record, { created: named?.handle.created ?? false });
@@ -12431,8 +12581,8 @@ var CodeSession = class {
       this.#tabs.set(name, { name, browserId: record.browserId, kind: record.kind, handle });
       return { text: "", details: { action: "active", name, url: current.url }, attach: handle };
     }
-    if (heldByAnotherChat) throw new ToolError("The page in view belongs to another chat, and each chat works only on its own tabs. Open a tab of your own with browser.open().");
-    throw new ToolError("No browser is open in this session. Open one with browser.open() first.");
+    if (known.length === 0) throw new ToolError("No browser is open in this session. Open one with browser.open() first.");
+    throw new ToolError("This session has no tab of its own in the browser it holds; each chat works only on its own tabs. Open one with browser.open().");
   }
   // -----------------------------------------------------------------------
   // Holds, take-over, freeze
@@ -12489,7 +12639,7 @@ var CodeSession = class {
         const [browserId, tabId] = key.split("\0");
         if (only !== void 0 && browserId !== only) continue;
         this.#frozen.delete(key);
-        await this.#d.browsers.setFrozen(browserId, tabId, false).catch(() => void 0);
+        await this.#d.browsers.setFrozen(browserId, this.#d.session, tabId, false).catch(() => void 0);
       }
     });
     this.#sweeping = work.catch(() => void 0);
@@ -12514,7 +12664,7 @@ var CodeSession = class {
         }
         for (const tab of [...this.#tabs.values()]) {
           if (tab.browserId !== record.browserId || this.#frozen.has(tabKey(tab.browserId, tab.handle.tabId))) continue;
-          await this.#d.browsers.setFrozen(tab.browserId, tab.handle.tabId, true).then(() => this.#frozen.add(tabKey(tab.browserId, tab.handle.tabId)), () => void 0);
+          await this.#d.browsers.setFrozen(tab.browserId, this.#d.session, tab.handle.tabId, true).then(() => this.#frozen.add(tabKey(tab.browserId, tab.handle.tabId)), () => void 0);
         }
       }
       if (Number.isFinite(nextIn) && this.#active === void 0) this.#armFreeze(nextIn);
@@ -12671,6 +12821,7 @@ var CodeHost = class {
   #spawn;
   #timing;
   #sessions = /* @__PURE__ */ new Map();
+  #spillIds = /* @__PURE__ */ new Map();
   /** Shared by every session so the host-wide cap can hold; each session is also counted on its own (a session's stuck workers refuse that session only). */
   #terminating = new TerminatingWorkers();
   /** Every session's worker reports here: the host's total (DIMENSION_BROWSER_CODE_TOTAL_MB). */
@@ -12694,7 +12845,8 @@ var CodeHost = class {
       }),
       options.browsers.onViewed((browserId) => {
         for (const session of this.#sessions.values()) session.viewed(browserId);
-      })
+      }),
+      ...options.browsers.onContinued === void 0 ? [] : [options.browsers.onContinued((previous, successor) => this.#continue(previous, successor))]
     ];
   }
   #session(id) {
@@ -12719,15 +12871,26 @@ var CodeHost = class {
         excludeWebP: this.#options.excludeWebP ?? false,
         timing: this.#timing,
         onEmpty: () => {
-          if (this.#sessions.get(id) !== created) return;
-          this.#sessions.delete(id);
+          if (this.#spillIds.get(created) === void 0) return;
+          this.#spillIds.delete(created);
+          for (const [key, held] of this.#sessions) if (held === created) this.#sessions.delete(key);
           if (artifactsRoot !== void 0) discardSessionSpills(artifactsRoot, id);
         }
       });
       session = created;
       this.#sessions.set(id, session);
+      this.#spillIds.set(session, id);
     }
     return session;
+  }
+  #continue(previous, successor) {
+    const moving = this.#sessions.get(previous);
+    if (moving === void 0) return true;
+    if (this.#sessions.has(successor)) return false;
+    this.#sessions.delete(previous);
+    moving.continueAs(successor);
+    this.#sessions.set(successor, moving);
+    return true;
   }
   async run(session, o) {
     this.#ranCells = true;
@@ -12759,10 +12922,12 @@ var CodeHost = class {
     if (this.#disposed) return;
     this.#disposed = true;
     for (const stop of this.#unsubscribe) stop();
-    const sessions = [...this.#sessions];
+    const sessions = [...this.#sessions.values()];
+    const spills = [...this.#spillIds.values()];
     this.#sessions.clear();
-    await Promise.allSettled(sessions.map(([, session]) => session.close()));
-    if (this.#options.artifactsRoot !== void 0) for (const [id] of sessions) discardSessionSpills(this.#options.artifactsRoot, id);
+    this.#spillIds.clear();
+    await Promise.allSettled(sessions.map((session) => session.close()));
+    if (this.#options.artifactsRoot !== void 0) for (const id of spills) discardSessionSpills(this.#options.artifactsRoot, id);
     await this.#options.browsers.dispose?.();
     this.#commit?.close();
   }
@@ -13246,6 +13411,7 @@ async function prepare(driver, profile2, recipe, mode, guard) {
       expiresAt: new Date(now + PUBLISH_PENDING_MS).toISOString()
     },
     recipe,
+    seat: driver.key,
     confirming: false,
     touchedWhilePending: false,
     sharedPage: false,
@@ -13964,6 +14130,9 @@ function createEngineDriver(engine, options) {
   return createPuppeteerDriver(engine === "chrome-relay" ? "chrome-relay" : "chromium", options);
 }
 
+// src/engines/types.ts
+var DEFAULT_SEAT = "";
+
 // src/read.ts
 import { lookup } from "node:dns/promises";
 import { isIPv4, isIPv6 } from "node:net";
@@ -14496,6 +14665,7 @@ var CLOSE_RETRY_MS = 3e4;
 var MAX_RELEASED = 64;
 var VIEW_GONE_MS = 30 * 6e4;
 var MAX_FRAMES_RETAINED = 8;
+var MAX_CONTINUATION_HOPS = 16;
 var ACT_BUDGET_MS = 2e4;
 var CELL_ACTIVITY_BEAT_MS = 2e3;
 var MAX_BATCH_DIALOGS = 5;
@@ -14537,7 +14707,7 @@ var TOUCHING_KINDS = { click: true, press: true, type: true, insert: true };
 var BROWSER_WIDE_STEPS = { resize: true };
 var touchesPage = (event) => event.kind !== "wheel" && !(event.kind === "mouse" && event.type === "move");
 function openerKey(opener) {
-  return `${opener.caller ?? ""} ${opener.session ?? ""}`;
+  return `${opener.caller ?? ""} ${opener.session ?? ""}${opener.cell ? " cell" : ""}`;
 }
 function openedBy(openers, asker) {
   if (asker === void 0) return false;
@@ -14618,6 +14788,7 @@ var BrowserRuntime = class {
   /** The code host (src/code/host) hears when a browser ends, and when a View joins one. */
   endListeners = /* @__PURE__ */ new Set();
   viewListeners = /* @__PURE__ */ new Set();
+  continueListeners = /* @__PURE__ */ new Set();
   seam;
   constructor(options = {}) {
     this.options = options;
@@ -14685,12 +14856,12 @@ var BrowserRuntime = class {
         this.openers.get(profile2)?.set(openerKey(opener), opener);
         const { entry } = await launching;
         entry.openers.set(openerKey(opener), opener);
-        return await this.state(entry.browserId, guardedBy(guard, () => this.requireOpen(entry.browserId)));
+        return await this.state(entry.browserId, guardedBy(guard, () => this.requireOpen(entry.browserId)), opener.session);
       }
       const live = profile2 === null ? void 0 : this.byProfile.get(profile2);
       if (profile2 !== null && live !== void 0) {
         live.openers.set(openerKey(opener), opener);
-        return await this.state(live.browserId, guardedBy(guard, () => this.requireOpen(live.browserId)));
+        return await this.state(live.browserId, guardedBy(guard, () => this.requireOpen(live.browserId)), opener.session);
       }
       if (this.byId.size + this.opening.size + (this.readerHeld() ? 1 : 0) < MAX_BROWSERS) break;
       if (await this.leaveForRoom(options.leaving, opener)) continue;
@@ -14704,7 +14875,7 @@ var BrowserRuntime = class {
         const authorize = guardedBy(guard, () => {
           if (this.disposed) fail("disposed", "runtime has been disposed");
         });
-        const state = await this.state(entry.browserId, authorize);
+        const state = await this.state(entry.browserId, authorize, opener.session);
         if (guard !== void 0) await guard();
         guard?.assertCurrent();
         if (this.disposed) fail("disposed", "runtime has been disposed");
@@ -14759,8 +14930,8 @@ var BrowserRuntime = class {
         viewport,
         onClosed: release,
         // The passive sign-in look: a saved profile on our own Chrome, never the relay's and never a throwaway.
-        ...profile2 !== null && engine === "chromium" ? { onPageLoaded: () => {
-          if (entry !== void 0) this.schedulePageProbe(entry);
+        ...profile2 !== null && engine === "chromium" ? { onPageLoaded: (seat) => {
+          if (entry !== void 0) this.schedulePageProbe(entry, seat);
         } } : {},
         ...this.options.headless === void 0 ? {} : { headless: this.options.headless },
         // A browser nobody keeps (no profile) is the agent's own to present as a browser bot checks let through; a saved profile, the View and the relay are the person's and stay as they are (doc 77 §12 decision 2).
@@ -14770,19 +14941,20 @@ var BrowserRuntime = class {
         ...this.options.relayUrl && engine === "chrome-relay" ? { relayUrl: this.options.relayUrl } : {},
         ...attach === void 0 ? {} : { attach }
       });
-      const initial = await driver.state();
+      const launchingSeat = opener.session ?? DEFAULT_SEAT;
+      const initial = await driver.seat(launchingSeat).state();
       if (released) fail("browser_closed", "The browser closed during initialization.");
       entry = {
         browserId: randomBytes10(24).toString("base64url"),
         profile: profile2,
         engine,
         viewport: initial.viewport,
-        documentId: initial.documentId,
-        url: initial.url,
-        title: initial.title,
         driver,
+        seats: /* @__PURE__ */ new Map(),
+        continued: /* @__PURE__ */ new Map(),
+        watching: /* @__PURE__ */ new Map(),
+        wheelSeat: void 0,
         release,
-        revision: 1,
         frames: [],
         queue: Promise.resolve(),
         inputQueue: Promise.resolve(),
@@ -14791,17 +14963,13 @@ var BrowserRuntime = class {
         worker: null,
         publish: null,
         secrets: /* @__PURE__ */ new Set(),
-        logRead: 0,
-        logNoticed: 0,
         annotations,
         openers,
-        tabOwners: /* @__PURE__ */ new Map(),
-        tabActive: /* @__PURE__ */ new Map(),
         takenOver: false,
         starting: null,
         agentAt: null,
         look: profile2 === null || profile2 === RELAY_PROFILE ? null : resolveProfileMeta(profile2, this.store.meta(profile2)),
-        probe: { timer: void 0, relook: void 0, running: void 0, again: false },
+        probe: { timer: void 0, relook: void 0, running: void 0, again: false, seat: launchingSeat },
         lastUsed: performance.now(),
         viewers: 0,
         pending: 0,
@@ -14812,11 +14980,7 @@ var BrowserRuntime = class {
         wheelTimer: void 0
       };
       if (code !== void 0) entry.code = code;
-      const launchingSession = opener.session;
-      if (launchingSession !== void 0) {
-        for (const tab of initial.tabs) entry.tabOwners.set(tab.id, launchingSession);
-        if (initial.activeTabId !== "") entry.tabActive.set(launchingSession, initial.activeTabId);
-      }
+      this.seatOf(entry, launchingSeat);
       if (profile2 !== null && profile2 !== RELAY_PROFILE) entry.notice = this.touchProfile(profile2, driver.app);
       this.byId.set(entry.browserId, entry);
       if (profile2 !== null) this.byProfile.set(profile2, entry);
@@ -14863,6 +15027,7 @@ var BrowserRuntime = class {
         if (!entry.openers.has(mine)) return;
         if (entry.openers.size > 1 || entry.viewers > 0 || entry.takenOver) {
           entry.openers.delete(mine);
+          await this.leaveSeat(entry, by?.session);
           if (entry.openers.size === 0) this.watchUnheld(entry);
           return;
         }
@@ -14993,7 +15158,9 @@ var BrowserRuntime = class {
     if (entry.closed) return { ok: false, code: "source_closed" };
     if (!openedBy(entry.openers, session) && this.viewOf(session) !== browserId) return { ok: false, code: "not_owner" };
     if (entry.engine !== "chromium" || this.options.headless === false) return { ok: false, code: "not_headless" };
-    const state = this.redact(entry, { url: entry.url, title: entry.title });
+    const seat = entry.seats.get(this.seatKey(entry, session));
+    if (seat === void 0) return { ok: false, code: "source_closed" };
+    const state = this.redact(entry, { url: seat.url, title: seat.title });
     return { ok: true, profile: entry.profile === null ? "throwaway" : "saved", url: state.url, title: state.title };
   }
   previewLast = /* @__PURE__ */ new Map();
@@ -15003,7 +15170,9 @@ var BrowserRuntime = class {
     const now = Date.now();
     if (now - (this.previewLast.get(browserId) ?? 0) < 1e3) return void 0;
     this.previewLast.set(browserId, now);
-    const jpeg = await this.byId.get(browserId)?.driver.previewStill().catch(() => void 0);
+    const entry = this.byId.get(browserId);
+    const seat = entry === void 0 ? void 0 : entry.seats.get(this.seatKey(entry, session));
+    const jpeg = seat === void 0 ? void 0 : await seat.page.previewStill().catch(() => void 0);
     return jpeg && jpeg.byteLength <= 64 * 1024 ? Buffer.from(jpeg).toString("base64") : void 0;
   }
   // -----------------------------------------------------------------------
@@ -15049,9 +15218,19 @@ var BrowserRuntime = class {
     if (!entry.takenOver || entry.viewers > 0 || entry.closed || this.disposed) return;
     entry.wheelTimer = setTimeout(() => {
       entry.wheelTimer = void 0;
-      if (entry.takenOver && entry.viewers === 0) entry.takenOver = false;
+      if (entry.takenOver && entry.viewers === 0) this.returnWheel(entry);
     }, this.viewGoneMs);
     entry.wheelTimer.unref();
+  }
+  returnWheel(entry) {
+    entry.takenOver = false;
+    const seat = entry.wheelSeat;
+    entry.wheelSeat = void 0;
+    if (seat !== void 0) this.dropIfLeft(entry, seat);
+  }
+  dropIfLeft(entry, session) {
+    if (entry.closed) return;
+    void this.serialize(entry, () => this.leaveSeat(entry, session)).catch((error) => console.error("A chat's tabs were not closed:", describe3(error)));
   }
   /** Look at `entry` again after `afterMs`. One timer per idle period, never one per call: a call only stamps `lastUsed`. */
   watchIdle(entry, afterMs) {
@@ -15126,8 +15305,10 @@ var BrowserRuntime = class {
    * A View joined `browserId`'s live stream (stream.ts): while any View is joined nobody may give the browser up, and it is not idle.
    * Returns what ends that. A count, not a clock: a View whose page answers slowly is still watching.
    */
-  viewing(browserId) {
+  viewing(browserId, session) {
     const entry = this.require(browserId);
+    const key = this.liveSeat(entry, session).key;
+    entry.watching.set(key, (entry.watching.get(key) ?? 0) + 1);
     entry.viewers += 1;
     this.watchWheel(entry);
     this.wake(browserId);
@@ -15137,7 +15318,12 @@ var BrowserRuntime = class {
       ended = true;
       entry.viewers -= 1;
       entry.lastUsed = performance.now();
+      const now = this.seatKey(entry, session);
+      const left = (entry.watching.get(now) ?? 1) - 1;
+      if (left > 0) entry.watching.set(now, left);
+      else entry.watching.delete(now);
       this.watchWheel(entry);
+      if (left <= 0) this.dropIfLeft(entry, now);
     };
   }
   previewHolding(browserId) {
@@ -15188,7 +15374,7 @@ var BrowserRuntime = class {
   codeSeam() {
     return this.seam ??= {
       open: async (options, opener, code, attach) => await this.open(options, opener, code, attach),
-      resize: async (browserId, viewport, scale) => await this.resize(browserId, viewport, scale),
+      resize: async (browserId, session, viewport, scale) => await this.resize(browserId, viewport, scale, session),
       close: async (browserId, session) => await this.close(browserId, void 0, void 0, session),
       require: (browserId) => this.require(browserId),
       resolveProfile: (raw) => this.resolveProfile(raw, "chromium"),
@@ -15207,11 +15393,6 @@ var BrowserRuntime = class {
         const entry = id === void 0 ? void 0 : this.byId.get(id);
         return entry === void 0 || entry.closed ? void 0 : entry;
       },
-      tabOwner: (browserId, tabId) => this.byId.get(browserId)?.tabOwners.get(tabId),
-      claimTab: (browserId, tabId, session) => {
-        const owners = this.byId.get(browserId)?.tabOwners;
-        if (owners !== void 0 && !owners.has(tabId)) owners.set(tabId, session);
-      },
       bindView: (session, browserId) => this.bindView(session, browserId),
       hold: (entry) => this.holdWork(entry),
       working: (entry) => this.working(entry),
@@ -15223,51 +15404,49 @@ var BrowserRuntime = class {
       onViewed: (listener) => {
         this.viewListeners.add(listener);
         return () => void this.viewListeners.delete(listener);
+      },
+      onContinued: (listener) => {
+        this.continueListeners.add(listener);
+        return () => void this.continueListeners.delete(listener);
       }
     };
   }
   // -----------------------------------------------------------------------
   // Read paths
   // -----------------------------------------------------------------------
-  async state(browserId, guard) {
-    return await this.serialize(this.require(browserId), async (entry) => this.redact(entry, await this.buildState(entry)), { guard });
+  async state(browserId, guard, session) {
+    return await this.serialize(this.require(browserId), async (entry) => this.redact(entry, await this.buildState(entry, this.seatOf(entry, session))), { guard });
   }
-  /** The live picture, for the View's direct channel (stream.ts): the driver's own cast, never queued behind page work. */
-  watchFrames(browserId, onFrame, size) {
-    return this.require(browserId).driver.watchFrames(onFrame, size);
-  }
-  /** `state`, but NOT queued behind page work: the live view keeps reading it while a navigation or action is in flight. */
-  async liveState(browserId) {
+  watchFrames(browserId, session, onFrame, size) {
     const entry = this.require(browserId);
-    const state = await this.buildState(entry);
-    const picker = entry.driver.picker();
+    return this.liveSeat(entry, session).page.watchFrames(onFrame, size);
+  }
+  async liveState(browserId, session) {
+    const entry = this.require(browserId);
+    const seat = this.liveSeat(entry, session);
+    const state = await this.buildState(entry, seat);
+    const picker = seat.page.picker();
     return this.redact(entry, picker === null ? state : { ...state, picker });
   }
-  /**
-   * The human's own mouse, wheel and keys on the active tab (the View's direct channel). Like the live picture it is NOT queued behind
-   * page work, so a click never waits for a navigation, but batches apply one after another. The rules `act` has for the View hold:
-   * a task owns its page, a click or key on the page a publish waits on marks the publish touched, and while the bar's Post is being
-   * submitted the page takes no input at all (an `act` waited behind it in the page queue; this door has to refuse).
-   */
-  async input(browserId, events) {
+  async input(browserId, session, events) {
     const entry = this.require(browserId);
-    const admitted = admitInput(events, entry.viewport);
+    const seat = this.liveSeat(entry, session);
+    const admitted = admitInput(events, seat.viewport);
     const run = async () => {
       if (entry.closed) fail("unknown_browser", "unknown or already closed browserId");
       refuseWhileBusy(entry, "app");
       refuseWhileSubmitting(entry);
-      const pinned = isPending(entry.publish) && admitted.some(touchesPage) ? entry.publish : null;
-      const touching = pinned !== null && ((await entry.driver.state().catch(() => null))?.activeTabId ?? pinned.record.tabId) === pinned.record.tabId ? pinned : null;
+      const touching = admitted.some(touchesPage) ? await this.pinnedPublish(entry, seat) : null;
       refuseWhileSubmitting(entry);
       const touchedBefore = touching?.touchedWhilePending ?? false;
       if (touching) touching.touchedWhilePending = true;
       try {
-        await entry.driver.input(admitted);
+        await seat.page.input(admitted);
       } catch (error) {
         if (error instanceof ActionNotDispatched) {
           if (touching) touching.touchedWhilePending = touchedBefore;
         } else {
-          entry.revision += 1;
+          seat.revision += 1;
         }
         throw error;
       }
@@ -15276,16 +15455,22 @@ var BrowserRuntime = class {
     entry.inputQueue = next.catch(() => void 0);
     return next;
   }
-  /** A fresh PNG capture, retained so it can be annotated. */
-  async frame(browserId) {
+  async pinnedPublish(entry, seat) {
+    const pinned = isPending(entry.publish) ? entry.publish : null;
+    if (pinned === null || pinned.seat !== seat.key) return null;
+    const shown2 = await seat.page.state().catch(() => null);
+    return (shown2?.activeTabId ?? pinned.record.tabId) === pinned.record.tabId ? pinned : null;
+  }
+  async frame(browserId, session) {
     return await this.serialize(this.require(browserId), async (entry) => {
-      const before = await this.refreshState(entry);
-      const revision = entry.revision;
+      const seat = this.seatOf(entry, session);
+      const before = await this.refreshState(entry, seat);
+      const revision = seat.revision;
       const url = before.url;
-      const { shot, scroll } = await this.captureSettled(entry);
+      const { shot, scroll } = await this.captureSettled(seat);
       const capturedAt = (/* @__PURE__ */ new Date()).toISOString();
-      const state = await this.buildState(entry);
-      if (entry.revision !== revision || state.url !== url) {
+      const state = await this.buildState(entry, seat);
+      if (seat.revision !== revision || state.url !== url) {
         fail("stale_frame", "The page navigated during capture; request a new frame.");
       }
       const bytes = Buffer.from(shot.buffer, shot.byteOffset, shot.byteLength);
@@ -15297,7 +15482,8 @@ var BrowserRuntime = class {
         url,
         title: state.title,
         revision,
-        viewport: entry.viewport,
+        seat: seat.key,
+        viewport: seat.viewport,
         scroll,
         capturedAt
       };
@@ -15312,16 +15498,11 @@ var BrowserRuntime = class {
       };
     });
   }
-  /**
-   * The picture of the page and where it is scrolled, as one thing. A wheel scroll animates for a moment, and a picture
-   * taken in the middle of it shows no position the page was ever at; the position is read on both sides of the capture
-   * and the capture is taken again, a few times, until they agree.
-   */
-  async captureSettled(entry) {
+  async captureSettled(seat) {
     for (let attempt = 1; ; attempt += 1) {
-      const from = await entry.driver.scroll();
-      const shot = await entry.driver.screenshot();
-      const scroll = await entry.driver.scroll();
+      const from = await seat.page.scroll();
+      const shot = await seat.page.screenshot();
+      const scroll = await seat.page.scroll();
       if (scroll.x === from.x && scroll.y === from.y) return { shot, scroll };
       if (attempt === SCROLL_SETTLE_ATTEMPTS) fail("stale_frame", "The page kept scrolling while the picture was taken; request a new frame.");
       const { promise: rested, resolve: resolve9 } = Promise.withResolvers();
@@ -15329,15 +15510,15 @@ var BrowserRuntime = class {
       await rested;
     }
   }
-  /** A read like `snapshot`; the picture is for a model, so nothing of it is kept (`entry.frames` holds annotatable frames only). */
-  async shot(browserId, request = {}, guard) {
+  async shot(browserId, request = {}, guard, session) {
     const scale = request.scale;
     if (scale !== void 0 && !(Number.isFinite(scale) && scale > 0 && scale <= 1)) fail("bad_shot", "scale must be above 0 and at most 1");
     if (request.fullPage && request.selector !== void 0) fail("bad_shot", "pass fullPage or selector, not both");
     const selector3 = request.selector === void 0 ? void 0 : requireReadSelector(request.selector);
     return await this.serialize(this.require(browserId), async (entry) => {
-      const state = await this.refreshState(entry);
-      const picture = await entry.driver.shotForModel({
+      const seat = this.seatOf(entry, session);
+      const state = await this.refreshState(entry, seat);
+      const picture = await seat.page.shotForModel({
         ...request.fullPage ? { fullPage: true } : {},
         ...selector3 === void 0 ? {} : { selector: selector3 },
         ...scale === void 0 ? {} : { scale }
@@ -15345,63 +15526,56 @@ var BrowserRuntime = class {
       return { ...picture, url: this.redact(entry, state.url) };
     }, { guard });
   }
-  async logs(browserId, guard) {
+  async logs(browserId, guard, session) {
     const entry = this.require(browserId);
     if (guard !== void 0) await guard();
     guard?.assertCurrent();
-    const fresh = entry.driver.logs().filter((log) => log.n > entry.logRead);
-    entry.logRead = Math.max(entry.logRead, fresh.at(-1)?.n ?? 0);
+    const seat = this.seatOf(entry, session);
+    const fresh = seat.page.logs().filter((log) => log.n > seat.logRead);
+    seat.logRead = Math.max(seat.logRead, fresh.at(-1)?.n ?? 0);
     return this.redact(entry, fresh);
   }
-  /** How many log entries are newer than anything a model was told or shown; they count as told from now on. */
-  noticeLogs(entry) {
-    const told = Math.max(entry.logRead, entry.logNoticed);
-    const entries = entry.driver.logs();
-    entry.logNoticed = Math.max(told, entries.at(-1)?.n ?? 0);
+  noticeLogs(seat) {
+    const told = Math.max(seat.logRead, seat.logNoticed);
+    const entries = seat.page.logs();
+    seat.logNoticed = Math.max(told, entries.at(-1)?.n ?? 0);
     return entries.filter((log) => log.n > told).length;
   }
-  async snapshot(browserId, guard) {
+  async snapshot(browserId, guard, session) {
     return await this.serialize(this.require(browserId), async (entry) => {
+      const seat = this.seatOf(entry, session);
       for (let attempt = 1; ; attempt += 1) {
-        await this.refreshState(entry);
-        const revision = entry.revision;
-        const text2 = await entry.driver.snapshot(MAX_SNAPSHOT_CHARS);
-        const state = await this.buildState(entry);
-        if (entry.revision === revision) return this.redact(entry, { state, text: text2 });
+        await this.refreshState(entry, seat);
+        const revision = seat.revision;
+        const text2 = await seat.page.snapshot(MAX_SNAPSHOT_CHARS);
+        const state = await this.buildState(entry, seat);
+        if (seat.revision === revision) return this.redact(entry, { state, text: text2 });
         if (attempt === 2) fail("stale_snapshot", "The document changed during inspection.");
       }
     }, { guard });
   }
-  /**
-   * The page under the regions the human marked on the retained frame `frameId`: its address and title as captured,
-   * where it is scrolled, and the elements under each region. The picture is the View's own frame; the shared
-   * annotation kit paints the marks onto it and cuts the detail crops, so nothing here carries pixels.
-   *
-   * Honesty note baked into the answer: the frame is what was captured at `capturedAt`, the elements are read from the
-   * page as it is NOW (`readAt`). On a dynamic page those can disagree even at the same revision; we never claim
-   * they are the same instant.
-   */
-  async annotate(browserId, frameId, regions) {
+  async annotate(browserId, frameId, regions, session) {
     const entry = this.require(browserId);
     if (!Array.isArray(regions) || regions.length === 0 || regions.length > MAX_ANNOTATION_REGIONS) {
       fail("bad_region", `annotate needs between 1 and ${MAX_ANNOTATION_REGIONS} regions`);
     }
     return await this.serialize(entry, async () => {
-      await this.refreshState(entry);
-      const record = entry.frames.find((f) => f.id === frameId);
+      const seat = this.seatOf(entry, session);
+      await this.refreshState(entry, seat);
+      const record = entry.frames.find((f) => f.id === frameId && f.seat === seat.key);
       if (!record) {
         fail("unknown_frame", `frame ${frameId} is not retained (only the last ${MAX_FRAMES_RETAINED} frames are)`);
       }
-      if (record.revision !== entry.revision) {
+      if (record.revision !== seat.revision) {
         fail(
           "stale_frame",
-          `frame ${frameId} was captured at revision ${record.revision}; the page is now at revision ${entry.revision}. Capture a new frame.`
+          `frame ${frameId} was captured at revision ${record.revision}; the page is now at revision ${seat.revision}. Capture a new frame.`
         );
       }
       const clamped = regions.map((region) => clampRegion(region, record.viewport));
-      const read2 = await entry.driver.elements(clamped, MAX_ELEMENT_CHARS);
-      await this.refreshState(entry);
-      if (record.revision !== entry.revision) fail("stale_frame", "The document changed while reading annotation context.");
+      const read2 = await seat.page.elements(clamped, MAX_ELEMENT_CHARS);
+      await this.refreshState(entry, seat);
+      if (record.revision !== seat.revision) fail("stale_frame", "The document changed while reading annotation context.");
       if (read2.scroll.x !== record.scroll.x || read2.scroll.y !== record.scroll.y) {
         fail(
           "stale_frame",
@@ -15431,7 +15605,81 @@ var BrowserRuntime = class {
     for (const entry of [...this.byId.values()]) {
       if (entry.worker && entry.taskSession === sessionId) await this.stopTask(entry);
       if (releaseSessionHolds(entry, sessionId) && entry.openers.size === 0) this.watchUnheld(entry);
+      await this.serialize(entry, () => this.leaveSeat(entry, sessionId)).catch((error) => console.error("A session's tabs were not closed:", describe3(error)));
     }
+  }
+  continueProfileSession(previous, successor) {
+    if (previous === successor) return;
+    const shown2 = this.viewBySession.get(previous);
+    if (shown2 !== void 0) {
+      this.viewBySession.delete(previous);
+      if (!this.viewBySession.has(successor)) this.viewBySession.set(successor, shown2);
+    }
+    let cellsFollow = true;
+    for (const listener of [...this.continueListeners]) if (!listener(previous, successor)) cellsFollow = false;
+    for (const openers of this.openers.values()) moveHolds(openers, previous, successor, cellsFollow);
+    for (const entry of this.byId.values()) {
+      if (entry.closed) continue;
+      moveHolds(entry.openers, previous, successor, cellsFollow);
+      if (entry.taskSession === previous) entry.taskSession = successor;
+      if (entry.publish?.seat === previous) entry.publish.seat = successor;
+      if (entry.probe.seat === previous) entry.probe.seat = successor;
+      for (const frame of entry.frames) if (frame.seat === previous) frame.seat = successor;
+      if (entry.wheelSeat === previous) entry.wheelSeat = successor;
+      const seat = entry.seats.get(previous);
+      if (seat === void 0) continue;
+      entry.seats.delete(previous);
+      if (!entry.seats.has(successor)) {
+        seat.key = successor;
+        entry.seats.set(successor, seat);
+        entry.continued.set(previous, successor);
+        const watched = entry.watching.get(previous);
+        if (watched !== void 0) {
+          entry.watching.delete(previous);
+          entry.watching.set(successor, (entry.watching.get(successor) ?? 0) + watched);
+        }
+      }
+      entry.driver.moveSeat(previous, successor);
+    }
+  }
+  seatKey(entry, session) {
+    let key = session ?? DEFAULT_SEAT;
+    for (let hop = 0; hop < MAX_CONTINUATION_HOPS; hop += 1) {
+      const next = entry.continued.get(key);
+      if (next === void 0) break;
+      key = next;
+    }
+    return key;
+  }
+  liveSeat(entry, session) {
+    const seat = entry.seats.get(this.seatKey(entry, session));
+    if (seat === void 0) fail("no_seat", "this chat has left the browser and its tabs are closed; open the browser again to see it");
+    return seat;
+  }
+  seatOf(entry, session) {
+    const key = session ?? DEFAULT_SEAT;
+    const known = entry.seats.get(key);
+    if (known !== void 0) return known;
+    const seat = { key, page: entry.driver.seat(key), url: "", title: "", documentId: "", revision: 1, viewport: entry.viewport, logRead: 0, logNoticed: 0 };
+    entry.seats.set(key, seat);
+    return seat;
+  }
+  async leaveSeat(entry, session) {
+    if (session === void 0 || session === DEFAULT_SEAT) return;
+    const kept = () => entry.closed || openedBy(entry.openers, session) || this.personHolds(entry, session);
+    if (kept()) return;
+    if (entry.worker && entry.taskSession === session) await this.stopTask(entry);
+    if (kept()) return;
+    if (entry.publish !== null && entry.publish.seat === session && !entry.publish.confirming && isPending(entry.publish)) {
+      cancel(entry.publish, "The chat that prepared this post left the browser and its tab was closed. Nothing was submitted.");
+    }
+    entry.seats.delete(session);
+    for (const [from, to] of [...entry.continued]) if (to === session) entry.continued.delete(from);
+    for (let index = entry.frames.length - 1; index >= 0; index -= 1) if (entry.frames[index]?.seat === session) entry.frames.splice(index, 1);
+    await entry.driver.dropSeat(session);
+  }
+  personHolds(entry, session) {
+    return (entry.watching.get(session) ?? 0) > 0 || entry.takenOver && entry.wheelSeat === session;
   }
   requireOpen(browserId, allowClosed = false) {
     if (this.disposed) fail("disposed", "runtime has been disposed");
@@ -15497,7 +15745,7 @@ var BrowserRuntime = class {
     this.connectionsChanged();
     return created;
   }
-  async control(browserId, mode, caller) {
+  async control(browserId, mode, caller, session) {
     if (caller !== "app") fail("human_only", "only the person in the View can take a browser over or hand it back");
     if (!CONTROL_MODES.includes(mode)) fail("bad_control", `mode must be one of: ${CONTROL_MODES.join(", ")}`);
     const entry = this.require(browserId);
@@ -15507,10 +15755,13 @@ var BrowserRuntime = class {
       if (entry.starting === "post") fail("publish_pending", "a post is being prepared on this browser; take over once it is posted or cancelled");
       if (entry.starting === "task") fail("task_running", "a browser_task is starting on this browser; take over once it has finished or been cancelled");
     }
-    entry.takenOver = mode === "take";
+    if (mode === "take") {
+      entry.takenOver = true;
+      entry.wheelSeat = this.seatKey(entry, session);
+    } else if (entry.takenOver) this.returnWheel(entry);
     this.watchWheel(entry);
     if (mode === "take") this.notifyEnd(entry, "taken-over");
-    return this.redact(entry, await this.buildState(entry));
+    return this.redact(entry, await this.buildState(entry, this.seatOf(entry, session)));
   }
   async leave(browserId, caller) {
     if (caller !== "app") fail("human_only", "only the person in the View can leave a browser for another profile");
@@ -15521,7 +15772,7 @@ var BrowserRuntime = class {
     }
     if (entry.closed || entry.retiring !== void 0) return { closed: true };
     const heldWheel = entry.takenOver;
-    entry.takenOver = false;
+    if (entry.takenOver) this.returnWheel(entry);
     clearTimeout(entry.wheelTimer);
     entry.wheelTimer = void 0;
     if (this.keptOnLeave(entry, heldWheel)) return { closed: false };
@@ -15674,8 +15925,10 @@ var BrowserRuntime = class {
     return this.options.probes?.settleMs ?? SETTLE_MS2;
   }
   /** A page just loaded (or changed route) in the active tab: look at it shortly, once however many events come. */
-  schedulePageProbe(entry) {
+  schedulePageProbe(entry, seat) {
     if (this.disposed || entry.closed) return;
+    if (!entry.seats.has(seat)) return;
+    entry.probe.seat = seat;
     clearTimeout(entry.probe.timer);
     clearTimeout(entry.probe.relook);
     const timer = setTimeout(() => void this.probeLoaded(entry), PROBE_DEBOUNCE_MS);
@@ -15749,7 +16002,9 @@ var BrowserRuntime = class {
     if (profile2 === null || profile2 === RELAY_PROFILE) return;
     let looked;
     try {
-      const before = await entry.driver.state();
+      const page = entry.seats.get(relook?.seat ?? entry.probe.seat)?.page;
+      if (page === void 0) return;
+      const before = await page.state();
       if (entry.closed && !closing || before.loading) return;
       if (relook !== void 0 && (before.url !== relook.url || before.activeTabId !== relook.tabId)) {
         looked = relook.url;
@@ -15763,12 +16018,12 @@ var BrowserRuntime = class {
         this.noteVisit(profile2, before.url, host);
         return;
       }
-      const verdict = await readProbe(entry.driver, probe, before.url, settleMs);
+      const verdict = await readProbe(page, probe, before.url, settleMs);
       if (verdict === void 0) return;
-      const after = await entry.driver.state();
+      const after = await page.state();
       if (after.url !== before.url || after.activeTabId !== before.activeTabId) return;
       if (!verdict.signedIn && settleMs > 0) {
-        this.scheduleRelook(entry, { url: before.url, tabId: before.activeTabId });
+        this.scheduleRelook(entry, { url: before.url, tabId: before.activeTabId, seat: page.key });
         return;
       }
       this.noteVerdict(entry, profile2, before.url, host, verdict);
@@ -15804,100 +16059,60 @@ ${host}`;
   // -----------------------------------------------------------------------
   // Tabs
   // -----------------------------------------------------------------------
-  /** Fit the page to the View's size and pixel ratio (bounded like open's viewport; ratio 1-2). */
-  async resize(browserId, viewport, scale = 1) {
+  async resize(browserId, viewport, scale = 1, session) {
     const entry = this.require(browserId);
     const size = normalizeViewport(viewport);
     const ratio = Number.isFinite(scale) ? Math.min(2, Math.max(1, Math.round(scale * 4) / 4)) : 1;
     return await this.serialize(entry, async () => {
-      await entry.driver.resize(size, ratio);
-      return this.redact(entry, await this.buildState(entry));
+      const seat = this.seatOf(entry, session);
+      await seat.page.resize(size, ratio);
+      return this.redact(entry, await this.buildState(entry, seat));
     });
   }
-  ownTab(entry, session, tabId) {
-    if (session === void 0 || tabId === "") return;
-    const held = entry.tabOwners.get(tabId);
-    if (held !== void 0 && held !== session) return;
-    entry.tabOwners.set(tabId, session);
-    entry.tabActive.set(session, tabId);
-  }
-  async adoptActiveTab(entry, session) {
-    if (session === void 0) return;
-    const state = await entry.driver.state().catch(() => null);
-    if (state !== null) this.ownTab(entry, session, state.activeTabId);
-  }
-  forgetTab(entry, tabId) {
-    entry.tabOwners.delete(tabId);
-    for (const [session, active] of [...entry.tabActive]) if (active === tabId) entry.tabActive.delete(session);
-  }
-  async pinTab(entry, caller, session, opening, guard) {
-    if (session === void 0 || caller === "app") return;
-    const mine = entry.tabActive.get(session);
-    if (mine !== void 0) {
-      try {
-        await entry.driver.activateTab(mine, guard);
-        return;
-      } catch (error) {
-        if (!(error instanceof ActionNotDispatched)) throw error;
-        entry.tabActive.delete(session);
-      }
-    }
-    if (opening) {
-      this.ownTab(entry, session, (await entry.driver.openTab(void 0, void 0, guard)).tabId);
-      return;
-    }
-    fail("no_tab_of_yours", 'no_tab_of_yours: you have no tab of your own in this browser; each chat works on its own tabs. Open one first with tab new ({"kind":"tab","op":"new"}) or browser_open with a url.');
+  async ensureTab(seat, opening, guard) {
+    if (seat.page.activeTabId() !== void 0) return;
+    if (!opening) fail("no_tab_of_yours", NO_TAB_OF_YOURS);
+    await seat.page.openTab(void 0, void 0, guard);
   }
   async tab(browserId, request, caller, session) {
     const entry = this.require(browserId);
     return await this.serialize(entry, async () => {
       admitCaller(entry, caller);
-      await this.adoptActiveTab(entry, session);
-      const planned = admitTab(request, entry, session, caller);
-      await this.applyTab(entry, planned, session);
-      const state = await this.buildState(entry);
-      this.ownTab(entry, session, state.activeTabId);
-      return this.redact(entry, state);
+      const seat = this.seatOf(entry, session);
+      await this.applyTab(seat, admitTab(request));
+      return this.redact(entry, await this.buildState(entry, seat));
     });
   }
-  /** One admitted tab operation, under the caller's lock. */
-  async applyTab(entry, tab, session, guard) {
+  async applyTab(seat, tab, guard) {
     switch (tab.op) {
-      case "new": {
-        const made = await entry.driver.openTab(tab.url, void 0, guard).catch((error) => {
+      case "new":
+        await seat.page.openTab(tab.url, void 0, guard).catch((error) => {
           if (error instanceof ActionNotDispatched) throw error;
           return fail("tab_failed", `opening a new tab${tab.url ? ` at ${tab.url}` : ""} failed: ${describe3(error)}`);
         });
-        this.ownTab(entry, session, made.tabId);
         break;
-      }
       case "activate":
-        await entry.driver.activateTab(tab.tabId, guard);
-        this.ownTab(entry, session, tab.tabId);
+        await seat.page.activateTab(tab.tabId, guard);
         break;
       case "close":
-        await entry.driver.closeTab(tab.tabId, guard);
-        this.forgetTab(entry, tab.tabId);
+        await seat.page.closeTab(tab.tabId, guard);
         break;
     }
   }
-  // -----------------------------------------------------------------------
-  // Actions
-  // -----------------------------------------------------------------------
   async act(browserId, input, caller, session, guard, opening = false) {
     const entry = this.require(browserId);
     return await this.serialize(entry, async () => {
       admitCaller(entry, caller, !opening);
-      await this.adoptActiveTab(entry, session);
+      const seat = this.seatOf(entry, session);
       const action = this.admit(entry, input, caller);
       let done;
       try {
-        if (!BROWSER_WIDE_STEPS[action.kind]) await this.pinTab(entry, caller, session, action.kind === "navigate", guard);
-        done = await this.dispatch(entry, action, caller, guard);
+        if (!BROWSER_WIDE_STEPS[action.kind]) await this.ensureTab(seat, action.kind === "navigate", guard);
+        done = await this.dispatch(entry, seat, action, caller, guard);
       } catch (error) {
         done = { status: "failed", error: describe3(error) };
       }
-      return await this.actionResult(entry, session, done);
+      return await this.actionResult(entry, seat, done);
     }, { guard });
   }
   async upload(browserId, request, caller, session, guard) {
@@ -15905,7 +16120,7 @@ ${host}`;
     return await this.serialize(entry, async () => {
       admitCaller(entry, caller);
       if (caller === "app") fail("bad_action", "upload is the agent's: the person picks files with the page's own picker");
-      await this.adoptActiveTab(entry, session);
+      const seat = this.seatOf(entry, session);
       const admitted = {
         selector: requireSelector(request.selector),
         paths: requireLocalFiles(request.paths, "paths", this.store.rootDir),
@@ -15914,23 +16129,21 @@ ${host}`;
       };
       let done;
       try {
-        await this.pinTab(entry, caller, session, false, guard);
-        const outcome = await entry.driver.upload(admitted, guard);
+        await this.ensureTab(seat, false, guard);
+        const outcome = await seat.page.upload(admitted, guard);
         done = { status: "completed", ...outcome.dialogs ? { dialogs: outcome.dialogs } : {} };
       } catch (error) {
-        done = notCompleted(entry, error);
+        done = notCompleted(seat, error);
       }
-      return await this.actionResult(entry, session, done);
+      return await this.actionResult(entry, seat, done);
     }, { guard });
   }
-  async actionResult(entry, session, done) {
+  async actionResult(entry, seat, done) {
     if (done.status !== "completed") {
-      const failedState = await this.buildState(entry).catch(() => this.staleState(entry));
-      this.ownTab(entry, session, failedState.activeTabId);
+      const failedState = await this.buildState(entry, seat).catch(() => this.staleState(entry, seat));
       return this.redact(entry, { status: done.status, error: done.error, state: failedState });
     }
-    const state = await this.buildState(entry);
-    this.ownTab(entry, session, state.activeTabId);
+    const state = await this.buildState(entry, seat);
     return this.redact(entry, {
       status: "completed",
       state,
@@ -15938,31 +16151,19 @@ ${host}`;
       ...done.dialogs ? { dialogs: done.dialogs } : {}
     });
   }
-  /**
-   * A batch of steps under the one per-browser lock (a loop of `act` would take it once per step and let another
-   * caller's action land between two of them). Refused once; every step is checked before the first reaches the
-   * page; steps run in order until one is not `completed` or the time budget is spent (a host times a call out, and a
-   * caller that never heard back would send the same submit again). The state is read once, at the end.
-   */
   async actMany(browserId, steps, caller, session, guard) {
     const entry = this.require(browserId);
     if (!Array.isArray(steps) || steps.length < 1 || steps.length > MAX_BATCH_STEPS) fail("bad_action", `actions must be 1-${MAX_BATCH_STEPS} steps`);
     return await this.serialize(entry, async () => {
       admitCaller(entry, caller);
-      await this.adoptActiveTab(entry, session);
-      const plan = steps.map((step) => this.admitStep(entry, step, caller, session));
+      const seat = this.seatOf(entry, session);
+      const plan = steps.map((step) => this.admitStep(entry, step, caller));
       const budget = this.options.actBudgetMs ?? ACT_BUDGET_MS;
       const deadline = Date.now() + budget;
       const outcomes = [];
       const dialogs = [];
       let valueChars = MAX_EVAL_RESULT_CHARS;
       let stopped;
-      let pinned = false;
-      const pin = async (opening) => {
-        if (pinned) return;
-        pinned = true;
-        await this.pinTab(entry, caller, session, opening, guard);
-      };
       for (const [index, step] of plan.entries()) {
         const authorization = guard?.();
         if (authorization !== void 0) await authorization;
@@ -15975,7 +16176,7 @@ ${host}`;
           stopped = { status: "timeout", error: `the batch's time budget (${budget} ms) ran out after ${index} of ${plan.length} steps; send the remaining steps in a new call` };
           break;
         }
-        const done = await this.runStep(entry, step, caller, session, valueChars, guard, pin);
+        const done = await this.runStep(entry, seat, step, caller, valueChars, guard);
         valueChars -= done.value?.length ?? 0;
         outcomes.push({
           kind: step.kind,
@@ -15991,10 +16192,9 @@ ${host}`;
           break;
         }
       }
-      const state = stopped ? await this.buildState(entry).catch(() => this.staleState(entry)) : await this.buildState(entry);
-      this.ownTab(entry, session, state.activeTabId);
+      const state = stopped ? await this.buildState(entry, seat).catch(() => this.staleState(entry, seat)) : await this.buildState(entry, seat);
       const completed = outcomes.filter((outcome) => outcome.status === "completed").length;
-      const newErrors = caller === "app" ? 0 : this.noticeLogs(entry);
+      const newErrors = caller === "app" ? 0 : this.noticeLogs(seat);
       return this.redact(entry, {
         status: stopped?.status ?? "completed",
         ...stopped?.error === void 0 ? {} : { error: stopped.error },
@@ -16006,22 +16206,22 @@ ${host}`;
       });
     }, { guard });
   }
-  async runStep(entry, step, caller, session, valueChars, guard, pin) {
-    if (step.kind === "tab") return await this.tabStep(entry, step, session, guard);
+  async runStep(entry, seat, step, caller, valueChars, guard) {
+    if (step.kind === "tab") return await this.tabStep(seat, step, guard);
     if (!BROWSER_WIDE_STEPS[step.kind]) {
       try {
-        await pin(step.kind === "navigate");
+        await this.ensureTab(seat, step.kind === "navigate", guard);
       } catch (error) {
         return { status: "failed", error: describe3(error) };
       }
     }
     switch (step.kind) {
       case "wait":
-        return this.waitStep(entry, step);
+        return this.waitStep(entry, seat, step);
       case "eval":
-        return this.evalStep(entry, step, valueChars);
+        return this.evalStep(seat, step, valueChars);
       default:
-        return this.dispatch(entry, step, caller, guard);
+        return this.dispatch(entry, seat, step, caller, guard);
     }
   }
   /**
@@ -16036,13 +16236,13 @@ ${host}`;
     }
     return action;
   }
-  admitStep(entry, step, caller, session) {
+  admitStep(entry, step, caller) {
     if (!step || typeof step !== "object") fail("bad_action", "each step must be an object");
     switch (step.kind) {
       case "wait":
         return { kind: "wait", ...validateWait(step) };
       case "tab":
-        return admitTab(step, entry, session, caller);
+        return admitTab(step);
       case "eval":
         return this.admitEval(entry, step);
       default:
@@ -16059,10 +16259,8 @@ ${host}`;
     }
     return { kind: "eval", expression: step.expression };
   }
-  /** One admitted action, dispatched once on the active tab. A failure is a status, never a throw: earlier steps of a batch stay accounted for. */
-  async dispatch(entry, action, caller, guard) {
-    const pinned = caller === "app" && TOUCHING_KINDS[action.kind] && isPending(entry.publish) ? entry.publish : null;
-    const touching = pinned !== null && ((await entry.driver.state().catch(() => null))?.activeTabId ?? pinned.record.tabId) === pinned.record.tabId ? pinned : null;
+  async dispatch(entry, seat, action, caller, guard) {
+    const touching = caller === "app" && TOUCHING_KINDS[action.kind] ? await this.pinnedPublish(entry, seat) : null;
     let created = false;
     let password;
     if (action.generatePassword || action.useSavedPassword) {
@@ -16080,11 +16278,11 @@ ${host}`;
     }
     let outcome;
     try {
-      outcome = await entry.driver.perform(action, password, guard);
+      outcome = await seat.page.perform(action, password, guard);
       if (touching) touching.touchedWhilePending = true;
     } catch (error) {
       if (touching && !(error instanceof ActionNotDispatched)) touching.touchedWhilePending = true;
-      return notCompleted(entry, error);
+      return notCompleted(seat, error);
     }
     return {
       status: "completed",
@@ -16092,27 +16290,24 @@ ${host}`;
       ...outcome.dialogs ? { dialogs: outcome.dialogs } : {}
     };
   }
-  /** One admitted wait, run like `wait()`: the masked condition, and a timeout is a status. */
-  async waitStep(entry, step) {
-    const held = await entry.driver.waitFor(step.condition, step.timeoutMs, (value) => this.redact(entry, value));
+  async waitStep(entry, seat, step) {
+    const held = await seat.page.waitFor(step.condition, step.timeoutMs, (value) => this.redact(entry, value));
     return held ? { status: "completed" } : { status: "timeout", error: `wait timed out after ${step.timeoutMs} ms` };
   }
-  /** One admitted tab operation: a failure is a status, as for an action. */
-  async tabStep(entry, step, session, guard) {
+  async tabStep(seat, step, guard) {
     try {
-      await this.applyTab(entry, step, session, guard);
+      await this.applyTab(seat, step, guard);
     } catch (error) {
       return { status: error instanceof ActionNotDispatched ? "failed" : "unknown", error: describe3(error) };
     }
     return { status: "completed" };
   }
-  /** One admitted eval: its value as JSON text (at most `limit` characters), or what it threw. */
-  async evalStep(entry, step, limit) {
+  async evalStep(seat, step, limit) {
     let outcome;
     try {
-      outcome = await entry.driver.evaluate(step.expression, limit);
+      outcome = await seat.page.evaluate(step.expression, limit);
     } catch (error) {
-      entry.revision += 1;
+      seat.revision += 1;
       return { status: "unknown", error: `The script was sent to the page, then failed; it may or may not have taken effect. (${describe3(error)})` };
     }
     if (!outcome.ok) return { status: outcome.ran ? "unknown" : "failed", error: outcome.error };
@@ -16124,20 +16319,20 @@ ${host}`;
    * a task or a pending publish. A timeout is a result, not an error: the state
    * is what the browser shows now.
    */
-  async wait(browserId, request, caller) {
+  async wait(browserId, request, caller, session) {
     const entry = this.require(browserId);
     const { condition, timeoutMs } = validateWait(request);
     return await this.serialize(entry, async () => {
       admitCaller(entry, caller);
-      const held = await entry.driver.waitFor(condition, timeoutMs, (value) => this.redact(entry, value));
-      return this.redact(entry, { status: held ? "completed" : "timeout", state: await this.buildState(entry) });
+      const seat = this.seatOf(entry, session);
+      const held = await seat.page.waitFor(condition, timeoutMs, (value) => this.redact(entry, value));
+      return this.redact(entry, { status: held ? "completed" : "timeout", state: await this.buildState(entry, seat) });
     });
   }
-  /** A read like `snapshot`: the page is not touched, and no task or publish stops it. */
-  async inspect(browserId, selector3, guard) {
+  async inspect(browserId, selector3, guard, session) {
     const entry = this.require(browserId);
     const css = requireReadSelector(selector3);
-    return await this.serialize(entry, async () => this.redact(entry, await entry.driver.inspect(css) ?? { found: false }), { guard });
+    return await this.serialize(entry, async () => this.redact(entry, await this.seatOf(entry, session).page.inspect(css) ?? { found: false }), { guard });
   }
   // -----------------------------------------------------------------------
   // Tasks — upstream agent loops on this browser
@@ -16173,7 +16368,8 @@ ${host}`;
       entry.starting = "task";
       let endpoint;
       try {
-        const state = await this.refreshState(entry);
+        const taskSeat = this.seatOf(entry, session);
+        const state = await this.refreshState(entry, taskSeat);
         refuseWhileTakenOver(entry, caller);
         if (guard !== void 0) await guard();
         guard?.assertCurrent();
@@ -16202,21 +16398,28 @@ ${host}`;
           usage: { modelCalls: 0, inputTokens: 0, outputTokens: 0, costUsd: null },
           ...credential ? { credential: { origin: credential.origin, created: credential.created } } : {}
         };
-        const worker = startWorker(
-          { cdpUrl: endpoint?.url ?? entry.driver.cdpEndpoint(), task, maxSteps, startUrl: state.url, ...credential ? { credential: { origin: credential.origin, password: credential.password } } : {} },
-          (step) => {
-            const record = { n: step.n, action: step.action, url: step.url, elapsedMs: step.elapsedMs };
-            run.steps.push(record);
-            if (run.steps.length > TASK_STEPS_RETAINED) run.steps.shift();
-            run.stepCount = Math.max(run.stepCount, step.n);
-            run.elapsedMs = step.elapsedMs;
-            run.usage = step.usage;
-            if (onStep) onStep(this.redact(entry, record), this.redact(entry, cloneTask(run)));
-          }
-        );
+        const releaseClaim = taskSeat.page.claimNewTabs();
+        let worker;
+        try {
+          worker = startWorker(
+            { cdpUrl: endpoint?.url ?? entry.driver.cdpEndpoint(), task, maxSteps, startUrl: state.url, ...credential ? { credential: { origin: credential.origin, password: credential.password } } : {} },
+            (step) => {
+              const record = { n: step.n, action: step.action, url: step.url, elapsedMs: step.elapsedMs };
+              run.steps.push(record);
+              if (run.steps.length > TASK_STEPS_RETAINED) run.steps.shift();
+              run.stepCount = Math.max(run.stepCount, step.n);
+              run.elapsedMs = step.elapsedMs;
+              run.usage = step.usage;
+              if (onStep) onStep(this.redact(entry, record), this.redact(entry, cloneTask(run)));
+            }
+          );
+        } catch (error) {
+          releaseClaim();
+          throw error;
+        }
         entry.taskSession = caller === "model" ? session : void 0;
         entry.taskEndpoint = endpoint;
-        const finished = worker.done.then((result2) => {
+        const finished = worker.done.finally(releaseClaim).then((result2) => {
           endpoint?.close();
           entry.taskEndpoint = void 0;
           Object.assign(run, {
@@ -16226,7 +16429,7 @@ ${host}`;
             elapsedMs: result2.elapsedMs || Date.now() - Date.parse(run.startedAt),
             usage: result2.usage.modelCalls > 0 || result2.usage.inputTokens > 0 ? result2.usage : run.usage
           });
-          entry.revision += 1;
+          for (const seat of entry.seats.values()) seat.revision += 1;
           entry.worker = null;
           entry.taskSession = void 0;
           entry.lastUsed = performance.now();
@@ -16285,7 +16488,7 @@ ${host}`;
   // -----------------------------------------------------------------------
   // Publishing — fill, park for a confirm, submit once (publish.ts)
   // -----------------------------------------------------------------------
-  async publish(browserId, recipe, mode, caller, preset, guard) {
+  async publish(browserId, recipe, mode, caller, preset, guard, session) {
     const entry = this.require(browserId);
     const profile2 = this.savedProfile(entry, "publishing");
     const valid = validateRecipe(recipe);
@@ -16300,7 +16503,7 @@ ${host}`;
       try {
         if (guard !== void 0) await guard();
         guard?.assertCurrent();
-        outcome = await prepare(entry.driver, profile2, valid, selected, guard);
+        outcome = await prepare(this.seatOf(entry, session).page, profile2, valid, selected, guard);
       } finally {
         entry.starting = null;
       }
@@ -16327,7 +16530,9 @@ ${host}`;
       }
       if (guard !== void 0) await guard();
       guard?.assertCurrent();
-      await confirm(entry.driver, publication, guard);
+      const seat = entry.seats.get(publication.seat);
+      if (seat === void 0) fail("publish_gone", "the chat that prepared this post has left the browser and its tab is closed; prepare the post again");
+      await confirm(seat.page, publication, guard);
       if (publication.record.status === "posted") this.observeConnection(publication.record.profile, publication.recipe.origin, true, this.redact(entry, publication.account));
       return this.redact(entry, publishRecord(publication));
     }, { guard });
@@ -16475,21 +16680,21 @@ ${host}`;
     entry.queue = next.catch(() => void 0);
     return next;
   }
-  async refreshState(entry) {
+  async refreshState(entry, seat) {
     if (entry.closed) fail("unknown_browser", "Unknown or already closed browserId.");
-    const state = await entry.driver.state();
+    const state = await seat.page.state();
     if (entry.closed) fail("unknown_browser", "The browser closed during inspection.");
-    entry.url = state.url;
-    entry.title = state.title;
-    if (state.documentId !== entry.documentId || state.viewport.width !== entry.viewport.width || state.viewport.height !== entry.viewport.height) {
-      entry.revision += 1;
-      entry.documentId = state.documentId;
-      entry.viewport = state.viewport;
+    seat.url = state.url;
+    seat.title = state.title;
+    if (state.documentId !== seat.documentId || state.viewport.width !== seat.viewport.width || state.viewport.height !== seat.viewport.height) {
+      seat.revision += 1;
+      seat.documentId = state.documentId;
+      seat.viewport = state.viewport;
     }
     return state;
   }
-  async buildState(entry) {
-    const state = await this.refreshState(entry);
+  async buildState(entry, seat) {
+    const state = await this.refreshState(entry, seat);
     return {
       browserId: entry.browserId,
       profile: entry.profile,
@@ -16498,7 +16703,7 @@ ${host}`;
       app: entry.driver.app,
       url: state.url,
       title: state.title,
-      revision: entry.revision,
+      revision: seat.revision,
       viewport: state.viewport,
       task: entry.task ? cloneTask(entry.task) : null,
       tabs: state.tabs,
@@ -16506,15 +16711,14 @@ ${host}`;
       loading: state.loading,
       canGoBack: state.canGoBack,
       canGoForward: state.canGoForward,
-      publish: entry.publish ? publishRecord(entry.publish) : null,
+      publish: this.publishOf(entry, seat),
       dialogs: state.dialogs,
       takenOver: entry.takenOver,
       agentActionAt: agentActionAt(entry),
       signedInTo: this.signedInTo(entry.profile)
     };
   }
-  /** State when the page cannot be read (it may be mid-navigation after a failed action). */
-  staleState(entry) {
+  staleState(entry, seat) {
     return {
       browserId: entry.browserId,
       profile: entry.profile,
@@ -16523,20 +16727,23 @@ ${host}`;
       app: entry.driver.app,
       url: "",
       title: "",
-      revision: entry.revision,
-      viewport: entry.viewport,
+      revision: seat.revision,
+      viewport: seat.viewport,
       task: entry.task ? cloneTask(entry.task) : null,
       tabs: [],
       activeTabId: "",
       loading: false,
       canGoBack: false,
       canGoForward: false,
-      publish: entry.publish ? publishRecord(entry.publish) : null,
+      publish: this.publishOf(entry, seat),
       dialogs: [],
       takenOver: entry.takenOver,
       agentActionAt: entry.agentAt,
       signedInTo: this.signedInTo(entry.profile)
     };
+  }
+  publishOf(entry, seat) {
+    return entry.publish !== null && entry.publish.seat === seat.key ? publishRecord(entry.publish) : null;
   }
   /** The sites a saved profile was last seen signed in to, newest first: what the View's chip names. Nothing for a throwaway or the relay. */
   signedInTo(profile2) {
@@ -16575,17 +16782,11 @@ ${host}`;
     return entry.profile;
   }
 };
-function admitTab(request, entry, session, caller) {
+function admitTab(request) {
   if (!request || typeof request !== "object") fail("bad_tab", "tab request must be an object");
   if (request.op !== "new" && request.op !== "activate" && request.op !== "close") fail("bad_tab", "op must be one of: new, activate, close");
   if (request.op !== "new" && (typeof request.tabId !== "string" || request.tabId.length === 0 || request.tabId.length > MAX_TAB_ID_CHARS)) {
     fail("bad_tab", `${request.op} needs the tabId from state.tabs`);
-  }
-  if (request.op !== "new" && caller !== "app" && session !== void 0) {
-    const held = entry.tabOwners.get(request.tabId);
-    if (held !== void 0 && held !== session) {
-      fail("not_your_tab", 'not_your_tab: a tab another chat opened is theirs to drive; each chat opens, activates and closes only its own tabs. Open one of yours with tab new ({"kind":"tab","op":"new"}) and work there.');
-    }
   }
   const url = request.op === "new" && request.url !== void 0 ? normalizeAction({ kind: "navigate", url: request.url }).url : void 0;
   return { kind: "tab", op: request.op, ...request.tabId === void 0 ? {} : { tabId: request.tabId }, ...url === void 0 ? {} : { url } };
@@ -16719,9 +16920,9 @@ function normalizeAction(action) {
       fail("bad_action", `unsupported action kind ${JSON.stringify(action.kind)}`);
   }
 }
-function notCompleted(entry, error) {
+function notCompleted(seat, error) {
   if (error instanceof ActionNotDispatched) return { status: "failed", error: describe3(error) };
-  entry.revision += 1;
+  seat.revision += 1;
   return { status: "unknown", error: `The action was sent to the page, then failed; it may or may not have taken effect. Check the page before retrying. (${describe3(error)})` };
 }
 function requireOrigin(value, name) {
@@ -16798,6 +16999,14 @@ function timerMs(name, value, fallback) {
 function isSavedProfile(entry) {
   return entry.profile !== null && entry.profile !== RELAY_PROFILE;
 }
+function moveHolds(openers, previous, successor, cellsFollow) {
+  for (const [key, opener] of [...openers]) {
+    if (opener.session !== previous || opener.cell && !cellsFollow) continue;
+    openers.delete(key);
+    const moved = { ...opener, session: successor };
+    openers.set(openerKey(moved), moved);
+  }
+}
 function releaseSessionHolds(entry, sessionId) {
   let wasHolding = false;
   for (const [key, opener] of [...entry.openers]) {
@@ -16805,8 +17014,6 @@ function releaseSessionHolds(entry, sessionId) {
     entry.openers.delete(key);
     wasHolding = true;
   }
-  for (const [tabId, owner] of [...entry.tabOwners]) if (owner === sessionId) entry.tabOwners.delete(tabId);
-  entry.tabActive.delete(sessionId);
   return wasHolding;
 }
 function refuseWhileTakenOver(entry, caller, tools = "steps") {
@@ -16888,7 +17095,7 @@ var CARD_END = Buffer.from("THE-END");
 var MAX_BODY_BYTES = 256 * 1024;
 var MAX_DRAIN_BYTES = 8 * 1024 * 1024;
 var GONE_CODES = /* @__PURE__ */ new Set(["unknown_browser", "browser_closed"]);
-var STATUS_BY_CODE = { task_running: 409, publish_pending: 409, picker_closed: 409, bad_input: 400, bad_json: 400, unknown_browser: 410, browser_closed: 410 };
+var STATUS_BY_CODE = { task_running: 409, publish_pending: 409, picker_closed: 409, bad_input: 400, bad_json: 400, unknown_browser: 410, browser_closed: 410, no_seat: 410 };
 var CORS = { "access-control-allow-origin": "*" };
 var Client = class {
   constructor(response, wantsPictures, wantsPing) {
@@ -16946,12 +17153,14 @@ var Client = class {
   }
 };
 var Room = class {
-  constructor(browserId, source, intervalMs, onEmpty, onClosed) {
+  constructor(browserId, session, source, intervalMs, onEmpty, onClosed, onSeatGone) {
     this.browserId = browserId;
+    this.session = session;
     this.source = source;
     this.intervalMs = intervalMs;
     this.onEmpty = onEmpty;
     this.onClosed = onClosed;
+    this.onSeatGone = onSeatGone;
   }
   clients = /* @__PURE__ */ new Set();
   /** What ends each joined View's hold on the browser (`LiveSource.viewing`). */
@@ -16962,13 +17171,18 @@ var Room = class {
   /** The state the Views were last told: as JSON to see a change, as the message to tell it again. */
   #last;
   #lastPicture;
+  #ended(error) {
+    if (isGone(error)) this.onClosed(this);
+    else if (isSeatGone(error)) this.onSeatGone(this);
+    else return false;
+    return true;
+  }
   join(client) {
     this.clients.add(client);
     try {
-      this.#leases.set(client, this.source.viewing(this.browserId));
+      this.#leases.set(client, this.source.viewing(this.browserId, this.session));
     } catch (error) {
-      if (!isGone(error)) throw error;
-      this.onClosed(this);
+      if (!this.#ended(error)) throw error;
       return;
     }
     this.#timer ??= setInterval(() => {
@@ -17006,9 +17220,9 @@ var Room = class {
   #watch() {
     if (this.#stopWatching !== void 0) return;
     try {
-      this.#stopWatching = this.source.watchFrames(this.browserId, (frame) => this.#picture(frame));
+      this.#stopWatching = this.source.watchFrames(this.browserId, this.session, (frame) => this.#picture(frame));
     } catch (error) {
-      if (isGone(error)) this.onClosed(this);
+      this.#ended(error);
     }
   }
   #unwatch() {
@@ -17026,14 +17240,14 @@ var Room = class {
     if (this.#sampling) return;
     this.#sampling = true;
     try {
-      const state = await this.source.liveState(this.browserId);
+      const state = await this.source.liveState(this.browserId, this.session);
       const json = JSON.stringify(state);
       if (this.#last !== void 0 && json === this.#last.json) return;
       const message = encode2(KIND_STATE, state);
       this.#last = { json, message };
       for (const client of this.clients) client.offerState(message);
     } catch (error) {
-      if (isGone(error)) this.onClosed(this);
+      this.#ended(error);
     } finally {
       this.#sampling = false;
     }
@@ -17099,6 +17313,9 @@ var CardClient = class {
 function isGone(error) {
   return error instanceof BrowserRuntimeError && GONE_CODES.has(error.code);
 }
+function isSeatGone(error) {
+  return error instanceof BrowserRuntimeError && error.code === "no_seat";
+}
 function notFound(response, cors) {
   response.writeHead(404, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", connection: "close", ...cors ? CORS : {} });
   response.end("Not found.\n");
@@ -17126,21 +17343,19 @@ var LiveChannel = class {
     this.#stateIntervalMs = options.stateIntervalMs ?? STATE_INTERVAL_MS;
     this.#maxTokens = options.maxTokensPerBrowser ?? MAX_TOKENS_PER_BROWSER;
   }
-  /** A token for one View of `browserId`, and where to find the listener. Throws `unknown_browser` when there is no such browser. */
-  async mint(browserId) {
-    await this.#source.liveState(browserId);
+  async mint(browserId, session) {
+    await this.#source.liveState(browserId, session);
     const port = await this.#listen();
     const mine = [...this.#grants].filter(([, grant]) => grant.browserId === browserId && grant.kind === "view");
     for (const [token2] of mine.slice(0, Math.max(0, mine.length - this.#maxTokens + 1))) this.#revoke(token2);
     const token = randomBytes11(24).toString("base64url");
-    this.#grants.set(token, { browserId, kind: "view", lastUsed: Date.now(), open: 0 });
+    this.#grants.set(token, { browserId, session, kind: "view", lastUsed: Date.now(), open: 0 });
     this.#sweeper ??= setInterval(() => this.#sweep(), Math.min(1e3, this.#tokenIdleMs));
     this.#sweeper.unref();
     return { origin: `http://127.0.0.1:${port}`, token };
   }
-  /** Card grants cannot evict View grants, and never retain a browser until an image consumer connects. */
-  async mintCard(browserId, width) {
-    await this.#source.liveState(browserId);
+  async mintCard(browserId, session, width) {
+    await this.#source.liveState(browserId, session);
     const mine = [...this.#grants].filter(([, grant]) => grant.browserId === browserId && grant.kind === "card");
     if (mine.length >= MAX_CARD_TOKENS) {
       const idle = mine.find(([, grant]) => grant.open === 0);
@@ -17149,7 +17364,7 @@ var LiveChannel = class {
     }
     const port = await this.#listen();
     const token = randomBytes11(24).toString("base64url");
-    this.#grants.set(token, { browserId, kind: "card", width, lastUsed: Date.now(), open: 0 });
+    this.#grants.set(token, { browserId, session, kind: "card", width, lastUsed: Date.now(), open: 0 });
     this.#sweeper ??= setInterval(() => this.#sweep(), Math.min(1e3, this.#tokenIdleMs));
     this.#sweeper.unref();
     return { origin: `http://127.0.0.1:${port}`, token };
@@ -17210,13 +17425,20 @@ var LiveChannel = class {
   #closeIfUnused() {
     if (this.#grants.size === 0) void this.#shutDown().catch(() => void 0);
   }
-  /** The browser is closed: its tokens die and its streams end. */
   #revokeBrowser(browserId) {
-    for (const [token, grant] of this.#grants) if (grant.browserId === browserId) this.#revoke(token);
-    const room = this.#rooms.get(browserId);
-    this.#rooms.delete(browserId);
-    room?.end();
-    for (const [key, card] of this.#cardRooms) if (key.startsWith(`${browserId}|`)) {
+    this.#revokeWhere(browserId, () => true);
+  }
+  revokeSession(browserId, session) {
+    this.#revokeWhere(browserId, (owner) => owner === session);
+  }
+  #revokeWhere(browserId, matches) {
+    for (const [token, grant] of this.#grants) if (grant.browserId === browserId && matches(grant.session)) this.#revoke(token);
+    for (const [key, room] of this.#rooms) {
+      if (room.browserId !== browserId || !matches(room.session)) continue;
+      this.#rooms.delete(key);
+      room.end();
+    }
+    for (const [key, card] of this.#cardRooms) if (card.browserId === browserId && matches(card.session)) {
       clearInterval(card.check);
       this.#cardRooms.delete(key);
       for (const client of [...card.clients]) client.end();
@@ -17225,19 +17447,22 @@ var LiveChannel = class {
     }
     this.#closeIfUnused();
   }
-  #room(browserId) {
-    let room = this.#rooms.get(browserId);
+  #room(grant) {
+    const key = `${grant.browserId}|${grant.session ?? ""}`;
+    let room = this.#rooms.get(key);
     if (room === void 0) {
       room = new Room(
-        browserId,
+        grant.browserId,
+        grant.session,
         this.#source,
         this.#stateIntervalMs,
         (empty) => {
-          if (this.#rooms.get(empty.browserId) === empty) this.#rooms.delete(empty.browserId);
+          if (this.#rooms.get(key) === empty) this.#rooms.delete(key);
         },
-        (closed) => this.#revokeBrowser(closed.browserId)
+        (closed) => this.#revokeBrowser(closed.browserId),
+        (left) => this.revokeSession(left.browserId, left.session)
       );
-      this.#rooms.set(browserId, room);
+      this.#rooms.set(key, room);
     }
     return room;
   }
@@ -17261,7 +17486,7 @@ var LiveChannel = class {
   }
   #cardStream(request, response, grant) {
     grant.card?.end();
-    const key = `${grant.browserId}|${grant.width}`;
+    const key = `${grant.browserId}|${grant.width}|${grant.session ?? ""}`;
     let room = this.#cardRooms.get(key);
     if (!room) {
       const clients = /* @__PURE__ */ new Set();
@@ -17269,20 +17494,22 @@ var LiveChannel = class {
       let stop;
       try {
         release = this.#source.previewHolding(grant.browserId);
-        stop = this.#source.watchFrames(grant.browserId, (frame) => {
+        stop = this.#source.watchFrames(grant.browserId, grant.session, (frame) => {
           for (const client2 of clients) client2.offer(frame.jpeg);
         }, { maxWidth: grant.width });
       } catch (error) {
         release?.();
         if (isGone(error)) this.#revokeBrowser(grant.browserId);
+        else if (isSeatGone(error)) this.revokeSession(grant.browserId, grant.session);
         return notFound(response, true);
       }
       const check = setInterval(() => {
-        void this.#source.liveState(grant.browserId).catch((error) => {
+        void this.#source.liveState(grant.browserId, grant.session).catch((error) => {
           if (isGone(error)) this.#revokeBrowser(grant.browserId);
+          else if (isSeatGone(error)) this.revokeSession(grant.browserId, grant.session);
         });
       }, this.#stateIntervalMs);
-      room = { clients, stop, release, check };
+      room = { browserId: grant.browserId, session: grant.session, clients, stop, release, check };
       this.#cardRooms.set(key, room);
     }
     grant.open = 1;
@@ -17308,7 +17535,7 @@ var LiveChannel = class {
     grant.open += 1;
     response.writeHead(200, { ...CORS, "content-type": "application/octet-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" });
     const client = new Client(response, wantsPictures, wantsPing);
-    const room = this.#room(grant.browserId);
+    const room = this.#room(grant);
     let left = false;
     const leave = () => {
       if (left) return;
@@ -17338,11 +17565,12 @@ var LiveChannel = class {
       return reply(response, 400, { ok: false, code: "bad_json", error: "input must be JSON" });
     }
     try {
-      await this.#source.input(grant.browserId, events);
+      await this.#source.input(grant.browserId, grant.session, events);
       reply(response, 200, { ok: true });
     } catch (error) {
       const code = error instanceof BrowserRuntimeError ? error.code : "input_failed";
       if (isGone(error)) this.#revokeBrowser(grant.browserId);
+      else if (isSeatGone(error)) this.revokeSession(grant.browserId, grant.session);
       reply(response, STATUS_BY_CODE[code] ?? 500, { ok: false, code, error: error instanceof Error ? error.message : String(error) });
     }
   }
@@ -17538,6 +17766,12 @@ async function createBrowserServer(options = {}) {
   }), async (notification) => {
     await runtime.endProfileSession(notification.params.sessionId);
   });
+  server2.server.setNotificationHandler(z3.object({
+    method: z3.literal(ARTIFACTORY_HOST_CONTEXT_CONTINUED_METHOD),
+    params: contextRefSchema.extend({ successor: contextRefSchema }).strict()
+  }), (notification) => {
+    runtime.continueProfileSession(notification.params.sessionId, notification.params.successor.sessionId);
+  });
   const jev = options.taskTools ?? taskToolsOffered();
   let codeHost = options.codeHost;
   let ownHost;
@@ -17617,7 +17851,7 @@ async function createBrowserServer(options = {}) {
   };
   const showHeld = async (browserId, url, opener, extra) => {
     await access(extra, browserId);
-    const state = await runtime.state(browserId, accessGuard(extra, browserId));
+    const state = await runtime.state(browserId, accessGuard(extra, browserId), sessionOf(extra));
     return url === void 0 ? state : await navigateOpened(state, url, opener, extra);
   };
   server2.registerTool("browser_open", {
@@ -17648,7 +17882,7 @@ async function createBrowserServer(options = {}) {
     if (browserId !== void 0) await access(extra, browserId);
     const shownId = browserId === void 0 && profile2 === void 0 && engine === void 0 ? heldId(extra) : void 0;
     const opener = openerOf(extra, "browser_view");
-    const state = browserId !== void 0 ? await runtime.state(browserId, accessGuard(extra, browserId)) : shownId !== void 0 ? await showHeld(shownId, url, opener, extra) : await openAt(profile2, engine, url, opener, extra);
+    const state = browserId !== void 0 ? await runtime.state(browserId, accessGuard(extra, browserId), sessionOf(extra)) : shownId !== void 0 ? await showHeld(shownId, url, opener, extra) : await openAt(profile2, engine, url, opener, extra);
     assertAccess(extra, state.browserId);
     showing(extra, state.browserId);
     return stateFor(callerOf(extra), state);
@@ -17662,13 +17896,13 @@ async function createBrowserServer(options = {}) {
     const caller = callerOf(extra);
     const id = browserId ?? held(extra);
     await access(extra, id);
-    const state = stateFor(caller, await runtime.state(id, accessGuard(extra, id)));
+    const state = stateFor(caller, await runtime.state(id, accessGuard(extra, id), sessionOf(extra)));
     assertAccess(extra, id);
     if (caller === "app") {
       showing(extra, id);
       return state;
     }
-    const logs = await runtime.logs(id, accessGuard(extra, id));
+    const logs = await runtime.logs(id, accessGuard(extra, id), sessionOf(extra));
     await access(extra, id);
     assertAccess(extra, id);
     return logs.length === 0 ? state : { ...state, logs };
@@ -17681,7 +17915,7 @@ async function createBrowserServer(options = {}) {
     // The text opens with the page's own `# title` and url lines, so the state is not repeated.
   }, ({ browserId }, extra) => respond(extra, async () => {
     await access(extra, browserId);
-    const snapshot = await runtime.snapshot(browserId, accessGuard(extra, browserId));
+    const snapshot = await runtime.snapshot(browserId, accessGuard(extra, browserId), sessionOf(extra));
     await access(extra, browserId);
     assertAccess(extra, browserId);
     return { text: snapshot.text, structured: snapshot };
@@ -17693,7 +17927,7 @@ async function createBrowserServer(options = {}) {
     _meta: stepMeta
   }, ({ browserId, selector: selector3 }, extra) => respond(extra, async () => {
     await access(extra, browserId);
-    const inspection = await runtime.inspect(browserId, selector3, accessGuard(extra, browserId));
+    const inspection = await runtime.inspect(browserId, selector3, accessGuard(extra, browserId), sessionOf(extra));
     await access(extra, browserId);
     assertAccess(extra, browserId);
     return { text: JSON.stringify(inspection), structured: inspection };
@@ -17711,7 +17945,7 @@ async function createBrowserServer(options = {}) {
   }, async ({ browserId, fullPage, selector: selector3, scale }, extra) => {
     try {
       await access(extra, browserId);
-      const shot = await runtime.shot(browserId, { ...fullPage ? { fullPage } : {}, ...selector3 === void 0 ? {} : { selector: selector3 }, ...scale === void 0 ? {} : { scale } }, accessGuard(extra, browserId));
+      const shot = await runtime.shot(browserId, { ...fullPage ? { fullPage } : {}, ...selector3 === void 0 ? {} : { selector: selector3 }, ...scale === void 0 ? {} : { scale } }, accessGuard(extra, browserId), sessionOf(extra));
       await access(extra, browserId);
       assertAccess(extra, browserId);
       return { content: [{ type: "image", mimeType: shot.mimeType, data: shot.data }, { type: "text", text: JSON.stringify({ url: shot.url, width: shot.width, height: shot.height, scale: shot.scale }) }] };
@@ -17856,9 +18090,9 @@ async function createBrowserServer(options = {}) {
   }, ({ browserId, recipe, preset, mode }, extra) => result(async () => {
     await access(extra, browserId);
     const resolved = preset !== void 0 && recipe === void 0 ? resolvePreset(presets, preset) : recipe !== void 0 && preset === void 0 ? { recipe, preset: void 0 } : fail("bad_publish", "pass exactly one of preset or recipe");
-    const outcome = await runtime.publish(browserId, resolved.recipe, mode, callerOf(extra), resolved.preset, accessGuard(extra, browserId));
+    const outcome = await runtime.publish(browserId, resolved.recipe, mode, callerOf(extra), resolved.preset, accessGuard(extra, browserId), sessionOf(extra));
     showing(extra, browserId);
-    const state = await runtime.state(browserId, accessGuard(extra, browserId));
+    const state = await runtime.state(browserId, accessGuard(extra, browserId), sessionOf(extra));
     await access(extra, browserId);
     assertAccess(extra, browserId);
     return { ...outcome, state: stateFor(callerOf(extra), state) };
@@ -17905,7 +18139,7 @@ async function createBrowserServer(options = {}) {
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     _meta: APP_ONLY
   }, ({ browserId }, extra) => result(async () => {
-    const granted = await live.mint(browserId);
+    const granted = await live.mint(browserId, sessionOf(extra));
     showing(extra, browserId);
     return granted;
   }));
@@ -17920,7 +18154,7 @@ async function createBrowserServer(options = {}) {
     const access2 = runtime.previewAccess(session, browserId);
     if (!access2.ok) return { content: [], structuredContent: access2 };
     try {
-      const grant = await live.mintCard(browserId, width);
+      const grant = await live.mintCard(browserId, sessionOf(extra), width);
       const value = "code" in grant ? { ok: false, code: grant.code } : { ok: true, url: `${grant.origin}/p/${grant.token}` };
       return { content: [], structuredContent: value };
     } catch (error) {
@@ -17933,7 +18167,7 @@ async function createBrowserServer(options = {}) {
     inputSchema: { browserId: capability },
     annotations: READ_ONLY,
     _meta: APP_ONLY
-  }, ({ browserId }) => result(() => runtime.frame(browserId)));
+  }, ({ browserId }, extra) => result(() => runtime.frame(browserId, sessionOf(extra))));
   registerAppTool(server2, "browser_annotate", {
     description: "The page under the regions the human marked on a retained png frame: address, title, where it is scrolled, and the elements under each region (a password field is named, never read). No pixels: the picture is the View's own frame and the shared annotation kit paints the marks on it. Does not send anything to an agent; the View explicitly updates its model context afterward.",
     inputSchema: {
@@ -17943,7 +18177,7 @@ async function createBrowserServer(options = {}) {
     },
     annotations: READ_ONLY,
     _meta: APP_ONLY
-  }, ({ browserId, frameId, regions }) => result(() => runtime.annotate(browserId, frameId, regions)));
+  }, ({ browserId, frameId, regions }, extra) => result(() => runtime.annotate(browserId, frameId, regions, sessionOf(extra))));
   registerAppTool(server2, "browser_annotation_file", {
     description: "Keep the annotation kit's detail document (every mark with the elements under it) in a file of this plugin's own folder and answer the absolute path the agent reads it at. Accepts only that document; keeps the newest few. A Private (throwaway) browser's file is deleted when that browser closes.",
     inputSchema: { browserId: capability, json: z3.string().max(MAX_DETAIL_BYTES) },
@@ -17955,7 +18189,7 @@ async function createBrowserServer(options = {}) {
     inputSchema: { browserId: capability, width: z3.number().int().min(1).max(8192), height: z3.number().int().min(1).max(8192), scale: z3.number().min(1).max(4).optional() },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     _meta: APP_ONLY
-  }, ({ browserId, width, height, scale }) => result(() => runtime.resize(browserId, { width, height }, scale)));
+  }, ({ browserId, width, height, scale }, extra) => result(() => runtime.resize(browserId, { width, height }, scale, sessionOf(extra))));
   server2.registerTool("browser_profiles", {
     description: "Saved profiles: name, label, colour, heldBy (null | this chat | human | another chat), and the sites each is signed in to: signedIn (null = not known: unchecked or over 7 days old), seenAt. Observed, may be out of date. Accounts are shown to the person, not you. Never cookies or passwords.",
     inputSchema: {},
@@ -17979,7 +18213,7 @@ async function createBrowserServer(options = {}) {
     inputSchema: { browserId: capability, mode: z3.enum(CONTROL_MODES) },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     _meta: APP_ONLY
-  }, ({ browserId, mode }, extra) => result(async () => stateFor(callerOf(extra), await runtime.control(browserId, mode, callerOf(extra)))));
+  }, ({ browserId, mode }, extra) => result(async () => stateFor(callerOf(extra), await runtime.control(browserId, mode, callerOf(extra), sessionOf(extra)))));
   registerAppTool(server2, "browser_leave", {
     title: "Leave Browser",
     description: "The person in the View leaves this browser for another profile. The wheel goes back to the agent if they held it. The browser is closed unless an agent opened it, " + (jev ? "a task runs on it, " : "") + "a post awaits confirmation there, a call is in progress, the person had taken it over, or it is their own Chrome; those stay open and are listed in the profile menu. Answers {closed}.",

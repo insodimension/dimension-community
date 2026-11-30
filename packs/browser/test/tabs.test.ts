@@ -143,14 +143,14 @@ describeWithChrome("tabs", () => {
 			const { browserId } = await runtime.open({ profile: "tabs-inflight", viewport: VIEWPORT }, { caller: "app" });
 			await perform(runtime, browserId, { kind: "navigate", url: fixture.url("/page2") });
 			const frames: LiveFrame[] = [];
-			const stop = runtime.watchFrames(browserId, (frame) => frames.push(frame));
+			const stop = runtime.watchFrames(browserId, undefined, (frame) => frames.push(frame));
 			await waitUntil("the first picture", async () => frames.length, (count) => count >= 1);
 
 			const landing = perform(runtime, browserId, { kind: "navigate", url: fixture.url("/slow") });
 			// Once the request is on the wire, the navigation is certainly still pending.
 			await waitUntil("the slow request to arrive", () => fixture.hits("/slow"), (hits) => hits === 1);
 			const started = performance.now();
-			const during = await runtime.liveState(browserId);
+			const during = await runtime.liveState(browserId, undefined);
 			expect(performance.now() - started).toBeLessThan(SLOW_PAGE_MS / 4);
 			expect(during.loading).toBe(true);
 			// Still the committed document until the new one arrives.

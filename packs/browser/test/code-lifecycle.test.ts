@@ -143,7 +143,7 @@ class FakeBrowsers implements CodeBrowserPort {
     this.log.push("closeTab");
   }
 
-  async setFrozen(browserId: string, tabId: string, frozen: boolean): Promise<void> {
+  async setFrozen(_browserId: string, _session: string, tabId: string, frozen: boolean): Promise<void> {
     this.log.push(`${frozen ? "freeze" : "thaw"} ${tabId}`);
     if (frozen) this.frozen.add(tabId);
     else this.frozen.delete(tabId);
@@ -165,10 +165,6 @@ class FakeBrowsers implements CodeBrowserPort {
 
   standing(): undefined {
     return undefined;
-  }
-
-  ownedByAnotherChat(): boolean {
-    return false;
   }
 
   holdWork(): () => void {

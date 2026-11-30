@@ -102,7 +102,7 @@ describeWithChrome("a cell is told whether the person can see the browser it ope
   test("a chat whose person watches the saved profile in the Browser panel is told its tab is on that panel, when it opens and when it reuses the tab", async () => {
     const wired = await wire();
     const panel = browserIdOf(await wired.call("browser_open", { profile: "default" }, PERSON_IN_A));
-    wired.runtime.viewing(panel);
+    wired.runtime.viewing(panel, "chat-a");
 
     expect(await told(wired, CHAT_A, `await browser.open({ url: ${q(wired.fixture.url("/page2"))} }); 0`)).toBe(`Opened tab "main" on ${PANEL}`);
     expect(await told(wired, CHAT_A, `await browser.open({ name: "main" }); 0`)).toBe(`Reused tab "main" on ${PANEL}`);
@@ -111,13 +111,13 @@ describeWithChrome("a cell is told whether the person can see the browser it ope
   test("the words follow the panel: closed, the next reuse says the profile is not on screen, and watched again it says the panel once more", async () => {
     const wired = await wire();
     const panel = browserIdOf(await wired.call("browser_open", { profile: "default" }, PERSON_IN_A));
-    const leave = wired.runtime.viewing(panel);
+    const leave = wired.runtime.viewing(panel, "chat-a");
     expect(await told(wired, CHAT_A, `await browser.open({ url: ${q(wired.fixture.url("/page2"))} }); 0`)).toBe(`Opened tab "main" on ${PANEL}`);
 
     leave();
     expect(await told(wired, CHAT_A, `await browser.open({ name: "main" }); 0`)).toBe(`Reused tab "main" on ${OFF_SCREEN("default")}`);
 
-    wired.runtime.viewing(panel);
+    wired.runtime.viewing(panel, "chat-a");
     expect(await told(wired, CHAT_A, `await browser.open({ name: "main" }); 0`)).toBe(`Reused tab "main" on ${PANEL}`);
   }, BROWSER_TEST_TIMEOUT_MS);
 
@@ -131,7 +131,7 @@ describeWithChrome("a cell is told whether the person can see the browser it ope
   test("a saved profile the chat names itself is not on screen even while the person watches another profile in the same chat", async () => {
     const wired = await wire();
     const panel = browserIdOf(await wired.call("browser_open", { profile: "default" }, PERSON_IN_A));
-    wired.runtime.viewing(panel);
+    wired.runtime.viewing(panel, "chat-a");
 
     expect(await told(wired, CHAT_A, `await browser.open({ url: ${q(wired.fixture.url("/page2"))} }); 0`)).toBe(`Opened tab "main" on ${PANEL}`);
     expect(await told(wired, CHAT_A, `await browser.open({ name: "w", profile: "work", url: ${q(wired.fixture.url("/signup"))} }); 0`)).toBe(`Opened tab "w" on ${OFF_SCREEN("work")}`);
@@ -142,7 +142,7 @@ describeWithChrome("a cell is told whether the person can see the browser it ope
     expect(await told(wired, CHAT_A, `await browser.open({ url: ${q(wired.fixture.url("/page2"))} }); 0`)).toBe('Opened tab "main" on headless browser (hidden)');
     expect(await told(wired, CHAT_A, `await browser.open({ name: "main" }); 0`)).toBe('Reused tab "main" on headless browser (hidden)');
 
-    const leave = wired.runtime.viewing(await throwawayOf(wired, "chat-a"));
+    const leave = wired.runtime.viewing(await throwawayOf(wired, "chat-a"), "chat-a");
     expect(await told(wired, CHAT_A, `await browser.open({ name: "main" }); 0`)).toBe('Reused tab "main" on the Browser panel the person is watching (private browser)');
     expect(await told(wired, CHAT_A, `await browser.open({ name: "second", url: ${q(wired.fixture.url("/signup"))} }); 0`)).toBe('Opened tab "second" on the Browser panel the person is watching (private browser)');
 
@@ -153,7 +153,7 @@ describeWithChrome("a cell is told whether the person can see the browser it ope
   test("another chat's cell is not told it is on the panel this chat's person watches: it has a throwaway of its own that nobody sees", async () => {
     const wired = await wire();
     const panel = browserIdOf(await wired.call("browser_open", { profile: "default" }, PERSON_IN_A));
-    wired.runtime.viewing(panel);
+    wired.runtime.viewing(panel, "chat-a");
 
     expect(await told(wired, CHAT_B, `await browser.open({ url: ${q(wired.fixture.url("/page2"))} }); 0`)).toBe('Opened tab "main" on headless browser (hidden)');
   }, BROWSER_TEST_TIMEOUT_MS);
@@ -161,7 +161,7 @@ describeWithChrome("a cell is told whether the person can see the browser it ope
   test("the refusal for a tab that is bound to a different browser names that browser the way the open did, as it stands when the cell asks", async () => {
     const wired = await wire({ host: { env: { ...process.env, DIMENSION_BROWSER_CODE_ALLOW_ATTACH: "1" } } });
     const panel = browserIdOf(await wired.call("browser_open", { profile: "default" }, PERSON_IN_A));
-    const leave = wired.runtime.viewing(panel);
+    const leave = wired.runtime.viewing(panel, "chat-a");
     await told(wired, CHAT_A, `await browser.open({ url: ${q(wired.fixture.url("/page2"))} }); 0`);
     const elsewhere = `await browser.open({ name: "main", app: { cdp_url: "http://127.0.0.1:9" } })`;
 

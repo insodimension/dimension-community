@@ -21,7 +21,7 @@ class Source implements LiveSource {
 	views = 0;
 	holds = 0;
 	closed = false;
-	watchFrames(_id: string, callback: (frame: LiveFrame) => void, size?: "view" | { maxWidth: 480 | 1280 }): () => void {
+	watchFrames(_id: string, _session: string | undefined, callback: (frame: LiveFrame) => void, size?: "view" | { maxWidth: 480 | 1280 }): () => void {
 		if (this.closed) throw new BrowserRuntimeError("unknown_browser", "closed");
 		const width = typeof size === "object" ? size.maxWidth : 0;
 		const listeners = this.watchers.get(width) ?? new Set<(frame: LiveFrame) => void>();
@@ -45,7 +45,7 @@ class Source implements LiveSource {
 		if (this.closed) throw new BrowserRuntimeError("unknown_browser", "closed");
 		return { browserId: "one", url: "http://page.test/", title: "page", viewport, tabs: [], activeTabId: "", loading: false, canGoBack: false, canGoForward: false, task: null, publish: null, dialogs: [], revision: 1, profile: null, look: null, engine: "chromium", app: null, takenOver: false, agentActionAt: null, signedInTo: [] };
 	}
-	async input(_id: string, events: unknown): Promise<void> { this.inputs.push(events); }
+	async input(_id: string, _session: string | undefined, events: unknown): Promise<void> { this.inputs.push(events); }
 	push(width: number, byte: number): void {
 		for (const callback of this.watchers.get(width) ?? []) callback({ id: String(byte), jpeg: new Uint8Array([0xff, 0xd8, byte]), viewport, capturedAt: 1 });
 	}
@@ -91,9 +91,9 @@ test("a card token only streams pictures, cannot enter the View or send input, a
 	const source = new Source();
 	const channel = new LiveChannel(source);
 	channels.push(channel);
-	const view = await channel.mint("one");
-	const card480 = await channel.mintCard("one", 480);
-	const card1280 = await channel.mintCard("one", 1280);
+	const view = await channel.mint("one", undefined);
+	const card480 = await channel.mintCard("one", undefined, 480);
+	const card1280 = await channel.mintCard("one", undefined, 1280);
 	if ("code" in card480 || "code" in card1280) throw new Error("card unexpectedly busy");
 	const connected480 = Promise.withResolvers<void>();
 	const connected1280 = Promise.withResolvers<void>();

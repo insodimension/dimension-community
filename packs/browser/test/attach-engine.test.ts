@@ -18,7 +18,7 @@ import type { ProcessScanner } from "../src/code/kinds/spawned";
 import { readImageDimensions } from "../src/code/worker/image-size";
 import type { AttachTarget } from "../src/engines/attach";
 import { createEngineDriver } from "../src/engines";
-import type { EngineDriver, LiveFrame } from "../src/engines/types";
+import { DEFAULT_SEAT, type EngineDriver, type LiveFrame } from "../src/engines/types";
 import { BROWSER_TEST_TIMEOUT_MS, chromePath, describeWithChrome, failureCode, waitUntil } from "./fixture";
 import { alive, gone, killTree, type PageServer, startDebugChrome, startPageServer, stopDebugChromes } from "./kinds-fixture";
 
@@ -86,7 +86,7 @@ describeWithChrome("the attach engine on the person's Chrome", () => {
 			drivers.push(driver);
 
 			expect((await pagesOf(before.cdpUrl)).length).toBe(pageCount);
-			const state = await driver.state();
+			const state = await driver.seat(DEFAULT_SEAT).state();
 			expect(state.tabs).toHaveLength(1);
 			expect(await read()).toEqual(metricsBefore);
 			expect(metricsBefore.slice(0, 2)).not.toEqual([640, 480]);
@@ -98,19 +98,19 @@ describeWithChrome("the attach engine on the person's Chrome", () => {
 		"a page is picked by what is on it, and one that is not there is refused with the pages listed",
 		async () => {
 			const { driver, pages } = await attachedToPersonsChrome();
-			const ref = await driver.adoptTab({ match: "Page two" });
+			const ref = await driver.seat(DEFAULT_SEAT).adoptTab({ match: "Page two" });
 			expect(ref).toMatchObject({ url: pages.url("/two"), title: "Page two", active: true });
 			expect(ref.targetId.length).toBeGreaterThan(8);
-			expect((await driver.state()).url).toBe(pages.url("/two"));
+			expect((await driver.seat(DEFAULT_SEAT).state()).url).toBe(pages.url("/two"));
 
-			const other = await driver.adoptTab({ match: pages.url("/one") });
+			const other = await driver.seat(DEFAULT_SEAT).adoptTab({ match: pages.url("/one") });
 			expect(other.url).toBe(pages.url("/one"));
 			expect(other.tabId).not.toBe(ref.tabId);
 			// The same page again is the same tab, not a second adoption.
-			expect((await driver.adoptTab({ match: "Page two" })).tabId).toBe(ref.tabId);
-			expect((await driver.state()).tabs).toHaveLength(2);
+			expect((await driver.seat(DEFAULT_SEAT).adoptTab({ match: "Page two" })).tabId).toBe(ref.tabId);
+			expect((await driver.seat(DEFAULT_SEAT).state()).tabs).toHaveLength(2);
 
-			const refusal = await driver.adoptTab({ match: "no such page" }).then(
+			const refusal = await driver.seat(DEFAULT_SEAT).adoptTab({ match: "no such page" }).then(
 				() => "adopted",
 				(error: Error) => error.message,
 			);
@@ -125,8 +125,8 @@ describeWithChrome("the attach engine on the person's Chrome", () => {
 		"letting go closes nothing of the person's: every page stays open and their Chrome keeps running, and the lease is released once",
 		async () => {
 			const { driver, chromeUrl, pid, pages, released } = await attachedToPersonsChrome();
-			await driver.adoptTab({ match: "Page one" });
-			await driver.adoptTab({ match: "Page two" });
+			await driver.seat(DEFAULT_SEAT).adoptTab({ match: "Page one" });
+			await driver.seat(DEFAULT_SEAT).adoptTab({ match: "Page two" });
 			const open = (await pagesOf(chromeUrl)).map((entry) => entry.url).sort();
 			expect(open).toEqual([pages.url("/one"), pages.url("/two")].sort());
 
@@ -143,17 +143,16 @@ describeWithChrome("the attach engine on the person's Chrome", () => {
 		"closing an adopted tab releases it and leaves the page open in the person's browser",
 		async () => {
 			const { driver, chromeUrl, pages } = await attachedToPersonsChrome();
-			const one = await driver.adoptTab({ match: "Page one" });
-			const two = await driver.adoptTab({ match: "Page two" });
-			await driver.closeTab(two.tabId);
+			const one = await driver.seat(DEFAULT_SEAT).adoptTab({ match: "Page one" });
+			const two = await driver.seat(DEFAULT_SEAT).adoptTab({ match: "Page two" });
+			await driver.seat(DEFAULT_SEAT).closeTab(two.tabId);
 			expect((await pagesOf(chromeUrl)).map((entry) => entry.url).sort()).toEqual([pages.url("/one"), pages.url("/two")].sort());
 			// The other adopted page is the active one now; nothing was opened in the person's browser to take the closed one's place.
-			const state = await driver.state();
+			const state = await driver.seat(DEFAULT_SEAT).state();
 			expect(state.tabs.map((tab) => tab.id)).toEqual([one.tabId]);
 			expect(state.url).toBe(pages.url("/one"));
-			// Letting go of the last one leaves no tab, and says so rather than failing on a detached session.
-			await driver.closeTab(one.tabId);
-			expect(await failureCode(() => driver.state())).toBe("no_tab");
+			await driver.seat(DEFAULT_SEAT).closeTab(one.tabId);
+			expect((await driver.seat(DEFAULT_SEAT).state()).tabs).toEqual([]);
 			expect((await pagesOf(chromeUrl)).length).toBe(2);
 			await pages.stop();
 		},
@@ -164,8 +163,8 @@ describeWithChrome("the attach engine on the person's Chrome", () => {
 		"fitting the browser to a size resizes none of the person's pages: the window is theirs, whoever asks",
 		async () => {
 			const { driver, chromeUrl } = await attachedToPersonsChrome();
-			await driver.adoptTab({ match: "Page one" });
-			await driver.adoptTab({ match: "Page two" });
+			await driver.seat(DEFAULT_SEAT).adoptTab({ match: "Page one" });
+			await driver.seat(DEFAULT_SEAT).adoptTab({ match: "Page two" });
 			const read = async (): Promise<number[][]> => {
 				const probe = await puppeteer.connect({ browserURL: chromeUrl, defaultViewport: null });
 				try {
@@ -175,7 +174,7 @@ describeWithChrome("the attach engine on the person's Chrome", () => {
 				}
 			};
 			const before = await read();
-			await driver.resize({ width: 500, height: 400 }, 2);
+			await driver.seat(DEFAULT_SEAT).resize({ width: 500, height: 400 }, 2);
 			expect(await read()).toEqual(before);
 		},
 		BROWSER_TEST_TIMEOUT_MS,
@@ -280,7 +279,7 @@ function isPictureOf(size: { width: number; height: number } | undefined, window
 describeWithChrome("a page adopted from the person's Chrome is described as it is, not as this driver was configured", () => {
 	async function adoptedForegroundPage(): Promise<{ driver: EngineDriver; chromeUrl: string; pageUrl: string; real: PageGeometry }> {
 		const { driver, chromeUrl, pages } = await attachedToPersonsChrome(LARGER_THAN_ANY_HEADLESS_WINDOW);
-		await driver.adoptTab({ match: "Page two" });
+		await driver.seat(DEFAULT_SEAT).adoptTab({ match: "Page two" });
 		const pageUrl = pages.url("/two");
 		const real = await geometryOf(chromeUrl, pageUrl);
 		expect(real.width).toBeLessThan(LARGER_THAN_ANY_HEADLESS_WINDOW.width);
@@ -289,7 +288,7 @@ describeWithChrome("a page adopted from the person's Chrome is described as it i
 	}
 
 	async function pictureOf(driver: EngineDriver): Promise<{ width: number; height: number } | undefined> {
-		return pngSize(Buffer.from(await driver.screenshot()));
+		return pngSize(Buffer.from(await driver.seat(DEFAULT_SEAT).screenshot()));
 	}
 
 	test(
@@ -297,7 +296,7 @@ describeWithChrome("a page adopted from the person's Chrome is described as it i
 		async () => {
 			const { driver, real } = await adoptedForegroundPage();
 
-			expect((await driver.state()).viewport).toEqual({ width: real.width, height: real.height });
+			expect((await driver.seat(DEFAULT_SEAT).state()).viewport).toEqual({ width: real.width, height: real.height });
 			expect(await pictureOf(driver)).toEqual({ width: Math.round(real.width * real.ratio), height: Math.round(real.height * real.ratio) });
 		},
 		BROWSER_TEST_TIMEOUT_MS,
@@ -308,9 +307,9 @@ describeWithChrome("a page adopted from the person's Chrome is described as it i
 		async () => {
 			const { driver, real } = await adoptedForegroundPage();
 
-			await driver.resize({ width: 500, height: 400 }, 2);
+			await driver.seat(DEFAULT_SEAT).resize({ width: 500, height: 400 }, 2);
 
-			expect((await driver.state()).viewport).toEqual({ width: real.width, height: real.height });
+			expect((await driver.seat(DEFAULT_SEAT).state()).viewport).toEqual({ width: real.width, height: real.height });
 			expect(await pictureOf(driver)).toEqual({ width: Math.round(real.width * real.ratio), height: Math.round(real.height * real.ratio) });
 		},
 		BROWSER_TEST_TIMEOUT_MS,
@@ -324,7 +323,7 @@ describeWithChrome("a page adopted from the person's Chrome is described as it i
 			await resizeWindowOf(chromeUrl, pageUrl, { width: 720, height: 520 });
 			const resized = await geometryOf(chromeUrl, pageUrl);
 
-			expect((await driver.state()).viewport).toEqual({ width: resized.width, height: resized.height });
+			expect((await driver.seat(DEFAULT_SEAT).state()).viewport).toEqual({ width: resized.width, height: resized.height });
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);
@@ -334,7 +333,7 @@ describeWithChrome("a page adopted from the person's Chrome is described as it i
 		async () => {
 			const { driver, chromeUrl, pageUrl, real } = await adoptedForegroundPage();
 			const frames: LiveFrame[] = [];
-			const stop = driver.watchFrames((frame) => frames.push(frame));
+			const stop = driver.seat(DEFAULT_SEAT).watchFrames((frame) => frames.push(frame));
 			try {
 				await waitUntil("the first picture", async () => frames.length, (count) => count >= 1);
 				expect(frames[0]?.viewport).toEqual({ width: real.width, height: real.height });
@@ -357,14 +356,14 @@ describeWithChrome("a page adopted from the person's Chrome is described as it i
 			const held = await startHeldPageServer();
 			try {
 				const { driver, chromeUrl, pageUrl, real } = await adoptedForegroundPage();
-				expect((await driver.state()).viewport).toEqual({ width: real.width, height: real.height });
+				expect((await driver.seat(DEFAULT_SEAT).state()).viewport).toEqual({ width: real.width, height: real.height });
 
 				await withPageAt(chromeUrl, pageUrl, async (page) => {
 					await page.evaluate((href) => window.location.assign(href), held.url("/slow"));
 					await held.requested;
 
 					const asked = performance.now();
-					const state = await driver.state();
+					const state = await driver.seat(DEFAULT_SEAT).state();
 					const waited = performance.now() - asked;
 
 					expect(state.loading).toBe(true);
@@ -391,7 +390,7 @@ describeWithChrome("a page adopted from the person's Chrome is described as it i
 					Object.defineProperty(window, "sizeReads", { get: () => reads });
 				});
 
-				await Promise.all(Array.from({ length: SIZE_READERS }, () => driver.state()));
+				await Promise.all(Array.from({ length: SIZE_READERS }, () => driver.seat(DEFAULT_SEAT).state()));
 
 				const reads = await page.evaluate(() => Reflect.get(window, "sizeReads"));
 				expect(reads).toBeGreaterThanOrEqual(1);
@@ -406,7 +405,7 @@ describeWithChrome("a page adopted from the person's Chrome is described as it i
 		async () => {
 			const { driver, chromeUrl, pageUrl, real } = await adoptedForegroundPage();
 			const frames: LiveFrame[] = [];
-			const stop = driver.watchFrames((frame) => frames.push(frame));
+			const stop = driver.seat(DEFAULT_SEAT).watchFrames((frame) => frames.push(frame));
 			try {
 				await waitUntil("the first picture", async () => frames.length, (count) => count >= 1);
 
@@ -429,7 +428,7 @@ describeWithChrome("a page adopted from the person's Chrome is described as it i
 			const held = await startHeldPageServer();
 			try {
 				const { driver, chromeUrl, pageUrl, real } = await adoptedForegroundPage();
-				expect((await driver.state()).viewport).toEqual({ width: real.width, height: real.height });
+				expect((await driver.seat(DEFAULT_SEAT).state()).viewport).toEqual({ width: real.width, height: real.height });
 				await resizeWindowOf(chromeUrl, pageUrl, { width: 1400, height: 1000 });
 				const grown = await geometryOf(chromeUrl, pageUrl);
 				expect(grown.width).toBeGreaterThan(real.width);
@@ -438,12 +437,12 @@ describeWithChrome("a page adopted from the person's Chrome is described as it i
 				await withPageAt(chromeUrl, pageUrl, async (page) => {
 					await page.evaluate((href) => window.location.assign(href), held.url("/doc"));
 					await held.requested;
-					const loading = await driver.state();
+					const loading = await driver.seat(DEFAULT_SEAT).state();
 					expect(loading.loading).toBe(true);
 					expect(loading.viewport).toEqual({ width: real.width, height: real.height });
 
 					const frames: LiveFrame[] = [];
-					const stop = driver.watchFrames((frame) => frames.push(frame));
+					const stop = driver.seat(DEFAULT_SEAT).watchFrames((frame) => frames.push(frame));
 					try {
 						await waitUntil("a picture tagged with the grown window", async () => frames.at(-1)?.viewport, (viewport) => viewport?.width === grown.width && viewport.height === grown.height);
 						await waitUntil("a picture at the grown window's size", async () => readImageDimensions(frames.at(-1)!.jpeg), (size) => isPictureOf(size, grown), 10_000);
@@ -466,7 +465,7 @@ describeWithChrome("a page adopted from the person's Chrome is described as it i
 			try {
 				const { driver, chromeUrl, pageUrl, real } = await adoptedForegroundPage();
 				const frames: LiveFrame[] = [];
-				const stop = driver.watchFrames((frame) => frames.push(frame));
+				const stop = driver.seat(DEFAULT_SEAT).watchFrames((frame) => frames.push(frame));
 				try {
 					await waitUntil("the first picture", async () => frames.length, (count) => count >= 1);
 					expect(frames[0]?.viewport).toEqual({ width: real.width, height: real.height });
@@ -489,7 +488,7 @@ describeWithChrome("a page adopted from the person's Chrome is described as it i
 
 						await windowSession.send("Browser.setWindowBounds", { windowId, bounds: { ...target, windowState: "normal" } });
 						await waitUntil("a picture of the grown window while the navigation is held", async () => frames.length, (count) => count > before);
-						expect((await driver.state()).loading).toBe(true);
+						expect((await driver.seat(DEFAULT_SEAT).state()).loading).toBe(true);
 
 						held.release();
 						await waitUntil("a picture tagged with the grown window", async () => frames.at(-1)?.viewport, (viewport) => viewport?.width === grown.width && viewport.height === grown.height);

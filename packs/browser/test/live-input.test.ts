@@ -8,7 +8,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import type { BrowserRuntime } from "../src/runtime";
-import type { LiveFrame } from "../src/engines/types";
+import { DEFAULT_SEAT, type EngineDriver, type LiveFrame } from "../src/engines/types";
 import { BROWSER_TEST_TIMEOUT_MS, createRuntime, describeWithChrome, teardown, waitUntil } from "./fixture";
 
 const VIEWPORT = { width: 800, height: 600 };
@@ -72,7 +72,7 @@ describeWithChrome("the human's input on a real page", () => {
 		"a click is the browser's own: a trusted press then release then one click, in that order",
 		async () => {
 			const { runtime, browserId } = await openPage();
-			await runtime.input(browserId, click(80, 40));
+			await runtime.input(browserId, undefined, click(80, 40));
 			expect(await log(runtime, browserId)).toEqual(["down:0:1", "up:0", "click:trusted:1"]);
 		},
 		BROWSER_TEST_TIMEOUT_MS,
@@ -82,11 +82,11 @@ describeWithChrome("the human's input on a real page", () => {
 		"a double click is a dblclick, and a right press is a contextmenu with button 2 (and no click)",
 		async () => {
 			const { runtime, browserId } = await openPage();
-			await runtime.input(browserId, [...click(80, 40, { clickCount: 1 }), ...click(80, 40, { clickCount: 2 })]);
+			await runtime.input(browserId, undefined, [...click(80, 40, { clickCount: 1 }), ...click(80, 40, { clickCount: 2 })]);
 			expect(await log(runtime, browserId)).toContain("dblclick");
 
 			const other = await openPage();
-			await other.runtime.input(other.browserId, click(80, 40, { button: "right" }));
+			await other.runtime.input(other.browserId, undefined, click(80, 40, { button: "right" }));
 			const seen = await log(other.runtime, other.browserId);
 			expect(seen).toContain("context:2");
 			expect(seen.some((entry) => entry.startsWith("click:"))).toBe(false);
@@ -98,12 +98,12 @@ describeWithChrome("the human's input on a real page", () => {
 		"typing: keys carrying characters land in the focused field, shift is seen, Backspace deletes, pasted text inserts",
 		async () => {
 			const { runtime, browserId } = await openPage();
-			await runtime.input(browserId, click(100, 95));
+			await runtime.input(browserId, undefined, click(100, 95));
 			const type = (key: string, code: string, keyCode: number, extra: Record<string, unknown> = {}) => [
 				{ kind: "key", type: "down", key, code, keyCode, ...extra },
 				{ kind: "key", type: "up", key, code, keyCode },
 			];
-			await runtime.input(browserId, [
+			await runtime.input(browserId, undefined, [
 				...type("h", "KeyH", 72, { text: "h" }),
 				...type("I", "KeyI", 73, { text: "I", modifiers: 8 }),
 				...type("x", "KeyX", 88, { text: "x" }),
@@ -112,7 +112,7 @@ describeWithChrome("the human's input on a real page", () => {
 			expect(await pageValue<string>(runtime, browserId, "document.getElementById('field').value")).toBe("hI");
 			expect(await log(runtime, browserId)).toContain("key:I+shift");
 
-			await runtime.input(browserId, [{ kind: "text", text: " pasted — ünï 🚀" }]);
+			await runtime.input(browserId, undefined, [{ kind: "text", text: " pasted — ünï 🚀" }]);
 			expect(await pageValue<string>(runtime, browserId, "document.getElementById('field').value")).toBe("hI pasted — ünï 🚀");
 		},
 		BROWSER_TEST_TIMEOUT_MS,
@@ -122,7 +122,7 @@ describeWithChrome("the human's input on a real page", () => {
 		"a drag selects text: press, move with the button held, release",
 		async () => {
 			const { runtime, browserId } = await openPage();
-			await runtime.input(browserId, [
+			await runtime.input(browserId, undefined, [
 				{ kind: "mouse", type: "move", x: 21, y: 150 },
 				{ kind: "mouse", type: "down", x: 21, y: 150, buttons: 1 },
 				{ kind: "mouse", type: "move", x: 120, y: 150, button: "left", buttons: 1 },
@@ -140,11 +140,11 @@ describeWithChrome("the human's input on a real page", () => {
 		"hover reaches the page without a button, and the wheel scrolls the page under the pointer",
 		async () => {
 			const { runtime, browserId } = await openPage();
-			await runtime.input(browserId, [{ kind: "mouse", type: "move", x: 60, y: 150 }, { kind: "mouse", type: "move", x: 70, y: 150 }]);
+			await runtime.input(browserId, undefined, [{ kind: "mouse", type: "move", x: 60, y: 150 }, { kind: "mouse", type: "move", x: 70, y: 150 }]);
 			expect(await log(runtime, browserId)).toEqual(["hover"]);
 
 			expect(await pageValue<number>(runtime, browserId, "scrollY")).toBe(0);
-			await runtime.input(browserId, [{ kind: "wheel", x: 300, y: 300, deltaX: 0, deltaY: 400 }]);
+			await runtime.input(browserId, undefined, [{ kind: "wheel", x: 300, y: 300, deltaX: 0, deltaY: 400 }]);
 			await waitUntil("the page to scroll", () => pageValue<number>(runtime, browserId, "scrollY"), (y) => y > 0);
 		},
 		BROWSER_TEST_TIMEOUT_MS,
@@ -154,7 +154,7 @@ describeWithChrome("the human's input on a real page", () => {
 		"a batch with one bad event applies none of it; a bad batch never reaches the page",
 		async () => {
 			const { runtime, browserId } = await openPage();
-			await expect(runtime.input(browserId, [...click(80, 40), { kind: "mouse", type: "teleport", x: 1, y: 1 }])).rejects.toMatchObject({ code: "bad_input" });
+			await expect(runtime.input(browserId, undefined, [...click(80, 40), { kind: "mouse", type: "teleport", x: 1, y: 1 }])).rejects.toMatchObject({ code: "bad_input" });
 			expect(await log(runtime, browserId)).toEqual([]);
 		},
 		BROWSER_TEST_TIMEOUT_MS,
@@ -164,7 +164,7 @@ describeWithChrome("the human's input on a real page", () => {
 		"input for a browser that is not open is refused as unknown_browser",
 		async () => {
 			const { runtime } = await openPage();
-			await expect(runtime.input("nope", click(1, 1))).rejects.toMatchObject({ code: "unknown_browser" });
+			await expect(runtime.input("nope", undefined, click(1, 1))).rejects.toMatchObject({ code: "unknown_browser" });
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);
@@ -178,7 +178,7 @@ describeWithChrome("the human's input on a real page", () => {
 			if (!entry) throw new Error("no entry");
 			entry.task = { status: "running" };
 
-			await expect(runtime.input(browserId, click(80, 40))).rejects.toMatchObject({ code: "task_running" });
+			await expect(runtime.input(browserId, undefined, click(80, 40))).rejects.toMatchObject({ code: "task_running" });
 			entry.task = null;
 			expect(await log(runtime, browserId)).toEqual([]);
 		},
@@ -194,7 +194,7 @@ describeWithChrome("the human's input on a real page", () => {
 			const landing = runtime.act(browserId, { kind: "navigate", url: `http://127.0.0.1:${slow.port}/` });
 			const started = performance.now();
 			// The old page is still the committed document: the click goes to it, at once.
-			await runtime.input(browserId, click(80, 40));
+			await runtime.input(browserId, undefined, click(80, 40));
 			expect(performance.now() - started).toBeLessThan(1_500);
 			void url;
 			await landing;
@@ -206,15 +206,14 @@ describeWithChrome("the human's input on a real page", () => {
 		"a batch is applied however long the page takes to reach it, never dropped: a press and its release sent as two batches, the page stalled between them, still complete as one click",
 		async () => {
 			const { runtime, browserId } = await openPage();
-			// The runtime has no public door to a browser's driver; this test replaces its `input`, the way publish.test.ts does.
-			const seam = runtime as unknown as { byId: Map<string, { driver: { input(events: unknown): Promise<void> } }> };
+			const seam = runtime as unknown as { byId: Map<string, { driver: EngineDriver }> };
 			const entry = seam.byId.get(browserId);
 			if (!entry) throw new Error("no entry");
-			// The page takes the first batch and does not acknowledge it, as a renderer stuck in a navigation would; the later ones go straight through.
+			const seat = entry.driver.seat(DEFAULT_SEAT);
 			const stalled = Promise.withResolvers<void>();
 			let reached = 0;
-			const send = entry.driver.input.bind(entry.driver);
-			entry.driver.input = async (events) => {
+			const send = seat.input.bind(seat);
+			seat.input = async (events) => {
 				reached += 1;
 				if (reached === 1) await stalled.promise;
 				await send(events);
@@ -222,13 +221,13 @@ describeWithChrome("the human's input on a real page", () => {
 
 			const [move, down, up] = click(80, 40);
 			const outcomes: string[] = [];
-			const press = runtime.input(browserId, [move, down]).then(
+			const press = runtime.input(browserId, undefined, [move, down]).then(
 				() => outcomes.push("press taken"),
 				() => outcomes.push("press refused"),
 			);
 			await waitUntil("the press reaches the page", async () => reached, (count) => count === 1);
 			// The release of the same click, queued behind the stalled press.
-			const release = runtime.input(browserId, [up]).then(
+			const release = runtime.input(browserId, undefined, [up]).then(
 				() => outcomes.push("release taken"),
 				() => outcomes.push("release refused"),
 			);
@@ -252,7 +251,7 @@ describeWithChrome("the live picture", () => {
 	/** Collect frames until `done` says so; fails with what arrived. */
 	function watch(runtime: BrowserRuntime, browserId: string): { frames: LiveFrame[]; stop: () => void } {
 		const frames: LiveFrame[] = [];
-		const stop = runtime.watchFrames(browserId, (frame) => frames.push(frame));
+		const stop = runtime.watchFrames(browserId, undefined, (frame) => frames.push(frame));
 		return { frames, stop };
 	}
 	const newest = (frames: LiveFrame[]): LiveFrame | undefined => frames.at(-1);
@@ -280,7 +279,7 @@ describeWithChrome("the live picture", () => {
 			await waitUntil("the first picture", async () => frames.length, (count) => count >= 1);
 			const before = frames.length;
 
-			await runtime.input(browserId, click(450, 60));
+			await runtime.input(browserId, undefined, click(450, 60));
 			await runtime.actMany(browserId, [{ kind: "eval", expression: "document.getElementById('flash').style.background = '#33d'" }]);
 			await waitUntil("a picture after the change", async () => frames.length, (count) => count > before);
 

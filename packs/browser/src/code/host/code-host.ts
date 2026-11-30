@@ -80,6 +80,7 @@ export class CodeHost implements CodeHostPort {
   readonly #spawn: SpawnWorker;
   readonly #timing: CodeTiming;
   readonly #sessions = new Map<string, CodeSession>();
+  readonly #spillIds = new Map<CodeSession, string>();
   /** Shared by every session so the host-wide cap can hold; each session is also counted on its own (a session's stuck workers refuse that session only). */
   readonly #terminating = new TerminatingWorkers();
   /** Every session's worker reports here: the host's total (DIMENSION_BROWSER_CODE_TOTAL_MB). */
@@ -106,6 +107,7 @@ export class CodeHost implements CodeHostPort {
       options.browsers.onViewed(browserId => {
         for (const session of this.#sessions.values()) session.viewed(browserId);
       }),
+      ...(options.browsers.onContinued === undefined ? [] : [options.browsers.onContinued((previous, successor) => this.#continue(previous, successor))]),
     ];
   }
 
@@ -131,16 +133,28 @@ export class CodeHost implements CodeHostPort {
         excludeWebP: this.#options.excludeWebP ?? false,
         timing: this.#timing,
         onEmpty: () => {
-          if (this.#sessions.get(id) !== created) return;
-          this.#sessions.delete(id);
+          if (this.#spillIds.get(created) === undefined) return;
+          this.#spillIds.delete(created);
+          for (const [key, held] of this.#sessions) if (held === created) this.#sessions.delete(key);
           // The session holds no worker, no browser and no run the model can still read: what its cells kept on disk goes with it (doc 77 §7.4.2). A rebuilt worker keeps the folder, because a failed cell's message names a file in it.
           if (artifactsRoot !== undefined) discardSessionSpills(artifactsRoot, id);
         },
       });
       session = created;
       this.#sessions.set(id, session);
+      this.#spillIds.set(session, id);
     }
     return session;
+  }
+
+  #continue(previous: string, successor: string): boolean {
+    const moving = this.#sessions.get(previous);
+    if (moving === undefined) return true;
+    if (this.#sessions.has(successor)) return false;
+    this.#sessions.delete(previous);
+    moving.continueAs(successor);
+    this.#sessions.set(successor, moving);
+    return true;
   }
 
   async run(session: string, o: Parameters<CodeHostPort["run"]>[1]): Promise<RunStarted> {
@@ -177,11 +191,12 @@ export class CodeHost implements CodeHostPort {
     if (this.#disposed) return;
     this.#disposed = true;
     for (const stop of this.#unsubscribe) stop();
-    const sessions = [...this.#sessions];
+    const sessions = [...this.#sessions.values()];
+    const spills = [...this.#spillIds.values()];
     this.#sessions.clear();
-    await Promise.allSettled(sessions.map(([, session]) => session.close()));
-    // The browsers go with the server, and so do the files the sessions kept for them.
-    if (this.#options.artifactsRoot !== undefined) for (const [id] of sessions) discardSessionSpills(this.#options.artifactsRoot, id);
+    this.#spillIds.clear();
+    await Promise.allSettled(sessions.map(session => session.close()));
+    if (this.#options.artifactsRoot !== undefined) for (const id of spills) discardSessionSpills(this.#options.artifactsRoot, id);
     await this.#options.browsers.dispose?.();
     this.#commit?.close();
   }

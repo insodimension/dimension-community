@@ -79,7 +79,10 @@ import { environmentLaunchArgs } from "./launch-env.js";
 import { type HeadfulIdentity, headfulIdentity, identityPerBinary, NAVIGATOR_WEBDRIVER_OFF_SWITCH, type ReportedIdentity, type ResolvedBrowser, resolveBrowser, turnOffPasswordSaving, UA_HINTS, viewLaunchOptions, withTimeout } from "./launch.js";
 import type { TabRef } from "../code/contracts.js";
 import { ownedPids } from "../owned-pids.js";
-import type { DialogPolicy, EngineDriver, EngineOptions, EngineState, EvalOutcome, FieldRead, LiveFrame, NavigateTabOptions, OpenTabOptions, PageRead, PageReader, PasswordSource, PerformOutcome, ReadOutcome, ReadPolicy, WaitCondition } from "./types.js";
+import type { DialogPolicy, EngineDriver, EngineOptions, EngineSeat, EngineState, EvalOutcome, FieldRead, LiveFrame, NavigateTabOptions, OpenTabOptions, PageRead, PageReader, PasswordSource, PerformOutcome, ReadOutcome, ReadPolicy, WaitCondition } from "./types.js";
+
+export const NOT_YOUR_TAB = "not_your_tab: a tab another chat opened is theirs to drive; each chat opens, activates and closes only its own tabs. Open one of yours with tab new ({\"kind\":\"tab\",\"op\":\"new\"}) and work there.";
+export const NO_TAB_OF_YOURS = "no_tab_of_yours: you have no tab of your own in this browser; each chat works on its own tabs. Open one first with tab new ({\"kind\":\"tab\",\"op\":\"new\"}) or browser_open with a url.";
 
 const NAVIGATE_TIMEOUT_MS = 30_000;
 /** Child frames a snapshot lists controls for, depth first. */
@@ -614,6 +617,7 @@ interface Tab {
 	measured?: Geometry;
 	/** The one renderer measurement in flight, shared by every reader that asks while it runs. */
 	measuring?: Promise<Geometry | undefined>;
+	seat: Seat | undefined;
 }
 
 /** The last MAX_DIALOGS dialogs answered, oldest first; `seq` counts them since the tab began. */
@@ -634,7 +638,7 @@ interface Guarded {
 
 async function prepareTab(page: Page, viewport: Viewport, scale = 1, early?: Guarded, foreign = false, agent?: AgentShape, screen?: ScreenFit): Promise<Tab> {
 	const { cdp, dialogs } = early ?? (await guardPage(await page.createCDPSession(), foreign));
-	const tab: Tab = { id: "", documentId: "", page, target: page.target(), cdp, loading: false, navSeq: 0, dialogs, log: [] };
+	const tab: Tab = { id: "", documentId: "", page, target: page.target(), cdp, loading: false, navSeq: 0, dialogs, log: [], seat: undefined };
 	// Subscribed before the first read: a commit racing setup is never missed.
 	cdp.on("Page.frameNavigated", ({ frame }) => {
 		if (frame.parentId === undefined) tab.documentId = frame.loaderId;
@@ -724,6 +728,27 @@ interface CardCast extends Screencast {
 	width: 480 | 1280;
 }
 
+type FrameListener = (frame: LiveFrame) => void;
+
+interface Seat {
+	key: string;
+	active: Tab | undefined;
+	viewport: Viewport;
+	scale: number;
+	dropped: boolean;
+	readonly watchers: Set<FrameListener>;
+	cast: Screencast | undefined;
+	castChain: Promise<void>;
+	readonly cardWatchers: Map<480 | 1280, Set<FrameListener>>;
+	readonly cardCasts: Map<480 | 1280, CardCast>;
+	readonly cardChains: Map<480 | 1280, Promise<void>>;
+	readonly cardRestartDirty: Set<480 | 1280>;
+	shownPicker: { tab: Tab; picker: NativePicker } | null;
+	pickerRead: Promise<void> | undefined;
+	pickerStale: boolean;
+	readonly page: EngineSeat;
+}
+
 interface DriverParts {
 	browser: Browser;
 	/** At least one; the first becomes the active tab. */
@@ -741,7 +766,7 @@ interface DriverParts {
 	/** A cell's attach target: every page of this browser is the person's (a popup of one included), never resized, raised or answered for. */
 	attached?: boolean;
 	/** See `EngineOptions.onPageLoaded`. */
-	onPageLoaded?: () => void;
+	onPageLoaded?: (seat: string) => void;
 }
 
 /** An action that did nothing beyond itself. */
@@ -759,50 +784,35 @@ const FREEZE_TIMEOUT_MS = 3_000;
 class PuppeteerDriver implements EngineDriver {
 	readonly app: BrowserApp | null;
 	readonly #browser: Browser;
-	/** Every tab this driver owns, in opening order. */
 	readonly #tabs: Tab[] = [];
-	/** The tab being shown and driven. */
-	#active: Tab;
-	/** In-flight and finished adoptions, so one target never becomes two tabs. */
+	readonly #seats = new Map<string, Seat>();
+	readonly #taskClaims = new Map<symbol, Seat>();
+	#launchTabs: Tab[] | undefined;
+	#keepAlive: Tab | undefined;
 	readonly #adopting = new Map<Target, Promise<Tab | undefined>>();
-	#viewport: Viewport;
-	/** Device pixel ratio the page renders at, so the live view is crisp on HiDPI. */
-	#scale = 1;
+	readonly #viewport: Viewport;
 	readonly #ownsBrowser: boolean;
 	readonly #agent: AgentShape | undefined;
 	readonly #screen: ScreenFit | undefined;
 	readonly #terminate: (() => Promise<void>) | undefined;
 	readonly #attached: boolean;
 	readonly #release: () => void;
-	readonly #onPageLoaded: (() => void) | undefined;
+	readonly #onPageLoaded: ((seat: string) => void) | undefined;
 	readonly #onTargetCreated: (target: Target) => void;
 	readonly #onDisconnected: () => void;
-	/** Everyone watching: the active tab is cast while this is not empty, and not otherwise. */
-	readonly #watchers = new Set<(frame: LiveFrame) => void>();
-	#cast: Screencast | undefined;
-	readonly #cardWatchers = new Map<480 | 1280, Set<(frame: LiveFrame) => void>>();
-	readonly #cardCasts = new Map<480 | 1280, CardCast>();
-	readonly #cardChains = new Map<480 | 1280, Promise<void>>();
-	readonly #cardRestartDirty = new Set<480 | 1280>();
-	/** Screencast start/stop run in order; a tab switch never interleaves with another. */
-	#castChain: Promise<void> = Promise.resolve();
 	#frameSeq = 0;
 	#logSeq = 0;
 	#closed = false;
 	#closing: Promise<void> | undefined;
 	/** The launch tab while it is still blank and has not been handed to a code worker (`openTab` with `reuseBlank`); then undefined. */
 	#fresh: Tab | undefined;
-	/** Defer automatic setup until guarded creates have identified and retained their own targets. */
-	#guardedOpenCount = 0;
+	#opensInFlight = 0;
 	readonly #deferredOpenTargets = new Set<Target>();
 
 	/** Exact IDs we created but could not yet register or confirm reclaimed. */
 	readonly #unregisteredOwnedTargets = new Set<string>();
 	/** Retained tabs whose initial viewport/focus setup was interrupted. */
 	readonly #pendingNativeTabSetup = new Set<Tab>();
-	#shownPicker: { tab: Tab; picker: NativePicker } | null = null;
-	#pickerRead: Promise<void> | undefined;
-	#pickerStale = false;
 	/** One read in flight per tab: a renderer that cannot answer keeps its own, and is not asked again until it does. */
 	readonly #pickerProbes = new WeakMap<Tab, Promise<NativePicker | null>>();
 
@@ -819,22 +829,21 @@ class PuppeteerDriver implements EngineDriver {
 		this.#onPageLoaded = parts.onPageLoaded;
 		const first = parts.tabs[0];
 		if (!first) fail("no_tab", "the browser has no page tab");
-		this.#active = first;
 		if (parts.tabs.length === 1) this.#fresh = first;
+		this.#launchTabs = [...parts.tabs];
 		for (const tab of parts.tabs) {
 			this.#tabs.push(tab);
 			this.#adopting.set(tab.target, Promise.resolve(tab));
 			this.#wire(tab);
 		}
 		this.#onTargetCreated = (target: Target): void => {
-			if (target.type() === "page" && this.#guardedOpenCount > 0) {
+			if (target.type() !== "page") return;
+			if (this.#opensInFlight > 0) {
 				this.#deferredOpenTargets.add(target);
 				return;
 			}
-			if (target.type() !== "page" || this.#closed || !this.#owns(target)) return;
-			// A site's popup / target=_blank and a task agent's tab become the
-			// active tab, so the human watches where the work happens.
-			void this.#adopt(target, true, this.#attached).catch(() => undefined);
+			if (this.#closed || !this.#owns(target)) return;
+			void this.#adoptUnclaimed(target).catch(() => undefined);
 		};
 		this.#onDisconnected = (): void => {
 			if (this.#ownsBrowser) {
@@ -854,23 +863,220 @@ class PuppeteerDriver implements EngineDriver {
 		if (!first.foreign) void first.page.bringToFront().catch(() => undefined);
 	}
 
+	seat(key: string): EngineSeat {
+		this.#assertOpen();
+		return (this.#seats.get(key) ?? this.#makeSeat(key)).page;
+	}
+
+	ownerOf(tabId: string): string | undefined {
+		return this.#tabs.find((tab) => tab.id === tabId)?.seat?.key;
+	}
+
+	async dropSeat(key: string): Promise<void> {
+		const seat = this.#seats.get(key);
+		if (seat === undefined || this.#closed) return;
+		seat.dropped = true;
+		this.#seats.delete(key);
+		for (const [claim, holder] of this.#taskClaims) if (holder === seat) this.#taskClaims.delete(claim);
+		await this.#silence(seat);
+		const leaving = this.#tabsOf(seat);
+		if (leaving.length === 0) return;
+		const keepsBrowser = this.#tabs.some((tab) => tab.seat !== seat && !tab.foreign);
+		if (!keepsBrowser && (this.#ownsBrowser || leaving.some((tab) => !tab.foreign))) await this.#openKeepAlive();
+		await Promise.all(leaving.map(async (tab) => {
+			if (tab.foreign) this.#forget(tab);
+			else await tab.page.close().catch(() => undefined);
+		}));
+	}
+
+	moveSeat(from: string, to: string): void {
+		const seat = this.#seats.get(from);
+		if (seat === undefined || this.#closed || from === to) return;
+		this.#seats.delete(from);
+		const into = this.#seats.get(to);
+		if (into === undefined) {
+			seat.key = to;
+			this.#seats.set(to, seat);
+			return;
+		}
+		seat.dropped = true;
+		for (const [claim, holder] of this.#taskClaims) if (holder === seat) this.#taskClaims.set(claim, into);
+		const moving = this.#tabsOf(seat);
+		for (const tab of moving) {
+			tab.seat = into;
+			if (!tab.foreign && (seat.viewport.width !== into.viewport.width || seat.viewport.height !== into.viewport.height || seat.scale !== into.scale)) {
+				void this.#fit(tab, into.viewport, into.scale).catch(() => undefined);
+			}
+		}
+		const shown = seat.active;
+		void this.#silence(seat);
+		if (into.active === undefined && shown !== undefined && moving.includes(shown)) void this.#activate(into, shown).catch(() => undefined);
+	}
+
+	#makeSeat(key: string): Seat {
+		const seat: Seat = {
+			key,
+			active: undefined,
+			viewport: this.#viewport,
+			scale: 1,
+			dropped: false,
+			watchers: new Set(),
+			cast: undefined,
+			castChain: Promise.resolve(),
+			cardWatchers: new Map(),
+			cardCasts: new Map(),
+			cardChains: new Map(),
+			cardRestartDirty: new Set(),
+			shownPicker: null,
+			pickerRead: undefined,
+			pickerStale: false,
+			page: {
+				get key() {
+					return seat.key;
+				},
+				state: () => this.#state(seat),
+				activeTabId: () => seat.active?.id,
+				screenshot: () => this.#screenshot(seat),
+				shotForModel: (request) => this.#shotForModel(seat, request),
+				logs: () => this.#logs(seat),
+				evaluate: (expression, limit) => this.#evaluate(seat, expression, limit),
+				watchFrames: (listener, size) => this.#watchFrames(seat, listener, size),
+				previewStill: () => this.#previewStill(seat),
+				input: (events) => this.#input(seat, events),
+				picker: () => this.#picker(seat),
+				snapshot: (limit) => this.#snapshot(seat, limit),
+				elements: (regions, limit) => this.#elements(seat, regions, limit),
+				scroll: () => this.#scroll(seat),
+				perform: (action, password, guard) => this.#performOnce(seat, action, password, guard),
+				upload: (request, guard) => this.#performOnce(seat, { kind: "upload", ...request }, undefined, guard),
+				fill: (selector, text, guard) => this.#fill(seat, selector, text, guard),
+				waitFor: (condition, timeoutMs, mask) => this.#waitFor(seat, condition, timeoutMs, mask),
+				inspect: (selector) => this.#inspect(seat, selector),
+				hasElement: (selector) => this.#hasElement(seat, selector),
+				readField: (selector) => this.#readField(seat, selector),
+				readText: (selector, limit) => this.#readText(seat, selector, limit),
+				readLabel: (selector, limit) => this.#readLabel(seat, selector, limit),
+				linkHrefs: (selector, limit) => this.#linkHrefs(seat, selector, limit),
+				openTab: (url, options, guard) => this.#openTab(seat, url, options, guard),
+				tabs: () => this.#tabRefs(seat),
+				navigateTab: (tabId, url, options, guard) => this.#navigateTab(seat, tabId, url, options, guard),
+				setDialogPolicy: (tabId, policy) => this.#setDialogPolicy(seat, tabId, policy),
+				setFrozen: (tabId, frozen) => this.#setFrozen(seat, tabId, frozen),
+				adoptTab: (options) => this.#adoptTab(seat, options),
+				activateTab: (tabId, guard) => this.#activateTab(seat, tabId, guard),
+				closeTab: (tabId, guard) => this.#closeTab(seat, tabId, guard),
+				resize: (viewport, scale, guard) => this.#resize(seat, viewport, scale, guard),
+				claimNewTabs: () => this.#claimNewTabs(seat),
+			},
+		};
+		this.#seats.set(key, seat);
+		const launched = (this.#launchTabs ?? []).filter((tab) => tab.seat === undefined && this.#tabs.includes(tab));
+		this.#launchTabs = undefined;
+		for (const tab of launched) tab.seat = seat;
+		seat.active = launched[0];
+		if (seat.active !== undefined && !seat.active.foreign) void seat.active.page.bringToFront().catch(() => undefined);
+		return seat;
+	}
+
+	#tabsOf(seat: Seat): Tab[] {
+		return this.#tabs.filter((tab) => tab.seat === seat);
+	}
+
+	#silence(seat: Seat): Promise<void> {
+		seat.watchers.clear();
+		const widths = [...seat.cardWatchers.keys()];
+		seat.cardWatchers.clear();
+		return Promise.all([this.#stopScreencast(seat), ...widths.map((width) => this.#restartCard(seat, width))]).then(() => undefined);
+	}
+
+	#claimNewTabs(seat: Seat): () => void {
+		const claim = Symbol("task-claim");
+		this.#taskClaims.set(claim, seat);
+		return () => {
+			this.#taskClaims.delete(claim);
+		};
+	}
+
+	#taskClaimant(): Seat | undefined {
+		let claimant: Seat | undefined;
+		for (const seat of this.#taskClaims.values()) {
+			if (claimant !== undefined && claimant !== seat) return undefined;
+			claimant = seat;
+		}
+		return claimant?.dropped === false ? claimant : undefined;
+	}
+
+	async #adoptUnclaimed(target: Target): Promise<Tab | undefined> {
+		const opener = target.opener();
+		if (opener === undefined) return await this.#adopt(target, this.#taskClaimant(), true, this.#attached);
+		const parent = this.#adopting.get(opener);
+		const openedBy = parent === undefined ? undefined : await parent.catch(() => undefined);
+		return await this.#adopt(target, openedBy?.seat, true, this.#attached);
+	}
+
+	async #opening<T>(open: () => Promise<T>): Promise<T> {
+		this.#opensInFlight++;
+		try {
+			return await open();
+		} finally {
+			await this.#endOpen();
+		}
+	}
+
+	async #endOpen(): Promise<void> {
+		if (--this.#opensInFlight > 0) return;
+		const deferred = [...this.#deferredOpenTargets];
+		this.#deferredOpenTargets.clear();
+		for (const target of deferred) {
+			if (this.#adopting.has(target)) continue;
+			if (this.#unregisteredOwnedTargets.size > 0) {
+				const probe = await target.createCDPSession().catch(() => null);
+				if (probe === null) continue;
+				try {
+					const info = await probe.send("Target.getTargetInfo");
+					if (this.#unregisteredOwnedTargets.has(info.targetInfo.targetId)) continue;
+				} catch {
+					continue;
+				} finally {
+					await probe.detach().catch(() => undefined);
+				}
+			}
+			this.#onTargetCreated(target);
+		}
+	}
+
+	async #openKeepAlive(): Promise<void> {
+		const blank = await this.#opening(async () => {
+			const page = await this.#browser.newPage(this.#newPageOptions());
+			return await this.#adopt(page.target(), undefined, false);
+		});
+		if (blank !== undefined) this.#keepAlive = blank;
+	}
+
+	#releaseKeepAlive(): void {
+		const blank = this.#keepAlive;
+		this.#keepAlive = undefined;
+		if (blank === undefined || blank.seat !== undefined || blank.page.isClosed()) return;
+		void blank.page.close().catch(() => undefined);
+	}
+
+	#newPageOptions(): { type: "window" } | undefined {
+		return this.#ownsBrowser ? { type: "window" } : undefined;
+	}
+
 	// -----------------------------------------------------------------------
 	// Reads
 	// -----------------------------------------------------------------------
 
-	async state(): Promise<EngineState> {
-		const active = this.#activeTab();
-		// Only browser-process reads here: a renderer-side call (Page.getFrameTree)
-		// stalls until an in-flight navigation commits, which would freeze the
-		// live view for the whole load. The document id is event-tracked instead,
-		// and a foreign tab's size is measured only while no load is in flight (`#geometry`).
+	async #state(seat: Seat): Promise<EngineState> {
+		this.#assertOpen();
+		if (seat.active === undefined) return { url: "", title: "", documentId: "", viewport: seat.viewport, tabs: [], activeTabId: "", loading: false, canGoBack: false, canGoForward: false, dialogs: [] };
+		const active = this.#activeTab(seat);
 		const [history, { viewport }] = await Promise.all([this.#read(() => active.cdp.send("Page.getNavigationHistory")), this.#geometry(active)]);
 		const current = history.entries[history.currentIndex];
 		if (!current) fail("no_document", "The browser did not report a current navigation entry.");
-		// Browser-maintained metadata, not document JavaScript: the latter loses
-		// its execution context during an ordinary in-flight navigation.
 		const tabs = await Promise.all(
-			this.#tabs.map(async (tab): Promise<TabInfo> => {
+			this.#tabsOf(seat).map(async (tab): Promise<TabInfo> => {
 				let url = current.url;
 				let title = current.title;
 				if (tab !== active) {
@@ -897,16 +1103,16 @@ class PuppeteerDriver implements EngineDriver {
 		};
 	}
 
-	async screenshot(): Promise<Uint8Array> {
-		const shot = await this.#activeTab().page.screenshot({ type: "png", captureBeyondViewport: false });
+	async #screenshot(seat: Seat): Promise<Uint8Array> {
+		const shot = await this.#activeTab(seat).page.screenshot({ type: "png", captureBeyondViewport: false });
 		if (shot.length > MAX_FRAME_BYTES) {
 			fail("frame_too_large", `screenshot is ${shot.length} bytes, above the ${MAX_FRAME_BYTES} byte limit`);
 		}
 		return shot;
 	}
 
-	async shotForModel(request: ShotRequest): Promise<Omit<ModelShot, "url">> {
-		const tab = this.#activeTab();
+	async #shotForModel(seat: Seat, request: ShotRequest): Promise<Omit<ModelShot, "url">> {
+		const tab = this.#activeTab(seat);
 		const [metrics, { scale: pixelRatio }] = await Promise.all([this.#read(() => tab.cdp.send("Page.getLayoutMetrics")), this.#geometry(tab)]);
 		const view = metrics.cssVisualViewport;
 		// Clip and capture coordinates are the page's (document) CSS pixels, scrolled or not.
@@ -944,12 +1150,12 @@ class PuppeteerDriver implements EngineDriver {
 		}
 	}
 
-	logs(): LogEntry[] {
-		return this.#active.log.map((entry) => ({ ...entry }));
+	#logs(seat: Seat): LogEntry[] {
+		return seat.active?.log.map((entry) => ({ ...entry })) ?? [];
 	}
 
-	async evaluate(expression: string, limit: number): Promise<EvalOutcome> {
-		const tab = this.#activeTab();
+	async #evaluate(seat: Seat, expression: string, limit: number): Promise<EvalOutcome> {
+		const tab = this.#activeTab(seat);
 		// The main world (no contextId), so the app's own globals are visible; `replMode` lets a snippet `await` and re-declare.
 		const run = await withTimeout(
 			tab.cdp.send("Runtime.evaluate", { expression, awaitPromise: true, replMode: true, returnByValue: false, timeout: EVAL_TIMEOUT_MS, objectGroup: EVAL_GROUP }),
@@ -987,46 +1193,46 @@ class PuppeteerDriver implements EngineDriver {
 		}
 	}
 
-	async previewStill(): Promise<Uint8Array | undefined> {
-		const tab = this.#activeTab();
+	async #previewStill(seat: Seat): Promise<Uint8Array | undefined> {
+		const tab = this.#activeTab(seat);
 		return await this.#stillOf(tab, tab.cdp, 50, 480);
 	}
 
-	watchFrames(listener: (frame: LiveFrame) => void, size: "view" | { maxWidth: 480 | 1280 } = "view"): () => void {
+	#watchFrames(seat: Seat, listener: FrameListener, size: "view" | { maxWidth: 480 | 1280 } = "view"): () => void {
 		this.#assertOpen();
 		if (size !== "view") {
 			const width = size.maxWidth;
-			let watchers = this.#cardWatchers.get(width);
-			if (!watchers) this.#cardWatchers.set(width, watchers = new Set());
+			let watchers = seat.cardWatchers.get(width);
+			if (!watchers) seat.cardWatchers.set(width, watchers = new Set());
 			watchers.add(listener);
-			if (watchers.size === 1) void this.#restartCard(width);
-			const cast = this.#cardCasts.get(width);
+			if (watchers.size === 1) void this.#restartCard(seat, width);
+			const cast = seat.cardCasts.get(width);
 			const shown = cast?.frame;
-			if (shown && cast?.tab === this.#active && cast.viewport === this.#viewport) {
+			if (shown && cast?.tab === seat.active && cast.viewport === seat.viewport) {
 				queueMicrotask(() => {
-					if (watchers.has(listener) && this.#cardCasts.get(width) === cast && cast.tab === this.#active && cast.viewport === this.#viewport) listener(shown);
+					if (watchers.has(listener) && seat.cardCasts.get(width) === cast && cast.tab === seat.active && cast.viewport === seat.viewport) listener(shown);
 				});
 			}
 			return () => {
 				if (!watchers!.delete(listener) || watchers!.size > 0) return;
-				this.#cardWatchers.delete(width);
-				void this.#restartCard(width);
+				seat.cardWatchers.delete(width);
+				void this.#restartCard(seat, width);
 			};
 		}
-		this.#watchers.add(listener);
-		if (this.#watchers.size === 1) void this.#restartScreencast().catch(() => undefined);
+		seat.watchers.add(listener);
+		if (seat.watchers.size === 1) void this.#restartScreencast(seat).catch(() => undefined);
 		else {
-			const shown = this.#cast?.frame;
-			if (shown) queueMicrotask(() => { if (this.#watchers.has(listener)) listener(shown); });
+			const shown = seat.cast?.frame;
+			if (shown) queueMicrotask(() => { if (seat.watchers.has(listener)) listener(shown); });
 		}
 		return () => {
-			if (!this.#watchers.delete(listener) || this.#watchers.size > 0) return;
-			void this.#stopScreencast().catch(() => undefined);
+			if (!seat.watchers.delete(listener) || seat.watchers.size > 0) return;
+			void this.#stopScreencast(seat).catch(() => undefined);
 		};
 	}
 
-	async input(events: readonly AdmittedInput[]): Promise<void> {
-		const tab = this.#activeTab();
+	async #input(seat: Seat, events: readonly AdmittedInput[]): Promise<void> {
+		const tab = this.#activeTab(seat);
 		await withTimeout(
 			(async () => {
 				let sent = false;
@@ -1046,33 +1252,37 @@ class PuppeteerDriver implements EngineDriver {
 			"input",
 		);
 		const canOpenOrClose = events.some((event) => event.kind !== "wheel" && !(event.kind === "mouse" && event.type === "move"));
-		if (canOpenOrClose && this.#watchers.size > 0) await withTimeout(this.#readPicker(true), PICKER_READ_MS, "picker").catch(() => undefined);
+		if (canOpenOrClose && seat.watchers.size > 0) await withTimeout(this.#readPicker(seat, true), PICKER_READ_MS, "picker").catch(() => undefined);
 	}
 
-	picker(): NativePicker | null {
-		if (this.#watchers.size === 0) return null;
-		void this.#readPicker(false);
-		const shown = this.#shownPicker;
-		return shown !== null && shown.tab === this.#active ? shown.picker : null;
+	#picker(seat: Seat): NativePicker | null {
+		if (seat.watchers.size === 0 || seat.active === undefined) return null;
+		void this.#readPicker(seat, false);
+		const shown = seat.shownPicker;
+		return shown !== null && shown.tab === seat.active ? shown.picker : null;
 	}
 
-	#readPicker(fresh: boolean): Promise<void> {
-		if (this.#pickerRead !== undefined) {
-			if (fresh) this.#pickerStale = true;
-			return this.#pickerRead;
+	#readPicker(seat: Seat, fresh: boolean): Promise<void> {
+		if (seat.pickerRead !== undefined) {
+			if (fresh) seat.pickerStale = true;
+			return seat.pickerRead;
 		}
 		const read = async (): Promise<void> => {
 			do {
-				this.#pickerStale = false;
-				const tab = this.#active;
+				seat.pickerStale = false;
+				const tab = seat.active;
+				if (tab === undefined) {
+					seat.shownPicker = null;
+					return;
+				}
 				const picker = await this.#probePicker(tab);
-				this.#shownPicker = picker === null ? null : { tab, picker };
-			} while (this.#pickerStale && !this.#closed);
+				seat.shownPicker = picker === null ? null : { tab, picker };
+			} while (seat.pickerStale && !this.#closed);
 		};
 		const pending = read().finally(() => {
-			this.#pickerRead = undefined;
+			seat.pickerRead = undefined;
 		});
-		this.#pickerRead = pending;
+		seat.pickerRead = pending;
 		return pending;
 	}
 
@@ -1143,8 +1353,8 @@ class PuppeteerDriver implements EngineDriver {
 	 * its selectors prefixed `@<ref> ` for browser_act and its centers in
 	 * main-viewport pixels. A frame that is not rendered (no box) is left out.
 	 */
-	async snapshot(limit: number): Promise<string> {
-		const tab = this.#activeTab();
+	async #snapshot(seat: Seat, limit: number): Promise<string> {
+		const tab = this.#activeTab(seat);
 		const page = tab.page;
 		const parts = [await this.#duringNavigation(tab, () => page.evaluate(PAGE_TEXT_SCRIPT, limit, null, 0, 0))];
 		let left = limit - (parts[0]?.length ?? 0);
@@ -1161,8 +1371,8 @@ class PuppeteerDriver implements EngineDriver {
 		return parts.join("\n\n");
 	}
 
-	async elements(regions: readonly BrowserRegion[], limit: number): Promise<{ scroll: PageScroll; regions: PageElements[] }> {
-		return await this.#activeTab().page.evaluate(ELEMENTS_IN_REGIONS_SCRIPT, [...regions], limit, {
+	async #elements(seat: Seat, regions: readonly BrowserRegion[], limit: number): Promise<{ scroll: PageScroll; regions: PageElements[] }> {
+		return await this.#activeTab(seat).page.evaluate(ELEMENTS_IN_REGIONS_SCRIPT, [...regions], limit, {
 			tag: MAX_ELEMENT_TAG_CHARS,
 			id: MAX_ELEMENT_ID_CHARS,
 			label: MAX_ELEMENT_LABEL_CHARS,
@@ -1170,16 +1380,16 @@ class PuppeteerDriver implements EngineDriver {
 		});
 	}
 
-	async scroll(): Promise<PageScroll> {
-		return await this.#activeTab().page.evaluate(SCROLL_SCRIPT);
+	async #scroll(seat: Seat): Promise<PageScroll> {
+		return await this.#activeTab(seat).page.evaluate(SCROLL_SCRIPT);
 	}
 
 	// -----------------------------------------------------------------------
 	// Publish — reads with fixed scripts, and one guarded fill
 	// -----------------------------------------------------------------------
 
-	async fill(selector: string, text: string, guard?: EffectGuard): Promise<void> {
-		await withTimeout(guard === undefined ? this.#type(this.#activeTab().page, selector, text, true) : this.#guardedFill(selector, text, guard), ACTION_TIMEOUT_MS + 5_000, "fill");
+	async #fill(seat: Seat, selector: string, text: string, guard?: EffectGuard): Promise<void> {
+		await withTimeout(guard === undefined ? this.#type(this.#activeTab(seat).page, selector, text, true) : this.#guardedFill(seat, selector, text, guard), ACTION_TIMEOUT_MS + 5_000, "fill");
 	}
 
 	// Publish reads: hasElement/readField/readText resolve the selector through
@@ -1187,15 +1397,15 @@ class PuppeteerDriver implements EngineDriver {
 	// then run a fixed data-only script on the element handle. linkHrefs runs one
 	// fixed script that takes the selector as a data argument (CSS or `pierce/`
 	// only). No selector ever becomes page code.
-	async hasElement(selector: string): Promise<boolean> {
-		const handle = await this.#activeTab().page.$(selector);
+	async #hasElement(seat: Seat, selector: string): Promise<boolean> {
+		const handle = await this.#activeTab(seat).page.$(selector);
 		if (handle === null) return false;
 		await handle.dispose().catch(() => undefined);
 		return true;
 	}
 
-	async readField(selector: string): Promise<FieldRead> {
-		const handle = await this.#activeTab().page.$(selector);
+	async #readField(seat: Seat, selector: string): Promise<FieldRead> {
+		const handle = await this.#activeTab(seat).page.$(selector);
 		if (handle === null) return { state: "absent" };
 		try {
 			return await handle.evaluate(READ_FIELD_SCRIPT);
@@ -1204,8 +1414,8 @@ class PuppeteerDriver implements EngineDriver {
 		}
 	}
 
-	async readText(selector: string, limit: number): Promise<string | null> {
-		const handle = await this.#activeTab().page.$(selector);
+	async #readText(seat: Seat, selector: string, limit: number): Promise<string | null> {
+		const handle = await this.#activeTab(seat).page.$(selector);
 		if (handle === null) return null;
 		try {
 			return await handle.evaluate(ELEMENT_TEXT_SCRIPT, limit);
@@ -1214,8 +1424,8 @@ class PuppeteerDriver implements EngineDriver {
 		}
 	}
 
-	async readLabel(selector: string, limit: number): Promise<string | null> {
-		const handle = await this.#activeTab().page.$(selector);
+	async #readLabel(seat: Seat, selector: string, limit: number): Promise<string | null> {
+		const handle = await this.#activeTab(seat).page.$(selector);
 		if (handle === null) return null;
 		try {
 			return await handle.evaluate(ELEMENT_LABEL_SCRIPT, limit);
@@ -1224,13 +1434,13 @@ class PuppeteerDriver implements EngineDriver {
 		}
 	}
 
-	async linkHrefs(selector: string, limit: number): Promise<string[]> {
-		return await this.#activeTab().page.evaluate(LINK_HREFS_SCRIPT, selector, limit);
+	async #linkHrefs(seat: Seat, selector: string, limit: number): Promise<string[]> {
+		return await this.#activeTab(seat).page.evaluate(LINK_HREFS_SCRIPT, selector, limit);
 	}
 
 	// waitFor and inspect read only: a selector or a substring is data, and the one script that runs is compiled in page-scripts.ts.
-	async waitFor(condition: WaitCondition, timeoutMs: number, mask: (value: string) => string): Promise<boolean> {
-		const tab = this.#activeTab();
+	async #waitFor(seat: Seat, condition: WaitCondition, timeoutMs: number, mask: (value: string) => string): Promise<boolean> {
+		const tab = this.#activeTab(seat);
 		try {
 			if ("selector" in condition) {
 				const { frame, css } = aim(tab.page, condition.selector);
@@ -1266,8 +1476,8 @@ class PuppeteerDriver implements EngineDriver {
 		}
 	}
 
-	async inspect(selector: string): Promise<ElementInspection | null> {
-		const page = this.#activeTab().page;
+	async #inspect(seat: Seat, selector: string): Promise<ElementInspection | null> {
+		const page = this.#activeTab(seat).page;
 		const { frame, css } = aim(page, selector);
 		const handle = await frame.$(css);
 		if (!handle) return null;
@@ -1287,32 +1497,16 @@ class PuppeteerDriver implements EngineDriver {
 	// Actions
 	// -----------------------------------------------------------------------
 
-	/**
-	 * One native dispatch, never retried, and bounded: an action that has not
-	 * settled in time is reported as an error (the runtime classifies it
-	 * `unknown` — it may still land). Validation, element resolution and history
-	 * preparation remain undispatched. Guard refresh may await; assertCurrent
-	 * and the native send share one continuation. Scroll/focus/selection/store
-	 * are effects too: later rejection cannot become ActionNotDispatched.
-	 */
-	async perform(action: BrowserAction, password?: PasswordSource, guard?: EffectGuard): Promise<PerformOutcome> {
-		return await this.#performOnce(action, password, guard);
-	}
-
-	async upload(request: UploadRequest, guard?: EffectGuard): Promise<PerformOutcome> {
-		return await this.#performOnce({ kind: "upload", ...request }, undefined, guard);
-	}
-
-	async #performOnce(action: DriverAction, password: PasswordSource | undefined, guard: EffectGuard | undefined): Promise<PerformOutcome> {
-		const tab = this.#activeTab();
+	async #performOnce(seat: Seat, action: DriverAction, password: PasswordSource | undefined, guard: EffectGuard | undefined): Promise<PerformOutcome> {
+		const tab = this.#activeTab(seat);
 		const seen = tab.dialogs.seq;
-		const outcome = await withTimeout(this.#dispatch(action, password, guard), NAVIGATE_TIMEOUT_MS + 5_000, `${action.kind}`);
+		const outcome = await withTimeout(this.#dispatch(seat, action, password, guard), NAVIGATE_TIMEOUT_MS + 5_000, `${action.kind}`);
 		const dialogs = tab.dialogs.entries.filter((dialog) => dialog.seq > seen).map(({ type, message, handled }) => ({ type, message, handled }));
 		return dialogs.length === 0 ? outcome : { ...outcome, dialogs };
 	}
 
-	async #dispatch(action: DriverAction, password: PasswordSource | undefined, guard?: EffectGuard): Promise<PerformOutcome> {
-		const tab = this.#activeTab();
+	async #dispatch(seat: Seat, action: DriverAction, password: PasswordSource | undefined, guard?: EffectGuard): Promise<PerformOutcome> {
+		const tab = this.#activeTab(seat);
 		const page = tab.page;
 		const started = tab.navSeq;
 		let effectsStarted = false;
@@ -1462,7 +1656,7 @@ class PuppeteerDriver implements EngineDriver {
 					if (action.useSavedPassword || action.generatePassword) return await this.#typePassword(await this.#resolve(page, selector), action, password, guard);
 					const text = requireField(action.text, "type.text", true);
 					if (guard === undefined) await this.#type(page, selector, text, false);
-					else await this.#guardedFill(selector, text, guard, false);
+					else await this.#guardedFill(seat, selector, text, guard, false);
 					return NONE;
 				}
 				case "select": {
@@ -1471,7 +1665,7 @@ class PuppeteerDriver implements EngineDriver {
 					delegated = true;
 					if (await this.#selectInCombobox(page, selector, wanted, guard)) return NONE;
 					if (guard !== undefined) {
-						await this.#guardedSelect(selector, wanted, guard);
+						await this.#guardedSelect(seat, selector, wanted, guard);
 						return NONE;
 					}
 					const { handle } = await this.#resolve(page, selector);
@@ -1507,7 +1701,7 @@ class PuppeteerDriver implements EngineDriver {
 				}
 				case "resize":
 					delegated = true;
-					await this.resize({ width: requireNumber(action.width, "resize.width"), height: requireNumber(action.height, "resize.height") }, this.#scale, guard);
+					await this.#resize(seat, { width: requireNumber(action.width, "resize.width"), height: requireNumber(action.height, "resize.height") }, seat.scale, guard);
 					return NONE;
 				case "scroll": {
 					if (guard !== undefined) {
@@ -1554,7 +1748,7 @@ class PuppeteerDriver implements EngineDriver {
 					const chooserOpened = page.waitForFileChooser({ timeout: ACTION_TIMEOUT_MS, signal: stopWaiting.signal });
 					void chooserOpened.catch(() => undefined);
 					try {
-						await this.#dispatch({ kind: "click", selector }, undefined, guard);
+						await this.#dispatch(seat, { kind: "click", selector }, undefined, guard);
 						const chooser = await chooserOpened;
 						if (!chooser.isMultiple() && paths.length > 1) {
 							await chooser.cancel();
@@ -1619,9 +1813,13 @@ class PuppeteerDriver implements EngineDriver {
 	 * a load answers from the last measurement rather than waiting; otherwise one measurement runs at a time.
 	 */
 	async #geometry(tab: Tab): Promise<Geometry> {
-		if (!tab.foreign) return { viewport: this.#viewport, scale: this.#scale };
+		if (!tab.foreign) return this.#sizeOf(tab);
 		if (!(tab.loading && tab.measured)) await this.#measure(tab);
-		return tab.measured ?? { viewport: this.#viewport, scale: this.#scale };
+		return tab.measured ?? this.#sizeOf(tab);
+	}
+
+	#sizeOf(tab: Tab): Geometry {
+		return tab.seat === undefined ? { viewport: this.#viewport, scale: 1 } : { viewport: tab.seat.viewport, scale: tab.seat.scale };
 	}
 
 	/** One renderer measurement at a time; `undefined` when it failed (a stalled or torn-down renderer), so a caller can
@@ -1695,7 +1893,7 @@ class PuppeteerDriver implements EngineDriver {
 	// Tabs
 	// -----------------------------------------------------------------------
 
-	async openTab(url?: string, options: OpenTabOptions = {}, guard?: EffectGuard): Promise<TabRef> {
+	async #openTab(seat: Seat, url?: string, options: OpenTabOptions = {}, guard?: EffectGuard): Promise<TabRef> {
 		this.#assertOpen();
 		if (guard !== undefined) {
 			let effectsStarted = false;
@@ -1706,23 +1904,23 @@ class PuppeteerDriver implements EngineDriver {
 			let creating = false;
 			try {
 				options.signal?.throwIfAborted();
-				const fresh = options.reuseBlank === true ? this.#fresh : undefined;
+				const fresh = options.reuseBlank === true && this.#fresh?.seat === seat ? this.#fresh : undefined;
 				let tab: Tab;
 				if (fresh !== undefined && !fresh.page.isClosed() && fresh.page.url() === "about:blank") {
 					tab = fresh;
 					delegated = true;
-					await this.#activate(tab, guard);
+					await this.#activate(seat, tab, guard);
 					effectsStarted = true;
 					this.#fresh = undefined;
 				} else {
 					root = await this.#browser.target().createCDPSession();
-					this.#guardedOpenCount++;
+					this.#opensInFlight++;
 					creating = true;
 					const admission = guard();
 					if (admission !== undefined) await admission;
 					guard.assertCurrent();
 					effectsStarted = true;
-					const created = await root.send("Target.createTarget", { url: "about:blank" });
+					const created = await root.send("Target.createTarget", { url: "about:blank", newWindow: this.#ownsBrowser });
 					createdTargetId = created.targetId;
 					this.#unregisteredOwnedTargets.add(created.targetId);
 					// Match browser identity, never URL. Each probe owns its session.
@@ -1741,12 +1939,13 @@ class PuppeteerDriver implements EngineDriver {
 					}, { timeout: NAVIGATE_TIMEOUT_MS });
 					// Register ownership with read-only setup BEFORE any later admission.
 					this.#deferredOpenTargets.delete(target);
-					const adopted = await this.#adopt(target, false, false, true);
+					const adopted = await this.#adopt(target, seat, false, false, true);
 					if (!adopted) throw new Error("the created tab closed before it could be retained");
 					tab = adopted;
 					retained = true;
 					this.#unregisteredOwnedTargets.delete(created.targetId);
-					await this.#activate(tab, guard);
+					this.#releaseKeepAlive();
+					await this.#activate(seat, tab, guard);
 				}
 				if (options.dialogs !== undefined) tab.dialogs.policy = options.dialogs;
 				if (url !== undefined) {
@@ -1769,39 +1968,23 @@ class PuppeteerDriver implements EngineDriver {
 				throw error;
 			} finally {
 				await root?.detach().catch(() => undefined);
-				if (creating && --this.#guardedOpenCount === 0) {
-					const deferred = [...this.#deferredOpenTargets];
-					this.#deferredOpenTargets.clear();
-					for (const target of deferred) {
-						if (this.#adopting.has(target)) continue;
-						if (this.#unregisteredOwnedTargets.size > 0) {
-							const probe = await target.createCDPSession().catch(() => null);
-							if (probe === null) continue;
-							try {
-								const info = await probe.send("Target.getTargetInfo");
-								if (this.#unregisteredOwnedTargets.has(info.targetInfo.targetId)) continue;
-							} catch {
-								continue;
-							} finally {
-								await probe.detach().catch(() => undefined);
-							}
-						}
-						this.#onTargetCreated(target);
-					}
-				}
+				if (creating) await this.#endOpen();
 			}
 		}
-		const fresh = options.reuseBlank === true ? this.#fresh : undefined;
+		const fresh = options.reuseBlank === true && this.#fresh?.seat === seat ? this.#fresh : undefined;
 		let tab: Tab;
 		if (fresh !== undefined && !fresh.page.isClosed() && fresh.page.url() === "about:blank") {
 			this.#fresh = undefined;
 			tab = fresh;
-			await this.#activate(tab);
+			await this.#activate(seat, tab);
 		} else {
-			const page = await this.#browser.newPage();
-			const adopted = await this.#adopt(page.target(), true);
-			if (!adopted) fail("tab_closed", "the new tab closed before it could be shown");
-			tab = adopted;
+			tab = await this.#opening(async () => {
+				const page = await this.#browser.newPage(this.#newPageOptions());
+				const adopted = await this.#adopt(page.target(), seat, true);
+				if (!adopted) fail("tab_closed", "the new tab closed before it could be shown");
+				return adopted;
+			});
+			this.#releaseKeepAlive();
 		}
 		if (options.dialogs !== undefined) tab.dialogs.policy = options.dialogs;
 		if (url === undefined) return await this.#refOf(tab);
@@ -1812,28 +1995,28 @@ class PuppeteerDriver implements EngineDriver {
 		return await this.#refOf(tab);
 	}
 
-	async tabs(): Promise<TabRef[]> {
+	async #tabRefs(seat: Seat): Promise<TabRef[]> {
 		this.#assertOpen();
-		return await Promise.all(this.#tabs.map((tab) => this.#refOf(tab)));
+		return await Promise.all(this.#tabsOf(seat).map((tab) => this.#refOf(tab)));
 	}
 
-	async navigateTab(tabId: string, url: string, options: NavigateTabOptions, guard?: EffectGuard): Promise<TabRef> {
+	async #navigateTab(seat: Seat, tabId: string, url: string, options: NavigateTabOptions, guard?: EffectGuard): Promise<TabRef> {
 		this.#assertOpen();
-		const tab = this.#tabById(tabId);
+		const tab = this.#ownTab(seat, tabId);
 		await this.#goto(tab, url, options, guard);
 		return await this.#refOf(tab);
 	}
 
-	setDialogPolicy(tabId: string, policy: DialogPolicy | undefined): void {
+	#setDialogPolicy(seat: Seat, tabId: string, policy: DialogPolicy | undefined): void {
 		this.#assertOpen();
-		const dialogs = this.#tabById(tabId).dialogs;
+		const dialogs = this.#ownTab(seat, tabId).dialogs;
 		if (policy === undefined) delete dialogs.policy;
 		else dialogs.policy = policy;
 	}
 
-	async setFrozen(tabId: string, frozen: boolean): Promise<void> {
+	async #setFrozen(seat: Seat, tabId: string, frozen: boolean): Promise<void> {
 		this.#assertOpen();
-		const tab = this.#tabById(tabId);
+		const tab = this.#ownTab(seat, tabId);
 		await withTimeout(tab.cdp.send("Page.setWebLifecycleState", { state: frozen ? "frozen" : "active" }), FREEZE_TIMEOUT_MS, frozen ? "freezing a tab" : "thawing a tab");
 	}
 
@@ -1902,21 +2085,20 @@ class PuppeteerDriver implements EngineDriver {
 		}
 	}
 
-	/** Where the tab is, from the browser process alone (a renderer call stalls while a navigation commits). */
 	async #refOf(tab: Tab): Promise<TabRef> {
 		const history = await tab.cdp.send("Page.getNavigationHistory").catch(() => null);
 		const entry = history?.entries[history.currentIndex];
-		return { tabId: tab.id, targetId: targetIdOf(tab), url: entry?.url ?? tab.page.url(), title: entry?.title ?? "", active: tab === this.#active };
+		return { tabId: tab.id, targetId: targetIdOf(tab), url: entry?.url ?? tab.page.url(), title: entry?.title ?? "", active: tab === tab.seat?.active };
 	}
 
-	async activateTab(tabId: string, guard?: EffectGuard): Promise<void> {
+	async #activateTab(seat: Seat, tabId: string, guard?: EffectGuard): Promise<void> {
 		this.#assertOpen();
-		await this.#activate(this.#tabById(tabId), guard);
+		await this.#activate(seat, this.#ownTab(seat, tabId), guard);
 	}
 
-	async closeTab(tabId: string, guard?: EffectGuard): Promise<void> {
+	async #closeTab(seat: Seat, tabId: string, guard?: EffectGuard): Promise<void> {
 		this.#assertOpen();
-		const tab = this.#tabById(tabId);
+		const tab = this.#ownTab(seat, tabId);
 		if (guard !== undefined) {
 			let effectsStarted = false;
 			let delegated = false;
@@ -1924,13 +2106,13 @@ class PuppeteerDriver implements EngineDriver {
 			try {
 				if (!tab.foreign && this.#tabs.length === 1) {
 					delegated = true;
-					await this.openTab(undefined, {}, guard);
+					await this.#openTab(seat, undefined, {}, guard);
 					effectsStarted = true;
 				}
-				const next = this.#tabs.find((candidate) => candidate !== tab);
-				if (this.#active === tab && next !== undefined) {
+				const next = this.#neighbour(tab);
+				if (seat.active === tab && next !== undefined) {
 					delegated = true;
-					await this.#activate(next, guard);
+					await this.#activate(seat, next, guard);
 					effectsStarted = true;
 				}
 				if (tab.foreign) {
@@ -1966,28 +2148,27 @@ class PuppeteerDriver implements EngineDriver {
 				await root?.detach().catch(() => undefined);
 			}
 		}
-		// Never let the browser reach zero tabs: a headful Chrome quits with its
-		// last window, and the human would lose the browser to a tab close.
-		// The person's own page is let go, not closed: it stays open in their browser.
 		if (tab.foreign) {
 			this.#forget(tab);
 			return;
 		}
-		if (this.#tabs.length === 1) await this.openTab();
+		if (this.#tabs.length === 1) await this.#openTab(seat);
 		await tab.page.close();
 		this.#forget(tab);
 	}
 
-	async adoptTab(options: { match?: string; preferVisible?: boolean } = {}): Promise<TabRef> {
+	async #adoptTab(seat: Seat, options: { match?: string; preferVisible?: boolean } = {}): Promise<TabRef> {
 		this.#assertOpen();
 		if (this.#ownsBrowser) throw new ToolError("adoptTab is for a browser this driver attached to; a browser it launched has no page it did not open");
 		const page = await pickAttachedPage(this.#browser, { ...(options.match === undefined ? {} : { matcher: options.match }), preferVisible: options.preferVisible ?? options.match === undefined });
 		const known = this.#tabs.find((candidate) => candidate.page === page);
-		const tab = known ?? (await this.#adopt(page.target(), true, true));
+		if (known !== undefined && known.seat !== undefined && known.seat !== seat) fail("not_your_tab", NOT_YOUR_TAB);
+		if (known !== undefined) known.seat = seat;
+		const tab = known ?? (await this.#adopt(page.target(), seat, true, true));
 		if (!tab) fail("tab_closed", "the page closed before it could be adopted");
-		if (known) await this.#activate(known);
+		if (known) await this.#activate(seat, known);
 		const raw = tab.target as unknown as { _targetId?: string };
-		return { tabId: tab.id, targetId: raw._targetId ?? tab.id, url: tab.page.url(), title: await tab.page.title().catch(() => ""), active: tab === this.#active };
+		return { tabId: tab.id, targetId: raw._targetId ?? tab.id, url: tab.page.url(), title: await tab.page.title().catch(() => ""), active: tab === seat.active };
 	}
 
 	cdpEndpoint(): string {
@@ -2016,12 +2197,7 @@ class PuppeteerDriver implements EngineDriver {
 		this.#closed = true;
 		this.#browser.off("targetcreated", this.#onTargetCreated);
 		this.#browser.off("disconnected", this.#onDisconnected);
-		this.#watchers.clear();
-		await this.#stopScreencast();
-		await Promise.all([...this.#cardWatchers.keys()].map(width => {
-			this.#cardWatchers.delete(width);
-			return this.#restartCard(width);
-		}));
+		await Promise.all([...this.#seats.values()].map((seat) => this.#silence(seat)));
 		const tabs = [...this.#tabs];
 		await Promise.all(tabs.map((tab) => tab.cdp.detach().catch(() => undefined)));
 
@@ -2079,7 +2255,7 @@ class PuppeteerDriver implements EngineDriver {
 			this.#closed = true;
 			this.#browser.off("targetcreated", this.#onTargetCreated);
 			this.#browser.off("disconnected", this.#onDisconnected);
-			this.#watchers.clear();
+			for (const seat of this.#seats.values()) void this.#silence(seat);
 			await this.#closeUnregisteredTargets();
 			const own = this.#tabs.filter((tab) => !tab.foreign && !tab.page.isClosed());
 			if (own.length > 0) await Promise.race([Promise.all(own.map((tab) => tab.page.close().catch(() => undefined))), sleep(KILL_TAB_CLOSE_MS)]);
@@ -2091,7 +2267,7 @@ class PuppeteerDriver implements EngineDriver {
 		this.#closed = true;
 		this.#browser.off("targetcreated", this.#onTargetCreated);
 		this.#browser.off("disconnected", this.#onDisconnected);
-		this.#watchers.clear();
+		for (const seat of this.#seats.values()) void this.#silence(seat);
 		const proc = this.#browser.process();
 		if (proc === null) fail("kill_failed", "this browser has no process of ours to kill");
 		if (!hasExited(this.#browser)) {
@@ -2118,8 +2294,7 @@ class PuppeteerDriver implements EngineDriver {
 		return opener !== undefined && this.#tabs.some((tab) => tab.target === opener);
 	}
 
-	/** Make `target` one of our tabs, once, however many paths race to adopt it. */
-	#adopt(target: Target, activate: boolean, foreign = false, readOnlySetup = false): Promise<Tab | undefined> {
+	#adopt(target: Target, seat: Seat | undefined, activate: boolean, foreign = false, readOnlySetup = false): Promise<Tab | undefined> {
 		const known = this.#adopting.get(target);
 		if (known) return known;
 		const work = (async (): Promise<Tab | undefined> => {
@@ -2132,16 +2307,19 @@ class PuppeteerDriver implements EngineDriver {
 				await early.cdp.detach().catch(() => undefined);
 				return undefined;
 			}
-			const tab = await prepareTab(page, this.#viewport, this.#scale, early, foreign || readOnlySetup, this.#agent, this.#screen);
+			const home = seat?.dropped ? undefined : seat;
+			const size = home === undefined ? { viewport: this.#viewport, scale: 1 } : { viewport: home.viewport, scale: home.scale };
+			const tab = await prepareTab(page, size.viewport, size.scale, early, foreign || readOnlySetup, this.#agent, this.#screen);
 			if (foreign) tab.foreign = true;
 			if (this.#closed || page.isClosed()) {
 				await tab.cdp.detach().catch(() => undefined);
 				return undefined;
 			}
+			tab.seat = home;
 			this.#tabs.push(tab);
 			if (readOnlySetup && !foreign) this.#pendingNativeTabSetup.add(tab);
 			this.#wire(tab);
-			if (activate) await this.#activate(tab);
+			if (activate && home !== undefined) await this.#activate(home, tab);
 			return tab;
 		})();
 		this.#adopting.set(target, work);
@@ -2189,11 +2367,11 @@ class PuppeteerDriver implements EngineDriver {
 		this.#loadFavicon(tab);
 	}
 
-	/** The active tab's page finished loading or changed route: the runtime may look at it. A tab behind the active one is not what is shown. */
 	#pageLoaded(tab: Tab): void {
-		if (this.#closed || tab !== this.#active || this.#onPageLoaded === undefined) return;
+		const seat = tab.seat;
+		if (this.#closed || seat === undefined || seat.dropped || tab !== seat.active || this.#onPageLoaded === undefined) return;
 		try {
-			this.#onPageLoaded();
+			this.#onPageLoaded(seat.key);
 		} catch (error) {
 			console.error("Page-loaded listener failed:", describe(error));
 		}
@@ -2206,27 +2384,34 @@ class PuppeteerDriver implements EngineDriver {
 		).catch(() => undefined);
 	}
 
-	/**
-	 * A closed tab leaves the model. If it was the active one, its right
-	 * neighbour (else left) takes over, as in every browser. If it was the
-	 * last one, a blank tab replaces it: the browser never ends from a tab close.
-	 */
 	#forget(tab: Tab): void {
 		const index = this.#tabs.indexOf(tab);
 		if (index < 0) return;
+		const seat = tab.seat;
+		const next = this.#neighbour(tab);
 		this.#tabs.splice(index, 1);
 		this.#pendingNativeTabSetup.delete(tab);
 		this.#adopting.delete(tab.target);
 		void tab.cdp.detach().catch(() => undefined);
-		if (this.#closed || this.#active !== tab) return;
-		const next = this.#tabs[index] ?? this.#tabs[index - 1];
-		if (next) void this.#activate(next).catch(() => undefined);
-		// Nothing opens a tab in the person's browser unasked: the last page they gave us going away leaves the driver with none, and the cell adopts another.
-		else if (this.#ownsBrowser || !tab.foreign) void this.openTab().catch((err) => console.error("Could not replace the last closed tab:", err));
+		if (this.#closed) return;
+		if (seat !== undefined && seat.active === tab) {
+			seat.active = undefined;
+			if (next !== undefined) void this.#activate(seat, next).catch(() => undefined);
+			else void this.#stopScreencast(seat).catch(() => undefined);
+		}
+		if (this.#tabs.length === 0 && (this.#ownsBrowser || !tab.foreign)) {
+			const replacing = seat === undefined || seat.dropped ? this.#openKeepAlive() : this.#openTab(seat);
+			void replacing.catch((err) => console.error("Could not replace the last closed tab:", err));
+		}
 	}
 
-	/** Complete only retained native tab setup; every effect has its own admission. */
-	async #prepareOwnedTab(tab: Tab, guard?: EffectGuard, viewport = this.#viewport, scale = this.#scale): Promise<void> {
+	#neighbour(tab: Tab): Tab | undefined {
+		const siblings = this.#tabs.filter((candidate) => candidate.seat === tab.seat);
+		const index = siblings.indexOf(tab);
+		return siblings[index + 1] ?? siblings[index - 1];
+	}
+
+	async #prepareOwnedTab(tab: Tab, guard?: EffectGuard, viewport = this.#sizeOf(tab).viewport, scale = this.#sizeOf(tab).scale): Promise<void> {
 		let effectsStarted = false;
 		try {
 			if (guard !== undefined) {
@@ -2251,7 +2436,7 @@ class PuppeteerDriver implements EngineDriver {
 		}
 	}
 
-	async #activate(tab: Tab, guard?: EffectGuard): Promise<void> {
+	async #activate(seat: Seat, tab: Tab, guard?: EffectGuard): Promise<void> {
 		const setupNeeded = this.#pendingNativeTabSetup.has(tab);
 		if (setupNeeded) await this.#prepareOwnedTab(tab, guard);
 		if (guard !== undefined) {
@@ -2262,9 +2447,9 @@ class PuppeteerDriver implements EngineDriver {
 				guard.assertCurrent();
 				effectsStarted = true;
 				if (!tab.foreign) await tab.cdp.send("Page.bringToFront");
-				this.#active = tab;
-				if (this.#watchers.size > 0) await this.#restartScreencast();
-				for (const width of this.#cardWatchers.keys()) void this.#restartCard(width);
+				seat.active = tab;
+				if (seat.watchers.size > 0) await this.#restartScreencast(seat);
+				for (const width of seat.cardWatchers.keys()) void this.#restartCard(seat, width);
 				return;
 			} catch (error) {
 				if (!effectsStarted) throw error instanceof ActionNotDispatched ? error : new ActionNotDispatched("input_not_admitted", describe(error));
@@ -2272,28 +2457,26 @@ class PuppeteerDriver implements EngineDriver {
 				throw error;
 			}
 		}
-		this.#active = tab;
-		// A hidden tab renders no frames: screenshots crawl and input waits
-		// forever for one. The shown tab is always the front one — except the
-		// person's own tab, which is wherever they put it.
+		seat.active = tab;
 		if (!tab.foreign) await tab.page.bringToFront().catch(() => undefined);
-		if (this.#watchers.size > 0) await this.#restartScreencast();
-		for (const width of this.#cardWatchers.keys()) void this.#restartCard(width);
+		if (seat.watchers.size > 0) await this.#restartScreencast(seat);
+		for (const width of seat.cardWatchers.keys()) void this.#restartCard(seat, width);
 	}
 
-	#tabById(tabId: string): Tab {
+	#ownTab(seat: Seat, tabId: string): Tab {
 		const tab = this.#tabs.find((candidate) => candidate.id === tabId);
 		if (!tab) throw new ActionNotDispatched("unknown_tab", `no tab ${JSON.stringify(tabId)} in this browser`);
+		if (tab.seat !== seat) throw new ActionNotDispatched("not_your_tab", NOT_YOUR_TAB);
 		return tab;
 	}
 
-	/** The active tab, or a clear refusal when the browser or that tab is gone. */
-	#activeTab(): Tab {
+	#activeTab(seat: Seat): Tab {
 		this.#assertOpen();
-		if (this.#active.page.isClosed()) fail("tab_closed", "The active tab just closed; read the state again.");
-		// An attach engine lets the person's page go on a tab close and opens nothing in its place: until another page is adopted there is no tab.
-		if (!this.#tabs.includes(this.#active)) fail("no_tab", "This browser has no page adopted right now (the one it had was let go): adopt another with the tab's name or match.");
-		return this.#active;
+		const active = seat.active;
+		if (active === undefined) fail("no_tab_of_yours", NO_TAB_OF_YOURS);
+		if (active.page.isClosed()) fail("tab_closed", "The active tab just closed; read the state again.");
+		if (!this.#tabs.includes(active)) fail("no_tab", "This browser has no page adopted right now (the one it had was let go): adopt another with the tab's name or match.");
+		return active;
 	}
 
 	#assertOpen(): void {
@@ -2304,18 +2487,15 @@ class PuppeteerDriver implements EngineDriver {
 	// Internals — live screencast
 	// -----------------------------------------------------------------------
 
-	/**
-	 * Fit the page to the View: every tab gets the new viewport and pixel ratio
-	 * (so a tab switch never shows a stale size) and the live cast restarts.
-	 */
-	async resize(viewport: Viewport, scale: number, guard?: EffectGuard): Promise<void> {
+	async #resize(seat: Seat, viewport: Viewport, scale: number, guard?: EffectGuard): Promise<void> {
 		this.#assertOpen();
-		if (viewport.width === this.#viewport.width && viewport.height === this.#viewport.height && scale === this.#scale && this.#pendingNativeTabSetup.size === 0) return;
+		const owned = this.#tabsOf(seat).filter((tab) => !tab.foreign);
+		if (viewport.width === seat.viewport.width && viewport.height === seat.viewport.height && scale === seat.scale && !owned.some((tab) => this.#pendingNativeTabSetup.has(tab))) return;
 		if (guard !== undefined) {
 			let effectsStarted = false;
 			let delegated = false;
 			try {
-				for (const tab of this.#tabs) {
+				for (const tab of owned) {
 					if (tab.foreign) continue;
 					if (this.#pendingNativeTabSetup.has(tab)) {
 						delegated = true;
@@ -2327,20 +2507,17 @@ class PuppeteerDriver implements EngineDriver {
 					if (admission !== undefined) await admission;
 					guard.assertCurrent();
 					effectsStarted = true;
-					// Owned pages are prepared as desktop/no-touch. Pinned
-					// emulateViewport starts metrics/touch sends before any await;
-					// unchanged mobile/touch flags require no implicit reload.
 					await this.#fit(tab, viewport, scale);
 				}
 				const admission = guard();
 				if (admission !== undefined) await admission;
 				guard.assertCurrent();
-				this.#setSize(viewport, scale);
-				if (this.#watchers.size > 0) {
-					await this.#stopScreencast();
-					await this.#restartScreencast();
+				this.#setSize(seat, viewport, scale);
+				if (seat.watchers.size > 0) {
+					await this.#stopScreencast(seat);
+					await this.#restartScreencast(seat);
 				}
-				for (const width of this.#cardWatchers.keys()) void this.#restartCard(width);
+				for (const width of seat.cardWatchers.keys()) void this.#restartCard(seat, width);
 				return;
 			} catch (error) {
 				if (!effectsStarted && !delegated) throw error instanceof ActionNotDispatched ? error : new ActionNotDispatched("input_not_admitted", describe(error));
@@ -2348,22 +2525,20 @@ class PuppeteerDriver implements EngineDriver {
 				throw error;
 			}
 		}
-		this.#setSize(viewport, scale);
-		// The person's own pages (an attach target's) are never resized: their window is theirs.
-		await Promise.all(this.#tabs.filter((tab) => !tab.foreign).map((tab) => this.#pendingNativeTabSetup.has(tab)
+		this.#setSize(seat, viewport, scale);
+		await Promise.all(owned.map((tab) => this.#pendingNativeTabSetup.has(tab)
 			? this.#prepareOwnedTab(tab)
 			: this.#fit(tab, viewport, scale).catch(() => undefined)));
-		if (this.#watchers.size > 0) {
-			await this.#stopScreencast();
-			await this.#restartScreencast();
+		if (seat.watchers.size > 0) {
+			await this.#stopScreencast(seat);
+			await this.#restartScreencast(seat);
 		}
-		for (const width of this.#cardWatchers.keys()) void this.#restartCard(width);
+		for (const width of seat.cardWatchers.keys()) void this.#restartCard(seat, width);
 	}
 
-	/** The size every later tab, popup and early-fitted target is given. */
-	#setSize(viewport: Viewport, scale: number): void {
-		this.#viewport = viewport;
-		this.#scale = scale;
+	#setSize(seat: Seat, viewport: Viewport, scale: number): void {
+		seat.viewport = viewport;
+		seat.scale = scale;
 		if (this.#screen) {
 			this.#screen.viewport = viewport;
 			this.#screen.scale = scale;
@@ -2376,81 +2551,76 @@ class PuppeteerDriver implements EngineDriver {
 		if (this.#screen) await fitScreen(tab.cdp, viewport, scale);
 	}
 
-	/** Serial per-size handoff prevents an old cast's detach from stopping its successor. */
-	#restartCard(width: 480 | 1280): Promise<void> {
-		this.#cardRestartDirty.add(width);
-		const pending = this.#cardChains.get(width);
+	#restartCard(seat: Seat, width: 480 | 1280): Promise<void> {
+		seat.cardRestartDirty.add(width);
+		const pending = seat.cardChains.get(width);
 		if (pending) return pending;
-		// A card shows the current picture, not a history of tab switches.
-		// One drain per size follows the latest selection; actions never queue CDP restarts.
 		const step: Promise<void> = Promise.resolve().then(async () => {
-			while (this.#cardRestartDirty.delete(width)) {
-				const old = this.#cardCasts.get(width);
-				const watchers = this.#cardWatchers.get(width);
-				const tab = this.#active;
-				const viewport = this.#viewport;
-				const wanted = !this.#closed && Boolean(watchers?.size) && !tab.page.isClosed();
+			while (seat.cardRestartDirty.delete(width)) {
+				const old = seat.cardCasts.get(width);
+				const watchers = seat.cardWatchers.get(width);
+				const tab = seat.active;
+				const viewport = seat.viewport;
+				const wanted = !this.#closed && Boolean(watchers?.size) && tab !== undefined && !tab.page.isClosed();
 				if (wanted && old?.tab === tab && old.viewport === viewport) continue;
 				if (old) {
-					this.#cardCasts.delete(width);
+					seat.cardCasts.delete(width);
 					old.cdp.off("Page.screencastFrame", old.onFrame);
 					await old.cdp.send("Page.stopScreencast").catch(() => undefined);
 					await old.cdp.detach().catch(() => undefined);
 				}
-				if (!wanted) continue;
+				if (!wanted || tab === undefined) continue;
 				const cdp = await tab.page.target().createCDPSession();
-				if (this.#closed || this.#active !== tab || this.#viewport !== viewport || !this.#cardWatchers.get(width)?.size) {
+				if (this.#closed || seat.active !== tab || seat.viewport !== viewport || !seat.cardWatchers.get(width)?.size) {
 					await cdp.detach().catch(() => undefined);
 					continue;
 				}
 				const scale = Math.min(1, width / viewport.width);
 				const maxHeight = Math.max(1, Math.ceil(viewport.height * scale));
+				const current = (cast: CardCast): boolean => seat.cardCasts.get(width) === cast && seat.active === tab && seat.viewport === cast.viewport && !this.#closed;
 				const cast: CardCast = {
 					cdp, tab, width, viewport, frame: null,
 					onFrame: event => {
 						void cdp.send("Page.screencastFrameAck", { sessionId: event.sessionId }).catch(() => undefined);
-						if (this.#cardCasts.get(width) !== cast || this.#active !== tab || this.#viewport !== cast.viewport || this.#closed) return;
+						if (!current(cast)) return;
 						const jpeg = Buffer.from(event.data, "base64");
 						const frame: LiveFrame = { id: `card-${tab.id}-${++this.#frameSeq}`, jpeg, viewport: cast.viewport, capturedAt: Date.now() };
 						cast.frame = frame;
-						for (const watcher of this.#cardWatchers.get(width) ?? []) watcher(frame);
+						for (const watcher of seat.cardWatchers.get(width) ?? []) watcher(frame);
 					},
 				};
-				this.#cardCasts.set(width, cast);
+				seat.cardCasts.set(width, cast);
 				cdp.on("Page.screencastFrame", cast.onFrame);
 				await cdp.send("Page.startScreencast", { format: "jpeg", quality: width === 480 ? 50 : 60, maxWidth: width, maxHeight, everyNthFrame: 15 }).catch(() => undefined);
 				void (async () => {
 					await sleep(FIRST_FRAME_WAIT_MS);
-					if (this.#cardCasts.get(width) !== cast || this.#active !== tab || this.#viewport !== cast.viewport || this.#closed || cast.frame !== null) return;
+					if (!current(cast) || cast.frame !== null) return;
 					const shot = await this.#stillOf(tab, cdp, width === 480 ? 50 : 60, width);
-					if (shot && this.#cardCasts.get(width) === cast && this.#active === tab && this.#viewport === cast.viewport && !this.#closed && cast.frame === null) {
+					if (shot && current(cast) && cast.frame === null) {
 						const frame: LiveFrame = { id: `card-${tab.id}-${++this.#frameSeq}`, jpeg: shot, viewport: cast.viewport, capturedAt: Date.now() };
 						cast.frame = frame;
-						for (const watcher of this.#cardWatchers.get(width) ?? []) watcher(frame);
+						for (const watcher of seat.cardWatchers.get(width) ?? []) watcher(frame);
 					}
 				})();
 			}
 		}).catch(() => undefined).finally(() => {
-			if (this.#cardChains.get(width) !== step) return;
-			this.#cardChains.delete(width);
-			// A selection can change after the drain returns but before this finalizer.
-			if (this.#cardRestartDirty.has(width)) return this.#restartCard(width);
+			if (seat.cardChains.get(width) !== step) return;
+			seat.cardChains.delete(width);
+			if (seat.cardRestartDirty.has(width)) return this.#restartCard(seat, width);
 		});
-		this.#cardChains.set(width, step);
+		seat.cardChains.set(width, step);
 		return step;
 	}
-	/** Cast the CURRENT active tab, stopping whatever was cast before, while anyone watches. Ordered. */
-	#restartScreencast(): Promise<void> {
-		const step = this.#castChain.then(async () => {
-			const tab = this.#active;
-			if (this.#cast?.tab === tab || this.#watchers.size === 0) return;
-			await this.#stopScreencastNow();
-			if (this.#closed || tab.page.isClosed()) return;
-			// A foreign tab is measured for the cast unless a load is in flight; a cast begun on any other size measures
-			// on its first picture instead.
+
+	#restartScreencast(seat: Seat): Promise<void> {
+		const step = seat.castChain.then(async () => {
+			const tab = seat.active;
+			if (seat.cast?.tab === tab || seat.watchers.size === 0) return;
+			await this.#stopScreencastNow(seat);
+			if (this.#closed || tab === undefined || tab.page.isClosed()) return;
 			const measured = tab.foreign && !(tab.loading && tab.measured) ? await this.#measure(tab) : undefined;
 			const fresh = !tab.foreign || measured !== undefined;
-			const geometry = measured ?? tab.measured ?? { viewport: this.#viewport, scale: this.#scale };
+			const geometry = measured ?? tab.measured ?? this.#sizeOf(tab);
 			if (this.#closed || tab.page.isClosed()) return;
 			const bounds = { width: Math.round(geometry.viewport.width * geometry.scale), height: Math.round(geometry.viewport.height * geometry.scale) };
 			const cast: Screencast = {
@@ -2460,20 +2630,19 @@ class PuppeteerDriver implements EngineDriver {
 				fresh,
 				frame: null,
 				onFrame: (event) => {
-					// Every picture is acknowledged, or Chrome stops sending them.
 					void tab.cdp.send("Page.screencastFrameAck", { sessionId: event.sessionId }).catch(() => undefined);
-					if (this.#cast !== cast) return;
+					if (seat.cast !== cast) return;
 					const jpeg = Buffer.from(event.data, "base64");
-					if (tab.foreign) this.#emitFollowingWindow(cast, event.metadata, jpeg);
-					else this.#emit(cast, jpeg);
+					if (tab.foreign) this.#emitFollowingWindow(seat, cast, event.metadata, jpeg);
+					else this.#emit(seat, cast, jpeg);
 				},
 			};
-			this.#cast = cast;
+			seat.cast = cast;
 			tab.cdp.on("Page.screencastFrame", cast.onFrame);
 			await this.#castAt(tab, bounds);
-			void this.#stillIfNone(cast);
+			void this.#stillIfNone(seat, cast);
 		});
-		this.#castChain = step.catch(() => undefined);
+		seat.castChain = step.catch(() => undefined);
 		return step;
 	}
 
@@ -2483,11 +2652,10 @@ class PuppeteerDriver implements EngineDriver {
 			.then(() => undefined, () => undefined);
 	}
 
-	/** One picture to every watcher, and the newest one kept for a watcher who joins later. */
-	#emit(cast: Screencast, jpeg: Uint8Array): void {
+	#emit(seat: Seat, cast: Screencast, jpeg: Uint8Array): void {
 		const frame: LiveFrame = { id: `live-${cast.tab.id}-${++this.#frameSeq}`, jpeg, viewport: cast.viewport, capturedAt: Date.now() };
 		cast.frame = frame;
-		for (const listener of [...this.#watchers]) {
+		for (const listener of [...seat.watchers]) {
 			try {
 				listener(frame);
 			} catch (error) {
@@ -2496,59 +2664,54 @@ class PuppeteerDriver implements EngineDriver {
 		}
 	}
 
-	#emitFollowingWindow(cast: Screencast, metadata: Protocol.Page.ScreencastFrameMetadata, jpeg: Uint8Array): void {
-		this.#emit(cast, jpeg);
+	#emitFollowingWindow(seat: Seat, cast: Screencast, metadata: Protocol.Page.ScreencastFrameMetadata, jpeg: Uint8Array): void {
+		this.#emit(seat, cast, jpeg);
 		const windowKey = `${metadata.deviceWidth}x${metadata.deviceHeight}`;
 		if (windowKey === cast.windowKey) return;
 		const previous = cast.windowKey;
 		cast.windowKey = windowKey;
 		if (previous === undefined && cast.fresh) return;
 		void this.#measure(cast.tab).then((geometry) => {
-			if (this.#cast !== cast) return;
-			// A failed read is not this window's size: the next picture asks again.
+			if (seat.cast !== cast) return;
 			if (geometry === undefined) {
 				if (cast.windowKey === windowKey) cast.windowKey = previous;
 				return;
 			}
 			const { viewport, scale } = geometry;
 			const bounds = { width: Math.round(viewport.width * scale), height: Math.round(viewport.height * scale) };
-			// Chrome downscales every picture to the bounds the cast began with, and refuses a second startScreencast on a
-			// running cast ("Screencast is already active"): a window grown past them is cast again at its new size, ordered
-			// with every other start and stop.
 			if (cast.bounds !== undefined && (bounds.width > cast.bounds.width || bounds.height > cast.bounds.height)) {
 				cast.bounds = bounds;
-				this.#castChain = this.#castChain
+				seat.castChain = seat.castChain
 					.then(async () => {
-						if (this.#cast !== cast) return;
+						if (seat.cast !== cast) return;
 						await cast.tab.cdp.send("Page.stopScreencast").catch(() => undefined);
-						if (this.#cast === cast) await this.#castAt(cast.tab, bounds);
+						if (seat.cast === cast) await this.#castAt(cast.tab, bounds);
 					})
 					.catch(() => undefined);
 			}
 			if (viewport.width === cast.viewport.width && viewport.height === cast.viewport.height) return;
 			cast.viewport = viewport;
-			if (cast.frame !== null) this.#emit(cast, cast.frame.jpeg);
+			if (cast.frame !== null) this.#emit(seat, cast, cast.frame.jpeg);
 		});
 	}
 
-	/** A page that has not painted since the cast began sends nothing: capture one picture so the view is never blank. The cast's own picture wins when it comes first. */
-	async #stillIfNone(cast: Screencast): Promise<void> {
+	async #stillIfNone(seat: Seat, cast: Screencast): Promise<void> {
 		await sleep(FIRST_FRAME_WAIT_MS);
-		if (cast.frame !== null || this.#cast !== cast) return;
+		if (cast.frame !== null || seat.cast !== cast) return;
 		const shot = await this.#read(() => cast.tab.cdp.send("Page.captureScreenshot", { format: "jpeg", quality: SCREENCAST_QUALITY })).catch(() => null);
-		if (shot !== null && cast.frame === null && this.#cast === cast) this.#emit(cast, Buffer.from(shot.data, "base64"));
+		if (shot !== null && cast.frame === null && seat.cast === cast) this.#emit(seat, cast, Buffer.from(shot.data, "base64"));
 	}
 
-	#stopScreencast(): Promise<void> {
-		const step = this.#castChain.then(() => this.#stopScreencastNow());
-		this.#castChain = step.catch(() => undefined);
+	#stopScreencast(seat: Seat): Promise<void> {
+		const step = seat.castChain.then(() => this.#stopScreencastNow(seat));
+		seat.castChain = step.catch(() => undefined);
 		return step;
 	}
 
-	async #stopScreencastNow(): Promise<void> {
-		const cast = this.#cast;
+	async #stopScreencastNow(seat: Seat): Promise<void> {
+		const cast = seat.cast;
 		if (!cast) return;
-		this.#cast = undefined;
+		seat.cast = undefined;
 		cast.tab.cdp.off("Page.screencastFrame", cast.onFrame);
 		if (!cast.tab.page.isClosed()) await cast.tab.cdp.send("Page.stopScreencast").catch(() => undefined);
 	}
@@ -2576,8 +2739,8 @@ class PuppeteerDriver implements EngineDriver {
 	}
 
 	/** Guarded field replacement: utility-world preparation, then native fences. */
-	async #guardedFill(selector: string, text: string, guard: EffectGuard, refusePassword = true): Promise<void> {
-		const tab = this.#activeTab();
+	async #guardedFill(seat: Seat, selector: string, text: string, guard: EffectGuard, refusePassword = true): Promise<void> {
+		const tab = this.#activeTab(seat);
 		const { handle, frame } = await this.#resolve(tab.page, selector);
 		// Pinned puppeteer-core 25.11: api/Frame.ts marks client @internal;
 		// cdp/Frame.ts returns the frame's current renderer session (including OOPIF).
@@ -2683,8 +2846,8 @@ class PuppeteerDriver implements EngineDriver {
 	}
 
 	/** Select's read is prepared in the owned utility clone; only the fixed mutation is fenced. */
-	async #guardedSelect(selector: string, wanted: string, guard: EffectGuard): Promise<void> {
-		const { handle, frame } = await this.#resolve(this.#activeTab().page, selector);
+	async #guardedSelect(seat: Seat, selector: string, wanted: string, guard: EffectGuard): Promise<void> {
+		const { handle, frame } = await this.#resolve(this.#activeTab(seat).page, selector);
 		let field: ElementHandle<Element> | undefined;
 		let effectsStarted = false;
 		try {

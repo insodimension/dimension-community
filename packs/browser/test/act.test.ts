@@ -11,7 +11,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, test } from "bun:test";
 import { CredentialKey, readCredentials } from "../src/credentials";
-import type { EngineDriver } from "../src/engines/types";
+import { DEFAULT_SEAT, type EngineDriver } from "../src/engines/types";
 import {
 	BROWSER_TEST_TIMEOUT_MS,
 	createRuntime,
@@ -322,8 +322,8 @@ describeWithChrome("act", () => {
 			const entry = seam.byId.get(browserId);
 			if (!entry) throw new Error("the opened browser has no native driver");
 			const guard = Object.assign(() => undefined, { assertCurrent: () => undefined });
-			await entry.driver.fill(`${frame} #user`, "guarded-frame", guard);
-			await entry.driver.perform({ kind: "click", selector: `${frame} #go` }, undefined, guard);
+			await entry.driver.seat(DEFAULT_SEAT).fill(`${frame} #user`, "guarded-frame", guard);
+			await entry.driver.seat(DEFAULT_SEAT).perform({ kind: "click", selector: `${frame} #go` }, undefined, guard);
 			await waitUntil("the guarded iframe form post", () => fixture.submissions().length, count => count === 1);
 			expect(fixture.submissions()).toEqual([{ user: "guarded-frame", pass: "" }]);
 			expect((await runtime.state(browserId)).url).toBe(fixture.url("/framed"));

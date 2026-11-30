@@ -52,7 +52,7 @@ class FakeSource implements LiveSource {
 		if (!set || this.closed.has(browserId)) throw new BrowserRuntimeError("unknown_browser", "unknown or already closed browserId");
 		return set;
 	}
-	watchFrames(browserId: string, onFrame: (frame: LiveFrame) => void): () => void {
+	watchFrames(browserId: string, _session: string | undefined, onFrame: (frame: LiveFrame) => void): () => void {
 		const set = this.require(browserId);
 		this.watchCalls += 1;
 		set.add(onFrame);
@@ -86,7 +86,7 @@ class FakeSource implements LiveSource {
 		if (this.hangReads) await Promise.withResolvers<never>().promise;
 		return structuredClone(this.states.get(browserId) as BrowserState);
 	}
-	async input(browserId: string, events: unknown): Promise<void> {
+	async input(browserId: string, _session: string | undefined, events: unknown): Promise<void> {
 		this.require(browserId);
 		if (this.inputError) throw this.inputError;
 		this.inputs.push({ browserId, events });
@@ -233,7 +233,7 @@ describe("who may open the door", () => {
 		const source = new FakeSource();
 		source.open("a");
 		const channel = channelFor(source);
-		const { origin, token } = await channel.mint("a");
+		const { origin, token } = await channel.mint("a", undefined);
 
 		expect(origin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
 		expect(token.length).toBeGreaterThanOrEqual(32);
@@ -257,22 +257,22 @@ describe("who may open the door", () => {
 		const source = new FakeSource();
 		source.open("a");
 		const channel = channelFor(source);
-		const first = await channel.mint("a");
-		const second = await channel.mint("a");
+		const first = await channel.mint("a", undefined);
+		const second = await channel.mint("a", undefined);
 		expect(second.token).not.toBe(first.token);
 		expect(second.origin).toBe(first.origin);
 	});
 
 	test("minting for a browser that does not exist is refused and opens no listener", async () => {
 		const channel = channelFor(new FakeSource());
-		await expect(channel.mint("nope")).rejects.toThrow(/unknown or already closed browserId/);
+		await expect(channel.mint("nope", undefined)).rejects.toThrow(/unknown or already closed browserId/);
 	});
 
 	test("a request whose Host is not the loopback address it connected to is refused (DNS rebinding), token or not", async () => {
 		const source = new FakeSource();
 		source.open("a");
 		const channel = channelFor(source);
-		const { origin, token } = await channel.mint("a");
+		const { origin, token } = await channel.mint("a", undefined);
 
 		for (const host of ["evil.example.test", `evil.example.test:${new URL(origin).port}`, `localhost:${new URL(origin).port}`, "127.0.0.1"]) {
 			expect((await raw(origin, "GET", `/s/${token}`, { host })).status).toBe(404);
@@ -286,7 +286,7 @@ describe("who may open the door", () => {
 		const source = new FakeSource();
 		source.open("a");
 		const channel = channelFor(source);
-		const { origin, token } = await channel.mint("a");
+		const { origin, token } = await channel.mint("a", undefined);
 
 		expect((await openStream(origin, token, { origin: "https://evil.example.test" })).status).toBe(404);
 		expect((await openStream(origin, token, { origin: "http://127.0.0.1:5431" })).status).toBe(404);
@@ -301,7 +301,7 @@ describe("who may open the door", () => {
 		const source = new FakeSource();
 		source.open("a");
 		const channel = channelFor(source);
-		const { origin, token } = await channel.mint("a");
+		const { origin, token } = await channel.mint("a", undefined);
 
 		const stream = await openStream(origin, token, { origin: "null" });
 		expect(stream.headers["access-control-allow-origin"]).toBe("*");
@@ -316,7 +316,7 @@ describe("what a View receives", () => {
 		const source = new FakeSource();
 		source.open("a");
 		const channel = channelFor(source);
-		const { origin, token } = await channel.mint("a");
+		const { origin, token } = await channel.mint("a", undefined);
 		const stream = await openStream(origin, token);
 
 		await stream.waitFor((messages) => states(messages).length >= 1);
@@ -335,9 +335,9 @@ describe("what a View receives", () => {
 		source.open("a");
 		source.open("b");
 		const channel = channelFor(source);
-		const aToken = await channel.mint("a");
+		const aToken = await channel.mint("a", undefined);
 		const a = await openStream(aToken.origin, aToken.token);
-		const bToken = await channel.mint("b");
+		const bToken = await channel.mint("b", undefined);
 		const b = await openStream(bToken.origin, bToken.token);
 
 		source.push("a", "only-a");
@@ -354,13 +354,13 @@ describe("what a View receives", () => {
 		const source = new FakeSource();
 		source.open("a");
 		const channel = channelFor(source);
-		const first = await channel.mint("a");
+		const first = await channel.mint("a", undefined);
 		const early = await openStream(first.origin, first.token);
 		source.push("a", "old");
 		source.push("a", "newest");
 		await early.waitFor((messages) => pictures(messages).includes("newest"));
 
-		const second = await channel.mint("a");
+		const second = await channel.mint("a", undefined);
 		const late = await openStream(second.origin, second.token);
 		await late.waitFor((messages) => pictures(messages).length >= 1);
 		expect(pictures(late.messages)).toEqual(["newest"]);
@@ -372,7 +372,7 @@ describe("what a View receives", () => {
 		const source = new FakeSource();
 		source.open("a");
 		const channel = channelFor(source);
-		const { origin, token } = await channel.mint("a");
+		const { origin, token } = await channel.mint("a", undefined);
 		const stream = await openStream(origin, token, { frames: false });
 
 		await stream.waitFor((messages) => states(messages).length >= 1);
@@ -390,7 +390,7 @@ describe("what a View receives", () => {
 		const source = new FakeSource();
 		source.open("a");
 		const channel = channelFor(source);
-		const { origin, token } = await channel.mint("a");
+		const { origin, token } = await channel.mint("a", undefined);
 
 		const quiet = await openStream(origin, token, { frames: false });
 		await quiet.waitFor((messages) => states(messages).length >= 1);
@@ -416,7 +416,7 @@ describe("what a View receives", () => {
 		const source = new FakeSource();
 		source.open("a");
 		const channel = channelFor(source);
-		const { origin, token } = await channel.mint("a");
+		const { origin, token } = await channel.mint("a", undefined);
 		const stream = await openStream(origin, token, { frames: false, ping: true });
 
 		// Joined: a ping first (it proves the pack pings), then the state.
@@ -441,7 +441,7 @@ describe("what a View receives", () => {
 		const source = new FakeSource();
 		source.open("a");
 		const channel = channelFor(source);
-		const { origin, token } = await channel.mint("a");
+		const { origin, token } = await channel.mint("a", undefined);
 		const watching = await openStream(origin, token, { ping: true });
 		const quiet = await openStream(origin, token, { frames: false, ping: true });
 		await Promise.all([watching, quiet].map((stream) => stream.waitFor((messages) => pings(messages).length === 1 && states(messages).length === 1)));
@@ -473,7 +473,7 @@ describe("what a View receives", () => {
 		const channel = channelFor(source);
 		const views: OpenStream[] = [];
 		for (let view = 0; view < 16; view += 1) {
-			const { origin, token } = await channel.mint("a");
+			const { origin, token } = await channel.mint("a", undefined);
 			views.push(await openStream(origin, token, { frames: false, ping: true }));
 		}
 		await Promise.all(views.map((stream) => stream.waitFor((messages) => pings(messages).length === 1 && states(messages).length === 1)));
@@ -492,7 +492,7 @@ describe("what a View receives", () => {
 		const source = new FakeSource();
 		source.open("a");
 		const channel = channelFor(source);
-		const { origin, token } = await channel.mint("a");
+		const { origin, token } = await channel.mint("a", undefined);
 		// One View that asked beside two that did not (one state-only, one with pictures): an older View's Reader throws on a kind it does not know.
 		const asking = await openStream(origin, token, { frames: false, ping: true });
 		const older = [await openStream(origin, token, { frames: false }), await openStream(origin, token)];
@@ -519,7 +519,7 @@ describe("what a View receives", () => {
 		const source = new FakeSource();
 		source.open("a");
 		const channel = channelFor(source);
-		const { origin, token } = await channel.mint("a");
+		const { origin, token } = await channel.mint("a", undefined);
 		const stream = await openStream(origin, token, { frames: false, ping: true });
 		await stream.waitFor((messages) => pings(messages).length === 1 && states(messages).length === 1);
 
@@ -536,7 +536,7 @@ describe("what stops it", () => {
 		const source = new FakeSource();
 		source.open("a");
 		const channel = channelFor(source);
-		const { origin, token } = await channel.mint("a");
+		const { origin, token } = await channel.mint("a", undefined);
 		const first = await openStream(origin, token);
 		await first.waitFor((messages) => states(messages).length >= 1);
 		expect(source.watching("a")).toBe(1);
@@ -555,7 +555,7 @@ describe("what stops it", () => {
 		source.open("a");
 		source.open("b");
 		const channel = channelFor(source);
-		const a = await channel.mint("a");
+		const a = await channel.mint("a", undefined);
 		const withPictures = await openStream(a.origin, a.token);
 		const stateOnly = await openStream(a.origin, a.token, { frames: false });
 		await withPictures.waitFor((messages) => states(messages).length >= 1);
@@ -572,7 +572,7 @@ describe("what stops it", () => {
 		await stateOnly.ended;
 		await waitUntil(() => source.viewersOf("a") === 0);
 
-		const b = await channel.mint("b");
+		const b = await channel.mint("b", undefined);
 		const onB = await openStream(b.origin, b.token);
 		await onB.waitFor((messages) => states(messages).length >= 1);
 		expect(source.viewersOf("b")).toBe(1);
@@ -586,8 +586,8 @@ describe("what stops it", () => {
 		source.open("a");
 		source.open("b");
 		const channel = channelFor(source);
-		const a = await channel.mint("a");
-		const b = await channel.mint("b");
+		const a = await channel.mint("a", undefined);
+		const b = await channel.mint("b", undefined);
 		const streamA = await openStream(a.origin, a.token);
 		const streamB = await openStream(b.origin, b.token);
 		await streamA.waitFor((messages) => states(messages).length >= 1);
@@ -604,11 +604,11 @@ describe("what stops it", () => {
 		const source = new FakeSource();
 		source.open("a");
 		const channel = channelFor(source, { tokenIdleMs: 60 });
-		const { origin, token } = await channel.mint("a");
+		const { origin, token } = await channel.mint("a", undefined);
 		expect((await raw(origin, "GET", `/s/${token}`, {})).status).toBe(200);
 
 		await waitUntil(async () => (await connects(origin)) === false, 2_000);
-		const next = await channel.mint("a");
+		const next = await channel.mint("a", undefined);
 		expect(next.origin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
 		expect((await raw(next.origin, "GET", `/s/${next.token}`, {})).status).toBe(200);
 	});
@@ -617,7 +617,7 @@ describe("what stops it", () => {
 		const source = new FakeSource();
 		source.open("a");
 		const channel = channelFor(source, { tokenIdleMs: 60 });
-		const { origin, token } = await channel.mint("a");
+		const { origin, token } = await channel.mint("a", undefined);
 		const stream = await openStream(origin, token);
 		// Integration test of real idle expiry against the platform clock: a fake clock would not prove the sweep runs.
 		await new Promise((done) => setTimeout(done, 300));
@@ -630,9 +630,9 @@ describe("what stops it", () => {
 		const source = new FakeSource();
 		source.open("a");
 		const channel = channelFor(source, { maxTokensPerBrowser: 2 });
-		const first = await channel.mint("a");
-		const second = await channel.mint("a");
-		const third = await channel.mint("a");
+		const first = await channel.mint("a", undefined);
+		const second = await channel.mint("a", undefined);
+		const third = await channel.mint("a", undefined);
 		expect((await raw(first.origin, "GET", `/s/${first.token}`, {})).status).toBe(404);
 		expect((await raw(second.origin, "GET", `/s/${second.token}`, {})).status).toBe(200);
 		expect((await raw(third.origin, "GET", `/s/${third.token}`, {})).status).toBe(200);
@@ -642,7 +642,7 @@ describe("what stops it", () => {
 		const source = new FakeSource();
 		source.open("a");
 		const channel = channelFor(source);
-		const { origin, token } = await channel.mint("a");
+		const { origin, token } = await channel.mint("a", undefined);
 		const stream = await openStream(origin, token);
 		await stream.waitFor((messages) => states(messages).length >= 1);
 
@@ -658,7 +658,7 @@ describe("pictures are bounded", () => {
 		const source = new FakeSource();
 		source.open("a");
 		const channel = channelFor(source);
-		const { origin, token } = await channel.mint("a");
+		const { origin, token } = await channel.mint("a", undefined);
 		const slow = await openStream(origin, token, { pause: true });
 
 		// 150 one-megabyte pictures offered to a reader that is not reading (150 MB), the event loop turning between them.
@@ -681,7 +681,7 @@ describe("pictures are bounded", () => {
 		const source = new FakeSource();
 		source.open("a");
 		const channel = channelFor(source);
-		const { origin, token } = await channel.mint("a");
+		const { origin, token } = await channel.mint("a", undefined);
 		const stream = await openStream(origin, token);
 		await stream.waitFor((messages) => states(messages).length >= 1);
 
@@ -701,7 +701,7 @@ describe("input", () => {
 		source.open("a");
 		source.open("b");
 		const channel = channelFor(source);
-		const a = await channel.mint("a");
+		const a = await channel.mint("a", undefined);
 		const batch = [{ kind: "mouse", type: "down", x: 10, y: 20, button: "left", clickCount: 1 }, { kind: "mouse", type: "up", x: 10, y: 20 }];
 
 		const answer = await post(a.origin, a.token, batch);
@@ -714,7 +714,7 @@ describe("input", () => {
 		const source = new FakeSource();
 		source.open("a");
 		const channel = channelFor(source);
-		const { origin, token } = await channel.mint("a");
+		const { origin, token } = await channel.mint("a", undefined);
 		const body = [{ kind: "text", text: "x" }];
 
 		// `unknown_browser` last: it ends the token, as a closed browser does.
@@ -730,7 +730,7 @@ describe("input", () => {
 		const source = new FakeSource();
 		source.open("a");
 		const channel = channelFor(source);
-		const { origin, token } = await channel.mint("a");
+		const { origin, token } = await channel.mint("a", undefined);
 
 		expect((await post(origin, token, "not json")).status).toBe(400);
 		expect((await post(origin, token, "x".repeat(2_000_000))).status).toBe(413);

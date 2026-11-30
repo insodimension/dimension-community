@@ -17,18 +17,15 @@ import type { LiveFrame } from "./engines/types.js";
 import { BrowserRuntimeError } from "./store.js";
 import { encode, KIND_PICTURE, KIND_STATE, PING, PING_QUERY } from "./wire.js";
 
-/** What the channel needs of the runtime. The runtime's own `watchFrames`, `liveState` and `input` are exactly these. */
+/** What the channel needs of the runtime. The runtime's own `watchFrames`, `liveState` and `input` are exactly these; `session` names whose tabs a View shows and drives. */
 export interface LiveSource {
-	/** Pictures of the browser's active tab until the returned function is called. Throws `unknown_browser`. */
-	watchFrames(browserId: string, onFrame: (frame: LiveFrame) => void, size?: "view" | { maxWidth: 480 | 1280 }): () => void;
-	/** The browser's state, not queued behind page work. Throws `unknown_browser` once it is closed. */
-	liveState(browserId: string): Promise<BrowserState>;
+	watchFrames(browserId: string, session: string | undefined, onFrame: (frame: LiveFrame) => void, size?: "view" | { maxWidth: 480 | 1280 }): () => void;
+	liveState(browserId: string, session: string | undefined): Promise<BrowserState>;
 	/** A View is joined to this browser's stream until the returned function is called: the runtime does not give a watched browser up. Throws `unknown_browser`. */
-	viewing(browserId: string): () => void;
+	viewing(browserId: string, session: string | undefined): () => void;
 	/** Card reader hold: does not enter the human's View or touch wheel ownership. */
 	previewHolding(browserId: string): () => void;
-	/** One batch of the human's input. Rejects with a `BrowserRuntimeError` whose `code` says why. */
-	input(browserId: string, events: unknown): Promise<void>;
+	input(browserId: string, session: string | undefined, events: unknown): Promise<void>;
 }
 
 export interface LiveChannelOptions {
@@ -61,7 +58,7 @@ const MAX_BODY_BYTES = 256 * 1024;
 const MAX_DRAIN_BYTES = 8 * 1024 * 1024;
 /** The runtime's codes for a browser that no longer exists. */
 const GONE_CODES: ReadonlySet<string> = new Set(["unknown_browser", "browser_closed"]);
-const STATUS_BY_CODE: Record<string, number> = { task_running: 409, publish_pending: 409, picker_closed: 409, bad_input: 400, bad_json: 400, unknown_browser: 410, browser_closed: 410 };
+const STATUS_BY_CODE: Record<string, number> = { task_running: 409, publish_pending: 409, picker_closed: 409, bad_input: 400, bad_json: 400, unknown_browser: 410, browser_closed: 410, no_seat: 410 };
 /** No body, no secret: only what lets an opaque-origin View read an answer. */
 const CORS = { "access-control-allow-origin": "*" } as const;
 
@@ -69,6 +66,7 @@ type Parts = readonly [Uint8Array, Uint8Array];
 
 interface Grant {
 	browserId: string;
+	session: string | undefined;
 	kind: "view" | "card";
 	width?: 480 | 1280;
 	/** A card token permits only one socket; a new GET ends the old one. */
@@ -158,22 +156,29 @@ class Room {
 
 	constructor(
 		readonly browserId: string,
+		readonly session: string | undefined,
 		private readonly source: LiveSource,
 		private readonly intervalMs: number,
 		/** The last View left. */
 		private readonly onEmpty: (room: Room) => void,
-		/** The browser is closed. */
 		private readonly onClosed: (room: Room) => void,
+		private readonly onSeatGone: (room: Room) => void,
 	) {}
+
+	#ended(error: unknown): boolean {
+		if (isGone(error)) this.onClosed(this);
+		else if (isSeatGone(error)) this.onSeatGone(this);
+		else return false;
+		return true;
+	}
 
 	join(client: Client): void {
 		this.clients.add(client);
 		// Joined means watching: from here until it leaves, the runtime will not give this browser up.
 		try {
-			this.#leases.set(client, this.source.viewing(this.browserId));
+			this.#leases.set(client, this.source.viewing(this.browserId, this.session));
 		} catch (error) {
-			if (!isGone(error)) throw error;
-			this.onClosed(this);
+			if (!this.#ended(error)) throw error;
 			return;
 		}
 		this.#timer ??= setInterval(() => {
@@ -215,9 +220,9 @@ class Room {
 	#watch(): void {
 		if (this.#stopWatching !== undefined) return;
 		try {
-			this.#stopWatching = this.source.watchFrames(this.browserId, (frame) => this.#picture(frame));
+			this.#stopWatching = this.source.watchFrames(this.browserId, this.session, (frame) => this.#picture(frame));
 		} catch (error) {
-			if (isGone(error)) this.onClosed(this);
+			this.#ended(error);
 		}
 	}
 
@@ -238,15 +243,14 @@ class Room {
 		if (this.#sampling) return;
 		this.#sampling = true;
 		try {
-			const state = await this.source.liveState(this.browserId);
+			const state = await this.source.liveState(this.browserId, this.session);
 			const json = JSON.stringify(state);
 			if (this.#last !== undefined && json === this.#last.json) return;
 			const message = encode(KIND_STATE, state);
 			this.#last = { json, message };
 			for (const client of this.clients) client.offerState(message);
 		} catch (error) {
-			// A page mid-navigation can fail one read; only a closed browser ends the stream.
-			if (isGone(error)) this.onClosed(this);
+			this.#ended(error);
 		} finally {
 			this.#sampling = false;
 		}
@@ -306,6 +310,10 @@ function isGone(error: unknown): boolean {
 	return error instanceof BrowserRuntimeError && GONE_CODES.has(error.code);
 }
 
+function isSeatGone(error: unknown): boolean {
+	return error instanceof BrowserRuntimeError && error.code === "no_seat";
+}
+
 /** The answer to a request that is not for a live token: it ends the connection with the answer, so a body the client never finishes sending cannot keep the socket (the listener has no request timeout; a View's stream is long-lived). */
 function notFound(response: http.ServerResponse, cors: boolean): void {
 	response.writeHead(404, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", connection: "close", ...(cors ? CORS : {}) });
@@ -325,7 +333,7 @@ export class LiveChannel {
 	/** In minting order, so the oldest is first. */
 	readonly #grants = new Map<string, Grant>();
 	readonly #rooms = new Map<string, Room>();
-	readonly #cardRooms = new Map<string, { clients: Set<CardClient>; stop: () => void; release: () => void; check: ReturnType<typeof setInterval> }>();
+	readonly #cardRooms = new Map<string, { browserId: string; session: string | undefined; clients: Set<CardClient>; stop: () => void; release: () => void; check: NodeJS.Timeout }>();
 	#server: http.Server | undefined;
 	#listening: Promise<number> | undefined;
 	#port = 0;
@@ -338,21 +346,19 @@ export class LiveChannel {
 		this.#maxTokens = options.maxTokensPerBrowser ?? MAX_TOKENS_PER_BROWSER;
 	}
 
-	/** A token for one View of `browserId`, and where to find the listener. Throws `unknown_browser` when there is no such browser. */
-	async mint(browserId: string): Promise<{ origin: string; token: string }> {
-		await this.#source.liveState(browserId);
+	async mint(browserId: string, session: string | undefined): Promise<{ origin: string; token: string }> {
+		await this.#source.liveState(browserId, session);
 		const port = await this.#listen();
 		const mine = [...this.#grants].filter(([, grant]) => grant.browserId === browserId && grant.kind === "view");
 		for (const [token] of mine.slice(0, Math.max(0, mine.length - this.#maxTokens + 1))) this.#revoke(token);
 		const token = randomBytes(24).toString("base64url");
-		this.#grants.set(token, { browserId, kind: "view", lastUsed: Date.now(), open: 0 });
+		this.#grants.set(token, { browserId, session, kind: "view", lastUsed: Date.now(), open: 0 });
 		this.#sweeper ??= setInterval(() => this.#sweep(), Math.min(1_000, this.#tokenIdleMs));
 		this.#sweeper.unref();
 		return { origin: `http://127.0.0.1:${port}`, token };
 	}
-	/** Card grants cannot evict View grants, and never retain a browser until an image consumer connects. */
-	async mintCard(browserId: string, width: 480 | 1280): Promise<{ origin: string; token: string } | { code: "busy" }> {
-		await this.#source.liveState(browserId);
+	async mintCard(browserId: string, session: string | undefined, width: 480 | 1280): Promise<{ origin: string; token: string } | { code: "busy" }> {
+		await this.#source.liveState(browserId, session);
 		const mine = [...this.#grants].filter(([, grant]) => grant.browserId === browserId && grant.kind === "card");
 		if (mine.length >= MAX_CARD_TOKENS) {
 			const idle = mine.find(([, grant]) => grant.open === 0);
@@ -361,7 +367,7 @@ export class LiveChannel {
 		}
 		const port = await this.#listen();
 		const token = randomBytes(24).toString("base64url");
-		this.#grants.set(token, { browserId, kind: "card", width, lastUsed: Date.now(), open: 0 });
+		this.#grants.set(token, { browserId, session, kind: "card", width, lastUsed: Date.now(), open: 0 });
 		this.#sweeper ??= setInterval(() => this.#sweep(), Math.min(1_000, this.#tokenIdleMs));
 		this.#sweeper.unref();
 		return { origin: `http://127.0.0.1:${port}`, token };
@@ -430,13 +436,22 @@ export class LiveChannel {
 		if (this.#grants.size === 0) void this.#shutDown().catch(() => undefined);
 	}
 
-	/** The browser is closed: its tokens die and its streams end. */
 	#revokeBrowser(browserId: string): void {
-		for (const [token, grant] of this.#grants) if (grant.browserId === browserId) this.#revoke(token);
-		const room = this.#rooms.get(browserId);
-		this.#rooms.delete(browserId);
-		room?.end();
-		for (const [key, card] of this.#cardRooms) if (key.startsWith(`${browserId}|`)) {
+		this.#revokeWhere(browserId, () => true);
+	}
+
+	revokeSession(browserId: string, session: string | undefined): void {
+		this.#revokeWhere(browserId, (owner) => owner === session);
+	}
+
+	#revokeWhere(browserId: string, matches: (session: string | undefined) => boolean): void {
+		for (const [token, grant] of this.#grants) if (grant.browserId === browserId && matches(grant.session)) this.#revoke(token);
+		for (const [key, room] of this.#rooms) {
+			if (room.browserId !== browserId || !matches(room.session)) continue;
+			this.#rooms.delete(key);
+			room.end();
+		}
+		for (const [key, card] of this.#cardRooms) if (card.browserId === browserId && matches(card.session)) {
 			clearInterval(card.check);
 			this.#cardRooms.delete(key);
 			for (const client of [...card.clients]) client.end();
@@ -446,19 +461,22 @@ export class LiveChannel {
 		this.#closeIfUnused();
 	}
 
-	#room(browserId: string): Room {
-		let room = this.#rooms.get(browserId);
+	#room(grant: Grant): Room {
+		const key = `${grant.browserId}|${grant.session ?? ""}`;
+		let room = this.#rooms.get(key);
 		if (room === undefined) {
 			room = new Room(
-				browserId,
+				grant.browserId,
+				grant.session,
 				this.#source,
 				this.#stateIntervalMs,
 				(empty) => {
-					if (this.#rooms.get(empty.browserId) === empty) this.#rooms.delete(empty.browserId);
+					if (this.#rooms.get(key) === empty) this.#rooms.delete(key);
 				},
 				(closed) => this.#revokeBrowser(closed.browserId),
+				(left) => this.revokeSession(left.browserId, left.session),
 			);
-			this.#rooms.set(browserId, room);
+			this.#rooms.set(key, room);
 		}
 		return room;
 	}
@@ -486,7 +504,7 @@ export class LiveChannel {
 
 	#cardStream(request: http.IncomingMessage, response: http.ServerResponse, grant: Grant): void {
 		grant.card?.end();
-		const key = `${grant.browserId}|${grant.width}`;
+		const key = `${grant.browserId}|${grant.width}|${grant.session ?? ""}`;
 		let room = this.#cardRooms.get(key);
 		if (!room) {
 			const clients = new Set<CardClient>();
@@ -494,20 +512,22 @@ export class LiveChannel {
 			let stop: () => void;
 			try {
 				release = this.#source.previewHolding(grant.browserId);
-				stop = this.#source.watchFrames(grant.browserId, frame => {
+				stop = this.#source.watchFrames(grant.browserId, grant.session, frame => {
 					for (const client of clients) client.offer(frame.jpeg);
 				}, { maxWidth: grant.width! });
 			} catch (error) {
 				release?.();
 				if (isGone(error)) this.#revokeBrowser(grant.browserId);
+				else if (isSeatGone(error)) this.revokeSession(grant.browserId, grant.session);
 				return notFound(response, true);
 			}
 			const check = setInterval(() => {
-				void this.#source.liveState(grant.browserId).catch(error => {
+				void this.#source.liveState(grant.browserId, grant.session).catch(error => {
 					if (isGone(error)) this.#revokeBrowser(grant.browserId);
+					else if (isSeatGone(error)) this.revokeSession(grant.browserId, grant.session);
 				});
 			}, this.#stateIntervalMs);
-			room = { clients, stop, release, check };
+			room = { browserId: grant.browserId, session: grant.session, clients, stop, release, check };
 			this.#cardRooms.set(key, room);
 		}
 		grant.open = 1;
@@ -534,7 +554,7 @@ export class LiveChannel {
 		grant.open += 1;
 		response.writeHead(200, { ...CORS, "content-type": "application/octet-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" });
 		const client = new Client(response, wantsPictures, wantsPing);
-		const room = this.#room(grant.browserId);
+		const room = this.#room(grant);
 		let left = false;
 		const leave = (): void => {
 			if (left) return;
@@ -566,11 +586,12 @@ export class LiveChannel {
 			return reply(response, 400, { ok: false, code: "bad_json", error: "input must be JSON" });
 		}
 		try {
-			await this.#source.input(grant.browserId, events);
+			await this.#source.input(grant.browserId, grant.session, events);
 			reply(response, 200, { ok: true });
 		} catch (error) {
 			const code = error instanceof BrowserRuntimeError ? error.code : "input_failed";
 			if (isGone(error)) this.#revokeBrowser(grant.browserId);
+			else if (isSeatGone(error)) this.revokeSession(grant.browserId, grant.session);
 			reply(response, STATUS_BY_CODE[code] ?? 500, { ok: false, code, error: error instanceof Error ? error.message : String(error) });
 		}
 	}

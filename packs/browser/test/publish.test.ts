@@ -29,7 +29,7 @@ import puppeteer, { Frame, type Browser, type WaitForSelectorOptions } from "pup
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { BrowserAction, PublishRecipe, PublishRecord } from "../src/contracts";
-import type { EngineDriver } from "../src/engines/types";
+import { DEFAULT_SEAT, type EngineDriver, type EngineSeat } from "../src/engines/types";
 import { createPuppeteerDriver } from "../src/engines/puppeteer";
 import { confirm, prepare, validateRecipe, type Publication } from "../src/publish";
 import type { BrowserRuntime } from "../src/runtime";
@@ -79,6 +79,8 @@ afterEach(async () => {
 // Helpers
 // ---------------------------------------------------------------------------
 
+const CHAT = "publish-chat";
+
 interface Session {
 	call: Call;
 	client: Client;
@@ -104,7 +106,7 @@ async function session(profile: string, { signIn = true, relay = false } = {}): 
 	await writeFile(join(viewDir, "index.html"), "<!doctype html><title>view</title>");
 	const server = await createBrowserServer({ runtime, viewDir });
 	const client = new Client({ name: "publish-test", version: "0.0.0" });
-	const sessionId = "publish-chat";
+	const sessionId = CHAT;
 	const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
 	await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
 	clients.push(client);
@@ -116,7 +118,7 @@ async function session(profile: string, { signIn = true, relay = false } = {}): 
 	const opened = await call("browser_open", { profile, ...(relay ? { engine: "chrome-relay" } : {}) });
 	expect(opened.isError).toBeFalsy();
 	const browserId = opened.structuredContent?.browserId as string;
-	if (signIn) await perform(runtime, browserId, { kind: "navigate", url: fixture.url("/login") });
+	if (signIn) await perform(runtime, browserId, { kind: "navigate", url: fixture.url("/login") }, CHAT);
 	return { call, client, runtime, browserId, fixture, rootDir, profile };
 }
 
@@ -142,7 +144,7 @@ function recipe(fixture: PublishFixture, variant: ComposeVariant, overrides: Par
 
 /** What the compose page counted in its own title. */
 async function counters(runtime: BrowserRuntime, browserId: string): Promise<{ writes: number; clicks: number; secret: number }> {
-	const title = (await runtime.snapshot(browserId)).text.split("\n")[0] ?? "";
+	const title = (await runtime.snapshot(browserId, undefined, CHAT)).text.split("\n")[0] ?? "";
 	const found = /writes:(\d+) clicks:(\d+) secret:(\d+)/.exec(title);
 	if (!found) throw new Error(`not on the compose page: ${title}`);
 	return { writes: Number(found[1]), clicks: Number(found[2]), secret: Number(found[3]) };
@@ -185,7 +187,7 @@ async function humanPostsOnThePage(s: Session): Promise<void> {
 
 /** The middle of `selector` in page pixels, where the View's mouse would aim. */
 async function centerOf(s: Session, selector: string): Promise<{ x: number; y: number }> {
-	const box = await s.runtime.inspect(s.browserId, selector);
+	const box = await s.runtime.inspect(s.browserId, selector, undefined, CHAT);
 	if (!box.found) throw new Error(`no ${selector} on the page`);
 	return { x: box.rect.x + box.rect.width / 2, y: box.rect.y + box.rect.height / 2 };
 }
@@ -196,17 +198,12 @@ const pressAt = ({ x, y }: { x: number; y: number }) => [
 	{ kind: "mouse", type: "up", x, y },
 ];
 
-/**
- * The browser's driver, whose `input` and `state` a test can hold or fail: the only way to stand at an exact point of a press (the real
- * calls are a few milliseconds).
- */
-type DriverSeam = { input: EngineDriver["input"]; state: EngineDriver["state"] };
+type DriverSeam = { input: EngineSeat["input"]; state: EngineSeat["state"] };
 function driverOf(runtime: BrowserRuntime, browserId: string): DriverSeam {
-	// Reason: test seam into the runtime's private map (as `entryOf` in wait-inspect.test.ts).
-	const seam = runtime as unknown as { byId: Map<string, { driver: DriverSeam }> };
+	const seam = runtime as unknown as { byId: Map<string, { driver: EngineDriver }> };
 	const entry = seam.byId.get(browserId);
 	if (!entry) throw new Error("no such browser");
-	return entry.driver;
+	return entry.driver.seat(CHAT);
 }
 
 // ---------------------------------------------------------------------------
@@ -225,7 +222,7 @@ describeWithChrome("browser_publish", () => {
 
 			expect(result.structuredContent).toMatchObject({ status: "not-signed-in", url: s.fixture.url("/compose?v=nav"), profile: "pub-signed-out" });
 			expect(await counters(s.runtime, s.browserId)).toEqual({ writes: 0, clicks: 0, secret: 0 });
-			expect((await s.runtime.state(s.browserId)).publish).toBeNull();
+			expect((await s.runtime.state(s.browserId, undefined, CHAT)).publish).toBeNull();
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);
@@ -238,7 +235,7 @@ describeWithChrome("browser_publish", () => {
 
 			expect(result.structuredContent).toMatchObject({ status: "signed-in", url: s.fixture.url("/compose?v=nav"), profile: "pub-check" });
 			expect(await counters(s.runtime, s.browserId)).toEqual({ writes: 0, clicks: 0, secret: 0 });
-			expect((await s.runtime.state(s.browserId)).publish).toBeNull();
+			expect((await s.runtime.state(s.browserId, undefined, CHAT)).publish).toBeNull();
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);
@@ -257,7 +254,7 @@ describeWithChrome("browser_publish", () => {
 			});
 			// The View renders its bar from the state its stream carries: it must show the same record.
 			const { state: _state, ...shown } = parked as PublishRecord & { state?: unknown };
-			expect((await s.runtime.state(s.browserId)).publish).toEqual(shown);
+			expect((await s.runtime.state(s.browserId, undefined, CHAT)).publish).toEqual(shown);
 			const seen = await counters(s.runtime, s.browserId);
 			expect(seen.clicks).toBe(0);
 			expect(seen.writes).toBeGreaterThan(0);
@@ -275,7 +272,7 @@ describeWithChrome("browser_publish", () => {
 			expect(result.structuredContent?.status).toBe("failed");
 			expect(result.structuredContent?.error).toContain("password");
 			expect(await counters(s.runtime, s.browserId)).toEqual({ writes: 0, clicks: 0, secret: 0 });
-			expect((await s.runtime.state(s.browserId)).publish).toBeNull();
+			expect((await s.runtime.state(s.browserId, undefined, CHAT)).publish).toBeNull();
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);
@@ -290,7 +287,7 @@ describeWithChrome("browser_publish", () => {
 			expect(result.structuredContent?.error).toContain("field-mismatch");
 			expect((await counters(s.runtime, s.browserId)).clicks).toBe(0);
 			expect(s.fixture.hits("/submit")).toBe(0);
-			expect((await s.runtime.state(s.browserId)).publish).toBeNull();
+			expect((await s.runtime.state(s.browserId, undefined, CHAT)).publish).toBeNull();
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);
@@ -514,7 +511,7 @@ describeWithChrome("browser_publish", () => {
 				expect({ name: row.name, isError: result.isError }).toEqual({ name: row.name, isError: true });
 			}
 			expect(s.fixture.hits("/compose")).toBe(0);
-			expect((await s.runtime.state(s.browserId)).publish).toBeNull();
+			expect((await s.runtime.state(s.browserId, undefined, CHAT)).publish).toBeNull();
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);
@@ -525,7 +522,7 @@ describeWithChrome("browser_publish", () => {
 			const s = await session("pub-locked");
 			const parked = await post(s, "nav");
 			const id = s.browserId;
-			const before = await s.runtime.state(id);
+			const before = await s.runtime.state(id, undefined, CHAT);
 			const seen = await counters(s.runtime, id);
 			const calls: Array<[string, Record<string, unknown>]> = [
 				["browser_act", { browserId: id, actions: [{ kind: "type", selector: "#text", text: "not what the human saw" }] }],
@@ -540,15 +537,15 @@ describeWithChrome("browser_publish", () => {
 				}
 			}
 			// The code behind those messages, at each gated runtime entry point.
-			expect(await failureCode(() => s.runtime.act(id, { kind: "type", selector: "#text", text: "x" }, "model"))).toBe("publish_pending");
-			expect(await failureCode(() => s.runtime.act(id, { kind: "type", selector: "#text", text: "x" }))).toBe("publish_pending");
-			expect(await failureCode(() => s.runtime.tab(id, { op: "new" }, "model"))).toBe("publish_pending");
+			expect(await failureCode(() => s.runtime.act(id, { kind: "type", selector: "#text", text: "x" }, "model", CHAT))).toBe("publish_pending");
+			expect(await failureCode(() => s.runtime.act(id, { kind: "type", selector: "#text", text: "x" }, undefined, CHAT))).toBe("publish_pending");
+			expect(await failureCode(() => s.runtime.tab(id, { op: "new" }, "model", CHAT))).toBe("publish_pending");
 			// One refusal for a whole batch, before any of its steps reaches the page.
-			expect(await failureCode(() => s.runtime.actMany(id, [{ kind: "type", selector: "#text", text: "x" }, { kind: "click", selector: "#post" }], "model"))).toBe("publish_pending");
-			expect(await failureCode(() => s.runtime.startTask(id, { task: "post something else" }, "model"))).toBe("publish_pending");
-			expect(await failureCode(() => s.runtime.publish(id, recipe(s.fixture, "stay"), "check", "model"))).toBe("publish_pending");
+			expect(await failureCode(() => s.runtime.actMany(id, [{ kind: "type", selector: "#text", text: "x" }, { kind: "click", selector: "#post" }], "model", CHAT))).toBe("publish_pending");
+			expect(await failureCode(() => s.runtime.startTask(id, { task: "post something else" }, "model", CHAT))).toBe("publish_pending");
+			expect(await failureCode(() => s.runtime.publish(id, recipe(s.fixture, "stay"), "check", "model", undefined, undefined, CHAT))).toBe("publish_pending");
 
-			const after = await s.runtime.state(id);
+			const after = await s.runtime.state(id, undefined, CHAT);
 			expect({ url: after.url, activeTabId: after.activeTabId, tabs: after.tabs.length, task: after.task }).toEqual({
 				url: before.url,
 				activeTabId: before.activeTabId,
@@ -637,7 +634,7 @@ describeWithChrome("browser_publish", () => {
 			const labelled = [{ selector: "#text", value: TEXT, label: "Post text" }, { selector: "#rich", value: RICH, label: "L".repeat(40) }];
 			await post(s, "nav", { fields: labelled });
 
-			expect((await s.runtime.state(s.browserId)).publish?.fields).toEqual(labelled);
+			expect((await s.runtime.state(s.browserId, undefined, CHAT)).publish?.fields).toEqual(labelled);
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);
@@ -651,7 +648,7 @@ describeWithChrome("browser_publish", () => {
 			expect(result.structuredContent?.status).toBe("failed");
 			// `#other`'s input events count as writes on this variant.
 			expect(await counters(s.runtime, s.browserId)).toEqual({ writes: 0, clicks: 0, secret: 0 });
-			expect((await s.runtime.state(s.browserId)).publish).toBeNull();
+			expect((await s.runtime.state(s.browserId, undefined, CHAT)).publish).toBeNull();
 			expect(s.fixture.hits("/submit")).toBe(0);
 		},
 		BROWSER_TEST_TIMEOUT_MS,
@@ -721,7 +718,7 @@ describeWithChrome("browser_publish", () => {
 			expect(confirmed.structuredContent).toMatchObject({ status: "posted", url: s.fixture.url("/alice/status/1") });
 			const holder = JSON.parse((await s.call("browser_profiles", {}, "model")).content[0]?.text ?? "null") as { profiles: Array<{ heldBy: string | null }> };
 			expect(holder.profiles[0]?.heldBy).toBe("this chat");
-			await expect(s.runtime.close(s.browserId, "model", undefined, { caller: "model", session: "publish-chat" })).resolves.toBe(true);
+			await expect(s.runtime.close(s.browserId, "model", undefined, { caller: "model", session: CHAT })).resolves.toBe(true);
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);
@@ -765,10 +762,10 @@ describeWithChrome("browser_publish", () => {
 			const parked = await post(s, "nav");
 			const { x, y } = await centerOf(s, "#post");
 
-			await s.runtime.input(s.browserId, [{ kind: "mouse", type: "move", x, y }, { kind: "wheel", x, y, deltaX: 0, deltaY: 10 }]);
+			await s.runtime.input(s.browserId, CHAT, [{ kind: "mouse", type: "move", x, y }, { kind: "wheel", x, y, deltaX: 0, deltaY: 10 }]);
 			expect(await record(s, parked.publishId)).toMatchObject({ status: "awaiting-confirmation" });
 
-			await s.runtime.input(s.browserId, [{ kind: "mouse", type: "down", x, y, buttons: 1 }, { kind: "mouse", type: "up", x, y }]);
+			await s.runtime.input(s.browserId, CHAT, [{ kind: "mouse", type: "down", x, y, buttons: 1 }, { kind: "mouse", type: "up", x, y }]);
 			await s.fixture.reached("/landed");
 			const confirmed = await s.call("browser_publish_confirm", { browserId: s.browserId, publishId: parked.publishId }, "app");
 
@@ -790,9 +787,9 @@ describeWithChrome("browser_publish", () => {
 			// The bar clicked submit and the site keeps its text, so the Post now waits for a receipt that is not coming.
 			await s.fixture.reached("/submit");
 
-			expect(await failureCode(() => s.runtime.input(s.browserId, pressAt(at)))).toBe("publish_pending");
-			expect(await failureCode(() => s.runtime.input(s.browserId, [{ kind: "key", type: "down", key: "Enter", code: "Enter", keyCode: 13 }]))).toBe("publish_pending");
-			expect(await failureCode(() => s.runtime.input(s.browserId, [{ kind: "mouse", type: "move", ...at }]))).toBe("publish_pending");
+			expect(await failureCode(() => s.runtime.input(s.browserId, CHAT, pressAt(at)))).toBe("publish_pending");
+			expect(await failureCode(() => s.runtime.input(s.browserId, CHAT, [{ kind: "key", type: "down", key: "Enter", code: "Enter", keyCode: 13 }]))).toBe("publish_pending");
+			expect(await failureCode(() => s.runtime.input(s.browserId, CHAT, [{ kind: "mouse", type: "move", ...at }]))).toBe("publish_pending");
 
 			const confirmed = await racingClock(() => true, confirming);
 			expect(confirmed.structuredContent).toMatchObject({ status: "unknown" });
@@ -801,7 +798,7 @@ describeWithChrome("browser_publish", () => {
 			expect(s.fixture.submissions()).toHaveLength(1);
 			expect((await counters(s.runtime, s.browserId)).clicks).toBe(1);
 
-			await s.runtime.input(s.browserId, pressAt(at));
+			await s.runtime.input(s.browserId, CHAT, pressAt(at));
 			expect((await counters(s.runtime, s.browserId)).clicks).toBe(2);
 		},
 		BROWSER_TEST_TIMEOUT_MS,
@@ -822,7 +819,7 @@ describeWithChrome("browser_publish", () => {
 				await release.promise;
 				await send(events);
 			};
-			const press = s.runtime.input(s.browserId, pressAt(at));
+			const press = s.runtime.input(s.browserId, CHAT, pressAt(at));
 			try {
 				await sending.promise;
 				const confirmed = await s.call("browser_publish_confirm", { browserId: s.browserId, publishId: parked.publishId }, "app");
@@ -855,7 +852,7 @@ describeWithChrome("browser_publish", () => {
 				await release.promise;
 				return await read();
 			};
-			const press = s.runtime.input(s.browserId, pressAt(at));
+			const press = s.runtime.input(s.browserId, CHAT, pressAt(at));
 			press.catch(() => undefined);
 			await reading.promise;
 			const confirming = s.call("browser_publish_confirm", { browserId: s.browserId, publishId: parked.publishId }, "app");
@@ -883,7 +880,7 @@ describeWithChrome("browser_publish", () => {
 			driverOf(s.runtime, s.browserId).input = async () => {
 				throw new ActionNotDispatched("unknown_tab", "no active tab");
 			};
-			expect(await failureCode(() => s.runtime.input(s.browserId, pressAt(at)))).toBe("unknown_tab");
+			expect(await failureCode(() => s.runtime.input(s.browserId, CHAT, pressAt(at)))).toBe("unknown_tab");
 
 			const confirmed = await s.call("browser_publish_confirm", { browserId: s.browserId, publishId: parked.publishId }, "app");
 
@@ -902,7 +899,7 @@ describeWithChrome("browser_publish", () => {
 			driverOf(s.runtime, s.browserId).input = async () => {
 				throw new Error("target closed mid-press");
 			};
-			const sent = await s.runtime.input(s.browserId, pressAt(at)).catch((error: unknown) => error);
+			const sent = await s.runtime.input(s.browserId, CHAT, pressAt(at)).catch((error: unknown) => error);
 			expect(sent).toEqual(new Error("target closed mid-press"));
 
 			const confirmed = await s.call("browser_publish_confirm", { browserId: s.browserId, publishId: parked.publishId }, "app");
@@ -959,7 +956,7 @@ describeWithChrome("browser_publish", () => {
 			expect(result.structuredContent?.status).toBe("failed");
 			// `#decoy`'s input events count as writes: the document's own activeElement is the host either way.
 			expect(await counters(s.runtime, s.browserId)).toEqual({ writes: 0, clicks: 0, secret: 0 });
-			expect((await s.runtime.state(s.browserId)).publish).toBeNull();
+			expect((await s.runtime.state(s.browserId, undefined, CHAT)).publish).toBeNull();
 			expect(s.fixture.hits("/submit")).toBe(0);
 		},
 		BROWSER_TEST_TIMEOUT_MS,
@@ -1083,12 +1080,12 @@ describeWithChrome("native publish authority at dispatch", () => {
 			onClosed: () => undefined,
 		});
 		nativeDrivers.push(driver);
-		await driver.perform({ kind: "navigate", url: fixture.url("/compose?v=stay") });
+		await driver.seat(DEFAULT_SEAT).perform({ kind: "navigate", url: fixture.url("/compose?v=stay") });
 		return { driver, fixture };
 	}
 
 	async function insert(driver: EngineDriver, markup: string): Promise<void> {
-		expect(await driver.evaluate(`document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(markup)})`, 100)).toMatchObject({ ok: true });
+		expect(await driver.seat(DEFAULT_SEAT).evaluate(`document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(markup)})`, 100)).toMatchObject({ ok: true });
 	}
 	// Observe the real Puppeteer selector wait, then let it run unchanged. A
 	// page query alone cannot establish that the action entered resolution.
@@ -1126,16 +1123,16 @@ describeWithChrome("native publish authority at dispatch", () => {
 			if (!authorized) throw new ActionNotDispatched("approval_withdrawn", "approval withdrawn");
 		};
 		const error = await lateSelector("#late-post",
-			() => driver.perform({ kind: "click", selector: "#late-post" }, undefined, Object.assign(assertCurrent, { assertCurrent })),
+			() => driver.seat(DEFAULT_SEAT).perform({ kind: "click", selector: "#late-post" }, undefined, Object.assign(assertCurrent, { assertCurrent })),
 			async () => {
-				expect(await driver.evaluate(`document.querySelector("#late-post") === null`, 100)).toMatchObject({ ok: true, value: "true" });
+				expect(await driver.seat(DEFAULT_SEAT).evaluate(`document.querySelector("#late-post") === null`, 100)).toMatchObject({ ok: true, value: "true" });
 				authorized = false;
 				await insert(driver, `<button id="late-post" onclick="document.querySelector('#post').click()">Post</button>`);
 			});
 		expect(error).toBeInstanceOf(ActionNotDispatched);
 		expect(error).toMatchObject({ code: "approval_withdrawn" });
 		expect(fixture.submissions()).toEqual([]);
-		expect((await driver.state()).title).toContain("clicks:0");
+		expect((await driver.seat(DEFAULT_SEAT).state()).title).toContain("clicks:0");
 	}, BROWSER_TEST_TIMEOUT_MS);
 
 	test("late field resolution after withdrawal leaves the real field untouched", async () => {
@@ -1145,15 +1142,15 @@ describeWithChrome("native publish authority at dispatch", () => {
 			if (!authorized) throw new ActionNotDispatched("approval_withdrawn", "approval withdrawn");
 		};
 		const error = await lateSelector("#late-field",
-			() => driver.fill("#late-field", "should not be typed", Object.assign(assertCurrent, { assertCurrent })),
+			() => driver.seat(DEFAULT_SEAT).fill("#late-field", "should not be typed", Object.assign(assertCurrent, { assertCurrent })),
 			async () => {
-				expect(await driver.evaluate(`document.querySelector("#late-field") === null`, 100)).toMatchObject({ ok: true, value: "true" });
+				expect(await driver.seat(DEFAULT_SEAT).evaluate(`document.querySelector("#late-field") === null`, 100)).toMatchObject({ ok: true, value: "true" });
 				authorized = false;
 				await insert(driver, `<textarea id="late-field"></textarea>`);
 			});
 		expect(error).toBeInstanceOf(ActionNotDispatched);
 		expect(error).toMatchObject({ code: "approval_withdrawn" });
-		expect(await driver.readField("#late-field")).toEqual({ state: "value", value: "" });
+		expect(await driver.seat(DEFAULT_SEAT).readField("#late-field")).toEqual({ state: "value", value: "" });
 	}, BROWSER_TEST_TIMEOUT_MS);
 	test("ordinary late type resolution after withdrawal cannot focus or change the field", async () => {
 		const { driver } = await nativePage();
@@ -1162,16 +1159,16 @@ describeWithChrome("native publish authority at dispatch", () => {
 			if (!authorized) throw new ActionNotDispatched("authority_revoked", "authority revoked");
 		};
 		const error = await lateSelector("#late-type",
-			() => driver.perform({ kind: "type", selector: "#late-type", text: "must not be typed" }, undefined, Object.assign(assertCurrent, { assertCurrent })),
+			() => driver.seat(DEFAULT_SEAT).perform({ kind: "type", selector: "#late-type", text: "must not be typed" }, undefined, Object.assign(assertCurrent, { assertCurrent })),
 			async () => {
-				expect(await driver.evaluate(`document.querySelector("#late-type") === null`, 100)).toMatchObject({ ok: true, value: "true" });
+				expect(await driver.seat(DEFAULT_SEAT).evaluate(`document.querySelector("#late-type") === null`, 100)).toMatchObject({ ok: true, value: "true" });
 				authorized = false;
 				await insert(driver, `<input id="late-type" value="kept">`);
 			});
 		expect(error).toBeInstanceOf(ActionNotDispatched);
 		expect(error).toMatchObject({ code: "authority_revoked" });
-		expect(await driver.readField("#late-type")).toEqual({ state: "value", value: "kept" });
-		expect(await driver.evaluate(`document.activeElement?.id !== "late-type"`, 100)).toMatchObject({ ok: true, value: "true" });
+		expect(await driver.seat(DEFAULT_SEAT).readField("#late-type")).toEqual({ state: "value", value: "kept" });
+		expect(await driver.seat(DEFAULT_SEAT).evaluate(`document.activeElement?.id !== "late-type"`, 100)).toMatchObject({ ok: true, value: "true" });
 	}, BROWSER_TEST_TIMEOUT_MS);
 
 	test("ordinary late select resolution after withdrawal preserves the selected option and emits no change", async () => {
@@ -1181,21 +1178,21 @@ describeWithChrome("native publish authority at dispatch", () => {
 			if (!authorized) throw new ActionNotDispatched("authority_revoked", "authority revoked");
 		};
 		const error = await lateSelector("#late-select",
-			() => driver.perform({ kind: "select", selector: "#late-select", value: "after" }, undefined, Object.assign(assertCurrent, { assertCurrent })),
+			() => driver.seat(DEFAULT_SEAT).perform({ kind: "select", selector: "#late-select", value: "after" }, undefined, Object.assign(assertCurrent, { assertCurrent })),
 			async () => {
-				expect(await driver.evaluate(`document.querySelector("#late-select") === null`, 100)).toMatchObject({ ok: true, value: "true" });
+				expect(await driver.seat(DEFAULT_SEAT).evaluate(`document.querySelector("#late-select") === null`, 100)).toMatchObject({ ok: true, value: "true" });
 				authorized = false;
 				await insert(driver, `<select id="late-select" onchange="document.title = 'selection changed'"><option value="before" selected>Before</option><option value="after">After</option></select>`);
 			});
 		expect(error).toBeInstanceOf(ActionNotDispatched);
 		expect(error).toMatchObject({ code: "authority_revoked" });
-		expect(await driver.evaluate(`document.querySelector("#late-select").value === "before"`, 100)).toMatchObject({ ok: true, value: "true" });
-		expect((await driver.state()).title).not.toBe("selection changed");
+		expect(await driver.seat(DEFAULT_SEAT).evaluate(`document.querySelector("#late-select").value === "before"`, 100)).toMatchObject({ ok: true, value: "true" });
+		expect((await driver.seat(DEFAULT_SEAT).state()).title).not.toBe("selection changed");
 	}, BROWSER_TEST_TIMEOUT_MS);
 
 	test("local revocation after asynchronous refresh prevents navigation in the dispatch continuation", async () => {
 		const { driver, fixture } = await nativePage();
-		const initialUrl = (await driver.state()).url;
+		const initialUrl = (await driver.seat(DEFAULT_SEAT).state()).url;
 		let authorized = true;
 		const assertCurrent = () => {
 			if (!authorized) throw new ActionNotDispatched("authority_revoked", "authority revoked");
@@ -1204,32 +1201,32 @@ describeWithChrome("native publish authority at dispatch", () => {
 			assertCurrent();
 			queueMicrotask(() => { authorized = false; });
 		}, { assertCurrent });
-		await expect(driver.perform({ kind: "navigate", url: fixture.url("/page2") }, undefined, guard)).rejects.toBeInstanceOf(ActionNotDispatched);
+		await expect(driver.seat(DEFAULT_SEAT).perform({ kind: "navigate", url: fixture.url("/page2") }, undefined, guard)).rejects.toBeInstanceOf(ActionNotDispatched);
 		expect(fixture.hits("/page2")).toBe(0);
-		expect((await driver.state()).url).toBe(initialUrl);
+		expect((await driver.seat(DEFAULT_SEAT).state()).url).toBe(initialUrl);
 	}, BROWSER_TEST_TIMEOUT_MS);
 
 
 	test("fill without an authority guard still refuses password fields without typing or submitting", async () => {
 		const { driver, fixture } = await nativePage();
 		await insert(driver, `<input id="guard-password" type="password">`);
-		const refused = await driver.fill("#guard-password", "must not reach the page").then(() => undefined, error => error);
+		const refused = await driver.seat(DEFAULT_SEAT).fill("#guard-password", "must not reach the page").then(() => undefined, error => error);
 		expect(refused).toBeInstanceOf(Error);
-		expect(await driver.evaluate(`document.querySelector("#guard-password").value === ""`, 100)).toMatchObject({ ok: true, value: "true" });
+		expect(await driver.seat(DEFAULT_SEAT).evaluate(`document.querySelector("#guard-password").value === ""`, 100)).toMatchObject({ ok: true, value: "true" });
 		expect(fixture.submissions()).toEqual([]);
 	}, BROWSER_TEST_TIMEOUT_MS);
 
 	test("guarded fill refuses an actual password field even when page-world input.type is spoofed as text", async () => {
 		const { driver, fixture } = await nativePage();
 		await insert(driver, `<input id="guard-spoof-password" type="password">`);
-		expect(await driver.evaluate(`Object.defineProperty(HTMLInputElement.prototype, "type", { configurable: true, get() { return "text"; } }); document.querySelector("#guard-spoof-password").type === "text"`, 100)).toMatchObject({ ok: true, value: "true" });
+		expect(await driver.seat(DEFAULT_SEAT).evaluate(`Object.defineProperty(HTMLInputElement.prototype, "type", { configurable: true, get() { return "text"; } }); document.querySelector("#guard-spoof-password").type === "text"`, 100)).toMatchObject({ ok: true, value: "true" });
 		let authorized = true;
 		const assertCurrent = () => {
 			if (!authorized) throw new ActionNotDispatched("approval_withdrawn", "approval withdrawn");
 		};
-		const refused = await driver.fill("#guard-spoof-password", "must not reach the page", Object.assign(assertCurrent, { assertCurrent })).then(() => undefined, error => error);
+		const refused = await driver.seat(DEFAULT_SEAT).fill("#guard-spoof-password", "must not reach the page", Object.assign(assertCurrent, { assertCurrent })).then(() => undefined, error => error);
 		expect(refused).toBeInstanceOf(Error);
-		expect(await driver.evaluate(`document.querySelector("#guard-spoof-password").value === ""`, 100)).toMatchObject({ ok: true, value: "true" });
+		expect(await driver.seat(DEFAULT_SEAT).evaluate(`document.querySelector("#guard-spoof-password").value === ""`, 100)).toMatchObject({ ok: true, value: "true" });
 		expect(fixture.submissions()).toEqual([]);
 	}, BROWSER_TEST_TIMEOUT_MS);
 
@@ -1241,15 +1238,15 @@ describeWithChrome("native publish authority at dispatch", () => {
 			if (!authorized) throw new ActionNotDispatched("approval_withdrawn", "approval withdrawn");
 		};
 		const guard = Object.assign(async () => {
-			const focused = await driver.evaluate(`document.activeElement?.id === "guard-focus"`, 100);
+			const focused = await driver.seat(DEFAULT_SEAT).evaluate(`document.activeElement?.id === "guard-focus"`, 100);
 			if (focused.ok && focused.value === "true") authorized = false;
 			assertCurrent();
 		}, { assertCurrent });
-		const refused = await driver.fill("#guard-focus", "must not be typed", guard).then(() => undefined, error => error);
+		const refused = await driver.seat(DEFAULT_SEAT).fill("#guard-focus", "must not be typed", guard).then(() => undefined, error => error);
 		expect(refused).toBeInstanceOf(Error);
 		expect(refused).not.toBeInstanceOf(ActionNotDispatched);
-		expect(await driver.evaluate(`document.activeElement?.id === "guard-focus"`, 100)).toMatchObject({ ok: true, value: "true" });
-		expect(await driver.readField("#guard-focus")).toEqual({ state: "value", value: "" });
+		expect(await driver.seat(DEFAULT_SEAT).evaluate(`document.activeElement?.id === "guard-focus"`, 100)).toMatchObject({ ok: true, value: "true" });
+		expect(await driver.seat(DEFAULT_SEAT).readField("#guard-focus")).toEqual({ state: "value", value: "" });
 		expect(fixture.submissions()).toEqual([]);
 	}, BROWSER_TEST_TIMEOUT_MS);
 });
@@ -1266,7 +1263,7 @@ describeWithChrome("native publish authority at dispatch", () => {
 describe("confirm: a submit that errors", () => {
 	const ORIGIN = "https://social.example";
 
-	async function parkedOn(click: () => void): Promise<{ driver: EngineDriver; publication: Publication; clicks: () => number }> {
+	async function parkedOn(click: () => void): Promise<{ driver: EngineSeat; publication: Publication; clicks: () => number }> {
 		const values = new Map<string, string>();
 		let clicks = 0;
 		const driver = {
@@ -1282,7 +1279,7 @@ describe("confirm: a submit that errors", () => {
 				values.set(selector, value);
 			},
 			linkHrefs: async () => [],
-		} as unknown as EngineDriver;
+		} as unknown as EngineSeat;
 		const valid = validateRecipe({
 			origin: ORIGIN,
 			composeUrl: `${ORIGIN}/compose`,
@@ -1347,7 +1344,7 @@ describe("receipt.path", () => {
 				values.set(selector, value);
 			},
 			linkHrefs: async () => (clicked ? links : []),
-		} as unknown as EngineDriver;
+		} as unknown as EngineSeat;
 		const publication = await prepare(driver, "p", validateRecipe({ ...base, receipt: { ...base.receipt, linkSelector: "a.toast" } }), "post");
 		if (!("record" in publication)) throw new Error(`expected a parked publish, got ${publication.status}`);
 		await confirm(driver, publication);

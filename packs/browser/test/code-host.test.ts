@@ -199,7 +199,7 @@ describeWithChrome("a session has its own browser", () => {
     const held = runtime.codeSeam().browsersOf("s1")[0];
     if (held === undefined) throw new Error("the session holds no browser");
     expect(runtime.viewOf("s1")).toBe(held.browserId);
-    expect((await held.driver.tabs()).map(tab => tab.url).sort()).toEqual([pages.url("/form"), pages.url("/other")].sort());
+    expect((await held.driver.seat("s1").tabs()).map(tab => tab.url).sort()).toEqual([pages.url("/form"), pages.url("/other")].sort());
   }, BROWSER_TEST_TIMEOUT_MS);
 
   test("two opens that start together share one browser, not two", async () => {
@@ -223,7 +223,7 @@ describeWithChrome("a session has its own browser", () => {
     expect(await liveChromes(rootDir)).toBe(1);
     await new Promise(resolve => setTimeout(resolve, 2_000));
     expect(await liveChromes(rootDir)).toBe(1);
-    expect((await runtime.state(opened.browserId)).url).toBe(pages.url("/other"));
+    expect((await runtime.state(opened.browserId, undefined, "s1")).url).toBe(pages.url("/other"));
   }, BROWSER_TEST_TIMEOUT_MS);
 });
 
@@ -341,7 +341,7 @@ describeWithChrome("a cell's browser has its own clock", () => {
     await valueOf(host, "seen", `await browser.open({ name: "main", url: ${JSON.stringify(pages.url("/other"))} }); 0`);
     const seen = seam.browsersOf("seen")[0]?.browserId;
     if (seen === undefined) throw new Error("a session holds no browser");
-    const leave = runtime.viewing(seen);
+    const leave = runtime.viewing(seen, "seen");
     await valueOf(host, "kept", `await browser.open({ name: "main", url: ${JSON.stringify(pages.url("/other"))}, persist: true }); 0`);
     await valueOf(host, "plain", `await browser.open({ name: "main", url: ${JSON.stringify(pages.url("/other"))} }); 0`);
     const plain = seam.browsersOf("plain")[0]?.browserId;
@@ -375,8 +375,8 @@ describeWithChrome("tabs the person opened", () => {
     const { host, runtime } = await start();
     const opened = await runtime.open({}, { caller: "app", session: "s1" });
     runtime.bindView("s1", opened.browserId);
-    await runtime.act(opened.browserId, { kind: "navigate", url: pages.url("/form") });
-    await runtime.tab(opened.browserId, { op: "new", url: pages.url("/other") });
+    await runtime.act(opened.browserId, { kind: "navigate", url: pages.url("/form") }, "app", "s1");
+    await runtime.tab(opened.browserId, { op: "new", url: pages.url("/other") }, "app", "s1");
     const listed = await cell(host, "s1", "JSON.stringify(await browser.tabs())");
     if (isFailure(listed)) throw new Error(listed.error.message);
     const tabs = JSON.parse(textOf(listed).split("\n").at(-1) ?? "[]") as Array<{ name?: string; id: string; url: string; active: boolean }>;
@@ -389,19 +389,18 @@ describeWithChrome("tabs the person opened", () => {
     const { host, runtime } = await start();
     const opened = await runtime.open({ profile: "person-view" }, { caller: "app", session: "s1" });
     runtime.bindView("s1", opened.browserId);
-    await runtime.act(opened.browserId, { kind: "navigate", url: pages.url("/form") });
+    await runtime.act(opened.browserId, { kind: "navigate", url: pages.url("/form") }, "app", "s1");
     expect(await valueOf(host, "s1", "browser.active().url()")).toBe(pages.url("/form"));
     expect(await valueOf(host, "s1", "(await browser.tabs()).map(tab => tab.url).join()")).toBe(pages.url("/form"));
   }, BROWSER_TEST_TIMEOUT_MS);
 
-  test("on a saved profile two chats hold, browser.active() never adopts and browser.tabs() never lists a tab the other chat's cell opened", async () => {
+  test("on a saved profile two chats hold, browser.active() is this chat's own tab and browser.tabs() never lists a tab the other chat's cell opened", async () => {
     const { host, runtime } = await start();
     const mine = await runtime.open({ profile: "shared-view" }, { caller: "app", session: "s1" });
     runtime.bindView("s1", mine.browserId);
-    await runtime.act(mine.browserId, { kind: "navigate", url: pages.url("/form") });
+    await runtime.act(mine.browserId, { kind: "navigate", url: pages.url("/form") }, "app", "s1");
     await valueOf(host, "s2", `await browser.open({ name: "theirs", profile: "shared-view", url: ${JSON.stringify(pages.url("/other"))} }); 0`);
-    const refused = await failureOf(host, "s1", "browser.active().url()");
-    expect(refused.message).toMatch(/another chat/);
+    expect(await valueOf(host, "s1", "browser.active().url()")).toBe(pages.url("/form"));
     expect(await valueOf(host, "s1", "(await browser.tabs()).map(tab => tab.url).join()")).toBe(pages.url("/form"));
     expect(await valueOf(host, "s2", "(await browser.tabs()).map(tab => tab.url).join()")).toContain(pages.url("/other"));
   }, BROWSER_TEST_TIMEOUT_MS);

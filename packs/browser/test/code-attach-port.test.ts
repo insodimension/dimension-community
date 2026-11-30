@@ -43,15 +43,15 @@ describe("the person's pages are never resized by a later open or reuse that car
   test("a connected, a spawned and a relay browser keep the size they have", async () => {
     for (const kind of [{ kind: "connected", cdpUrl: "http://x" }, { kind: "spawned", path: "/x" }, { kind: "relay", cdpUrl: "http://x" }] satisfies BrowserKind[]) {
       const { port, resized } = over(kind);
-      await port.resize("b", VIEWPORT);
+      await port.resize("b", "s1", VIEWPORT);
       expect(resized).toEqual([]);
     }
   });
 
   test("a Chromium of the pack's is resized as asked, to the size and the pixel ratio", async () => {
     const { port, resized } = over({ kind: "headless", headless: true });
-    await port.resize("b", VIEWPORT);
-    expect(resized).toEqual([["b", { width: 800, height: 600 }, 2]]);
+    await port.resize("b", "s1", VIEWPORT);
+    expect(resized).toEqual([["b", "s1", { width: 800, height: 600 }, 2]]);
   });
 });
 
@@ -62,8 +62,8 @@ describe("which page of an attached browser a cell gets", () => {
   function over(kind: BrowserKind): { port: RuntimeCodeBrowsers; adopted: AdoptCall[] } {
     const adopted: AdoptCall[] = [];
     const ref = { tabId: "t", targetId: "t", url: "about:blank", title: "", active: true };
-    const driver = { adoptTab: async (call: AdoptCall) => (adopted.push(call), ref), setDialogPolicy: () => undefined, navigateTab: async () => ref };
-    const entry = { browserId: "b", code: { idleMs: 1, persist: false, kind }, driver };
+    const seat = { adoptTab: async (call: AdoptCall) => (adopted.push(call), ref), setDialogPolicy: () => undefined, navigateTab: async () => ref };
+    const entry = { browserId: "b", code: { idleMs: 1, persist: false, kind }, driver: { seat: () => seat } };
     const seam = { require: () => entry, serialize: async <T>(_entry: unknown, work: () => Promise<T>) => await work() } as unknown as CodeSeam;
     return { port: new RuntimeCodeBrowsers(seam), adopted };
   }
