@@ -1642,8 +1642,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/slack-v0.3.4/slack-0.3.4.tgz",
-				"sha256": "a5362ca2df477696cac007341263f40edb9e64aaccab7d41eb5ab514cdbe3596",
-				"size": 65200
+				"sha256": "399da1d34cfd7b639b3ff23f8cbeb44a0f7e06c584487fc783d43db4d74db406",
+				"size": 66326
 			},
 			"pluginId": "slack",
 			"title": "Slack",
