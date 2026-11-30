@@ -2065,7 +2065,7 @@
 			"title": "Unreal",
 			"icon": "packs/unreal/assets/icon.svg",
 			"description": "A space for Unreal game development: find your Unreal projects, browse all your assets in one place and start a new project. Enter the license key from your invite to open it.",
-			"version": "0.1.6",
+			"version": "0.1.7",
 			"author": {
 				"name": "Dimension"
 			},
@@ -2084,9 +2084,9 @@
 			},
 			"source": {
 				"source": "release",
-				"url": "https://get.insodimension.ai/spaces/unreal/unreal-0.1.6.tgz",
-				"sha256": "28e77ef597b8f61210cd3855f4fce5c7a1f4bc216ecd4390f1a2c0345c8fa0c5",
-				"size": 2111251
+				"url": "https://get.insodimension.ai/spaces/unreal/unreal-0.1.7.tgz",
+				"sha256": "29bd944aa05fe5deb5648c152eaebfc20a24ad5f26616763a1e41e5fd8c63aca",
+				"size": 2111260
 			},
 			"spaces": [
 				{
