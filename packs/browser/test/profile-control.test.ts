@@ -337,7 +337,7 @@ describeWithChrome("taking a browser over in the View", () => {
 			await navigate(r, VIEW_OF_CHAT, id, "/nav");
 			const idle = Inspected.parse(await r.runtime.inspect(id, "#idle"));
 			const at = { x: idle.rect.x + idle.rect.width / 2, y: idle.rect.y + idle.rect.height / 2 };
-			await r.runtime.input(id, [
+			await r.runtime.input(id, undefined, [
 				{ kind: "mouse", type: "down", x: at.x, y: at.y, buttons: 1 },
 				{ kind: "mouse", type: "up", x: at.x, y: at.y },
 			]);
@@ -547,7 +547,7 @@ describeWithChrome("taking a browser over in the View", () => {
 				expect(refusal(await r.call("browser_control", { browserId: id, mode: "take" }, VIEW_OF_CHAT))).toContain("being prepared");
 				expect(await failureCode(() => r.runtime.control(id, "take", "app"))).toBe("publish_pending");
 				// The state the View reads is not queued behind the fill (a queued read would wait for the page this fill is held on).
-				expect((await r.runtime.liveState(id)).takenOver).toBe(false);
+				expect((await r.runtime.liveState(id, undefined)).takenOver).toBe(false);
 
 				site.release();
 				const parked = await filling;
@@ -1043,7 +1043,7 @@ describeWithChrome("leaving a browser for another profile in the View", () => {
 });
 
 describeWithChrome("a wheel nobody is watching", () => {
-	const wheelOf = async (r: Rig, id: string): Promise<boolean> => (await r.runtime.liveState(id)).takenOver;
+	const wheelOf = async (r: Rig, id: string): Promise<boolean> => (await r.runtime.liveState(id, undefined)).takenOver;
 	// Real clock on purpose: the wheel is given back by the runtime's own timer, and "still taken a while after the View was joined or came
 	// back in time" is a negative with no signal to await. The window is set to under a second so each wait stays short.
 	const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));

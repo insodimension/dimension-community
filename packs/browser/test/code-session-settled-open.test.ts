@@ -137,10 +137,6 @@ class GatedBrowsers implements CodeBrowserPort {
     return undefined;
   }
 
-  ownedByAnotherChat(): boolean {
-    return false;
-  }
-
   holdWork(browserId: string): () => void {
     this.held.set(browserId, this.holds(browserId) + 1);
     let held = true;

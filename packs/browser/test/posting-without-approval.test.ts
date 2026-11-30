@@ -36,7 +36,7 @@ afterEach(async () => {
 });
 
 class SocialPage {
-	readonly app = null;
+	readonly key = SESSION;
 	url = `${ORIGIN}/compose`;
 	readonly fields = new Map<string, string>([["#composer", ""]]);
 	readonly tabId = "tab-1";
@@ -85,9 +85,15 @@ class SocialPage {
 		return [];
 	}
 
-	async activateTab(): Promise<void> {}
+	activeTabId(): string {
+		return "tab-1";
+	}
 
-	async close(): Promise<void> {}
+	async activateTab(): Promise<void> {}
+}
+
+function driverOver(page: SocialPage): EngineDriver {
+	return { app: null, seat: () => page, dropSeat: async () => undefined, close: async () => undefined } as unknown as EngineDriver;
 }
 
 function adopt(runtime: BrowserRuntime, profile: string, page: SocialPage): string {
@@ -97,12 +103,9 @@ function adopt(runtime: BrowserRuntime, profile: string, page: SocialPage): stri
 		profile,
 		engine: "chromium",
 		viewport: { width: 1280, height: 800 },
-		driver: page as unknown as EngineDriver,
-		documentId: "doc-1",
-		url: page.url,
-		title: "Compose",
+		driver: driverOver(page),
+		seats: new Map([[SESSION, { key: SESSION, page, url: page.url, title: "Compose", documentId: "doc-1", revision: 1, viewport: { width: 1280, height: 800 }, logRead: 0, logNoticed: 0 }]]),
 		release: () => undefined,
-		revision: 1,
 		frames: [],
 		queue: Promise.resolve(),
 		inputQueue: Promise.resolve(),
@@ -111,11 +114,7 @@ function adopt(runtime: BrowserRuntime, profile: string, page: SocialPage): stri
 		worker: null,
 		publish: null,
 		secrets: new Set<string>(),
-		logRead: 0,
-		logNoticed: 0,
 		openers: new Map([[SESSION, { caller: "model", session: SESSION }]]),
-		tabOwners: new Map([["tab-1", SESSION]]),
-		tabActive: new Map([[SESSION, "tab-1"]]),
 		takenOver: false,
 		starting: null,
 		agentAt: null,

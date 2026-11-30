@@ -36,9 +36,9 @@ const describeTasks = chromePath === undefined || PYTHON === undefined ? describ
 class RecordingBrowsers extends RuntimeCodeBrowsers {
   readonly asked: boolean[] = [];
 
-  override async setFrozen(browserId: string, tabId: string, frozen: boolean): Promise<void> {
+  override async setFrozen(browserId: string, session: string, tabId: string, frozen: boolean): Promise<void> {
     this.asked.push(frozen);
-    await super.setFrozen(browserId, tabId, frozen);
+    await super.setFrozen(browserId, session, tabId, frozen);
   }
 }
 

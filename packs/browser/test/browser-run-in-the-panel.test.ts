@@ -76,8 +76,8 @@ const ran = async (wired: Wired, who: Who, code: string): Promise<void> => {
   if (answer.isError) throw new Error(`the cell failed: ${textOf(answer)}`);
 };
 
-const tabUrls = async (wired: Wired, browserId: string): Promise<string[]> =>
-  (await wired.runtime.state(browserId)).tabs.map(tab => tab.url).sort();
+const tabUrls = async (wired: Wired, browserId: string, session: string): Promise<string[]> =>
+  (await wired.runtime.state(browserId, undefined, session)).tabs.map(tab => tab.url).sort();
 
 const profileBrowsersOf = async (wired: Wired, session: string): Promise<string[]> =>
   (await wired.runtime.profileList(session)).flatMap(listed => (listed.heldBy === "this chat" && listed.browserId !== undefined ? [listed.browserId] : []));
@@ -93,7 +93,7 @@ describeWithChrome("a cell opens its pages in the browser the person's panel sho
 
     await ran(wired, CHAT_A, `await browser.open({ url: ${q(page)} }); 0`);
 
-    expect(await tabUrls(wired, panel)).toEqual([page]);
+    expect(await tabUrls(wired, panel, "chat-a")).toEqual([page]);
     expect(await throwawaysOf(wired, "chat-a")).toEqual([]);
     expect(await profileBrowsersOf(wired, "chat-a")).toEqual([panel]);
     expect((await chromePidsByThrowaway(wired.rootDir)).size).toBe(0);
@@ -101,7 +101,7 @@ describeWithChrome("a cell opens its pages in the browser the person's panel sho
     expect(browserIdOf(await wired.call("browser_view", {}, CHAT_A))).toBe(panel);
 
     await ran(wired, CHAT_A, `await browser.open({ name: "second", url: ${q(wired.fixture.url("/signup"))} }); 0`);
-    expect(await tabUrls(wired, panel)).toEqual([page, wired.fixture.url("/signup")].sort());
+    expect(await tabUrls(wired, panel, "chat-a")).toEqual([page, wired.fixture.url("/signup")].sort());
     expect(await throwawaysOf(wired, "chat-a")).toEqual([]);
   }, BROWSER_TEST_TIMEOUT_MS);
 
@@ -127,15 +127,15 @@ describeWithChrome("a cell opens its pages in the browser the person's panel sho
     expect(held).toHaveLength(2);
     expect(held).toContain(panel);
     const work = held.find(browserId => browserId !== panel) ?? "";
-    expect(await tabUrls(wired, work)).toEqual([page]);
-    expect(await tabUrls(wired, panel)).not.toContain(page);
+    expect(await tabUrls(wired, work, "chat-a")).toEqual([page]);
+    expect(await tabUrls(wired, panel, "chat-a")).not.toContain(page);
   }, BROWSER_TEST_TIMEOUT_MS);
 
   test("another chat's cell is not given the browser this chat's panel shows: it opens a browser of its own and the panel's tabs stay as they were", async () => {
     const wired = await wire();
     const page = wired.fixture.url("/page2");
     const panel = browserIdOf(await wired.call("browser_open", { profile: "default" }, PERSON_IN_A));
-    const before = await tabUrls(wired, panel);
+    const before = await tabUrls(wired, panel, "chat-a");
 
     await ran(wired, CHAT_B, `await browser.open({ url: ${q(page)} }); 0`);
 
@@ -143,8 +143,8 @@ describeWithChrome("a cell opens its pages in the browser the person's panel sho
     const own = await throwawaysOf(wired, "chat-b");
     expect(own).toHaveLength(1);
     expect(own).not.toContain(panel);
-    expect(await tabUrls(wired, own[0] ?? "")).toEqual([page]);
-    expect(await tabUrls(wired, panel)).toEqual(before);
+    expect(await tabUrls(wired, own[0] ?? "", "chat-b")).toEqual([page]);
+    expect(await tabUrls(wired, panel, "chat-a")).toEqual(before);
   }, BROWSER_TEST_TIMEOUT_MS);
 });
 

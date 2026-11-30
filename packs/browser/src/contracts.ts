@@ -454,17 +454,10 @@ export interface BrowserRuntimePort {
    * folder (`profile_locked`).
    */
   open(options: BrowserOpenOptions, opener?: BrowserOpener, code?: undefined, attach?: undefined, guard?: EffectGuard): Promise<BrowserState>;
-  state(browserId: string, guard?: EffectGuard): Promise<BrowserState>;
-  /** A fresh PNG capture of the active tab, retained for `annotate`. */
-  frame(browserId: string): Promise<BrowserFrame>;
-  /**
-   * The live picture of the active tab, as the View shows it: `onFrame` gets a JPEG whenever the page changes (and one
-   * at once for a page that is not changing), following the active tab, until the returned function is called. Never
-   * queued behind page work. Throws `unknown_browser`.
-   */
-  watchFrames(browserId: string, onFrame: (frame: LiveFrame) => void, size?: "view" | { maxWidth: 480 | 1280 }): () => void;
-  /** The state as `state` answers it, but NOT queued behind page work: the live view keeps reading it while a navigation or action is in flight. */
-  liveState(browserId: string): Promise<BrowserState>;
+  state(browserId: string, guard?: EffectGuard, session?: string): Promise<BrowserState>;
+  frame(browserId: string, session?: string): Promise<BrowserFrame>;
+  watchFrames(browserId: string, session: string | undefined, onFrame: (frame: LiveFrame) => void, size?: "view" | { maxWidth: 480 | 1280 }): () => void;
+  liveState(browserId: string, session: string | undefined): Promise<BrowserState>;
   /**
    * A View joined this browser's live stream. While any View is joined nobody may give the browser up to make room, and it is never
    * idle. Returns what ends the watching (idempotent). Throws `unknown_browser`. A count, never a clock: a slow page is still watched.
@@ -477,10 +470,10 @@ export interface BrowserRuntimePort {
    * while a task owns the page (`task_running`), and a click or key while a publish waits for the Post marks it touched, as `act` does.
    * Not queued behind page work, so it never waits for a navigation.
    */
-  input(browserId: string, events: unknown): Promise<void>;
+  input(browserId: string, session: string | undefined, events: unknown): Promise<void>;
   tab(browserId: string, request: TabRequest, caller?: ToolCaller, session?: string): Promise<BrowserState>;
-  resize(browserId: string, viewport: Viewport, scale?: number): Promise<BrowserState>;
-  snapshot(browserId: string, guard?: EffectGuard): Promise<{ state: BrowserState; text: string }>;
+  resize(browserId: string, viewport: Viewport, scale?: number, session?: string): Promise<BrowserState>;
+  snapshot(browserId: string, guard?: EffectGuard, session?: string): Promise<{ state: BrowserState; text: string }>;
   /** Refused (`publish_pending`) while a publish awaits confirmation, unless `caller` is "app". */
   act(browserId: string, action: BrowserAction, caller?: ToolCaller, session?: string, guard?: EffectGuard): Promise<ActionResult>;
   /**
@@ -490,9 +483,8 @@ export interface BrowserRuntimePort {
   actMany(browserId: string, steps: readonly BatchStep[], caller?: ToolCaller, session?: string, guard?: EffectGuard): Promise<ActManyResult>;
   upload(browserId: string, request: UploadRequest, caller?: ToolCaller, session?: string, guard?: EffectGuard): Promise<ActionResult>;
   /** A picture for a model: webp, at most 1024 CSS px on its longest edge, never retained (so never annotatable). Read like `snapshot`. */
-  shot(browserId: string, request?: ShotRequest, guard?: EffectGuard): Promise<ModelShot>;
-  /** The active tab's log entries since the last call (which marks them read); `[]` when nothing is new. For a model's reads, never the View's. */
-  logs(browserId: string, guard?: EffectGuard): Promise<LogEntry[]>;
+  shot(browserId: string, request?: ShotRequest, guard?: EffectGuard, session?: string): Promise<ModelShot>;
+  logs(browserId: string, guard?: EffectGuard, session?: string): Promise<LogEntry[]>;
   /**
    * Remember `browserId` as the browser `session` — the id the HOST stamped on a call, never one a caller passed — has
    * open in its View: what the human opened or is viewing. Forgotten when that browser closes.
@@ -505,9 +497,8 @@ export interface BrowserRuntimePort {
   /** A still only for a throwaway owned source, rate-limited by the runtime. */
   previewStill(session: string, browserId: string): Promise<string | undefined>;
   /** Serialized and refused (`task_running`, `publish_pending`) like `act`; nothing is changed on the page. `timeout` is a result, not an error. */
-  wait(browserId: string, request: WaitRequest, caller?: ToolCaller): Promise<WaitResult>;
-  /** Read-only: a fixed page script measures the first match of `selector` (`@<ref> ` prefix reaches an iframe). Nothing the caller wrote runs in the page. */
-  inspect(browserId: string, selector: string, guard?: EffectGuard): Promise<InspectResult>;
+  wait(browserId: string, request: WaitRequest, caller?: ToolCaller, session?: string): Promise<WaitResult>;
+  inspect(browserId: string, selector: string, guard?: EffectGuard, session?: string): Promise<InspectResult>;
   runTask(browserId: string, request: TaskRequest, onStep?: (step: TaskStep, run: TaskRun) => void): Promise<TaskRun>;
   cancelTask(browserId: string, guard?: EffectGuard): Promise<TaskRun>;
   /**
@@ -515,7 +506,7 @@ export interface BrowserRuntimePort {
    * under each region. Refused (`stale_frame`) once the page has moved on from the frame, (`unknown_frame`) for a frame
    * no longer retained. Read-only; the picture is the caller's.
    */
-  annotate(browserId: string, frameId: string, regions: readonly BrowserRegion[]): Promise<BrowserAnnotationContext>;
+  annotate(browserId: string, frameId: string, regions: readonly BrowserRegion[], session?: string): Promise<BrowserAnnotationContext>;
   /** Stores the detail document the shared annotation kit assembles for what the human marked in `browserId`, and answers the absolute path the agent reads it at. A throwaway browser's document is deleted with it. */
   saveAnnotationDetail(browserId: string, json: string): string;
   /** Every on-disk profile's persisted sign-in observations (connection.ts). */
@@ -543,7 +534,7 @@ export interface BrowserRuntimePort {
    * would navigate away from, or steal, the page being confirmed). Not queued behind page work: it takes effect at once, even
    * between two steps of an agent's batch. Answers the state after it.
    */
-  control(browserId: string, mode: ControlMode, caller?: ToolCaller): Promise<BrowserState>;
+  control(browserId: string, mode: ControlMode, caller?: ToolCaller, session?: string): Promise<BrowserState>;
   /**
    * The person in the View leaves `browserId` for another profile. Only `caller` "app" may (`human_only`). The wheel goes back to the
    * agent at once if they held it. The browser is closed (by the runtime's own close for a browser nobody holds: its chat is told why)
@@ -556,7 +547,7 @@ export interface BrowserRuntimePort {
   waitTask(browserId: string, ms: number): Promise<TaskRun>;
   startTask(browserId: string, request: TaskRequest, caller?: ToolCaller, session?: string, guard?: EffectGuard, workerGuard?: EffectGuard): Promise<TaskRun>;
   /** `check`: signed in? `post`: fill, verify and park for a confirm. Never submits. `preset` labels the record with the preset the recipe was resolved from. */
-  publish(browserId: string, recipe: PublishRecipe, mode: PublishMode, caller?: ToolCaller, preset?: PresetRef, guard?: EffectGuard): Promise<PublishCheck | PublishRecord>;
+  publish(browserId: string, recipe: PublishRecipe, mode: PublishMode, caller?: ToolCaller, preset?: PresetRef, guard?: EffectGuard, session?: string): Promise<PublishCheck | PublishRecord>;
   /** The Post (the model's confirm or the View's button): re-verify, click submit exactly once, read the receipt from the page. */
   confirmPublish(browserId: string, publishId: string, caller?: ToolCaller, guard?: EffectGuard): Promise<PublishRecord>;
   cancelPublish(browserId: string, publishId: string, guard?: EffectGuard): Promise<PublishRecord>;

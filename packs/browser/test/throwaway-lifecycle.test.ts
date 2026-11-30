@@ -359,7 +359,7 @@ describeWithChrome("what a full pool never gives up", () => {
 			for (let n = 1; n <= 4; n += 1) {
 				const browser = await openThrowaway(runtime, rootDir, `s${n}`);
 				four.push(browser);
-				const { origin, token } = await channel.mint(browser.browserId);
+				const { origin, token } = await channel.mint(browser.browserId, undefined);
 				const abort = new AbortController();
 				streams.push(abort);
 				aborts.push(abort);

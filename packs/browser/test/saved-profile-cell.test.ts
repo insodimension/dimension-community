@@ -336,16 +336,16 @@ describeWithChrome("a tab name stays on the browser it was opened on", () => {
     await valueOf(host, "chat-1", `${openTab(site, "/page2")}; ${openTab(site, "/signup", "keep")}; 0`);
     const throwaway = await throwawaysOf(runtime, "chat-1");
     expect(throwaway).toHaveLength(1);
-    const driver = runtime.codeSeam().browsersOf("chat-1")[0]?.driver;
-    if (driver === undefined) throw new Error("the throwaway has no engine driver");
-    const pages = await driver.tabs();
+    const chat = runtime.codeSeam().browsersOf("chat-1")[0]?.driver.seat("chat-1");
+    if (chat === undefined) throw new Error("the throwaway has no engine driver");
+    const pages = await chat.tabs();
     const mainPage = pages.find(page => page.url === site.url("/page2"));
     expect(pages.map(page => page.url).sort()).toEqual([site.url("/page2"), site.url("/signup")].sort());
     if (mainPage === undefined) throw new Error("the throwaway has no page for tab main");
 
-    await driver.closeTab(mainPage.tabId);
+    await chat.closeTab(mainPage.tabId);
 
-    expect((await driver.tabs()).map(page => page.url)).toEqual([site.url("/signup")]);
+    expect((await chat.tabs()).map(page => page.url)).toEqual([site.url("/signup")]);
     const text = await textOfCell(host, "chat-1", openTab(site, "/set-cookie", "main", "work"));
 
     expect(text).toStartWith('Opened tab "main"');

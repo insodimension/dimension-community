@@ -536,22 +536,23 @@ describe("freezing", () => {
   /** A seam whose one browser is `kind`, and every freeze its driver was asked for. */
   function portOver(kind: BrowserKind): { port: RuntimeCodeBrowsers; frozen: string[] } {
     const frozen: string[] = [];
-    const entry = { browserId: "b", code: { idleMs: 1, persist: false, kind }, driver: { setFrozen: async (tabId: string, on: boolean): Promise<void> => void frozen.push(`${tabId}:${on}`) } };
+    const seat = { setFrozen: async (tabId: string, on: boolean): Promise<void> => void frozen.push(`${tabId}:${on}`) };
+    const entry = { browserId: "b", code: { idleMs: 1, persist: false, kind }, driver: { seat: (key: string) => key === "s1" ? seat : undefined } };
     return { port: new RuntimeCodeBrowsers({ require: () => entry } as unknown as CodeSeam, {}), frozen };
   }
 
   test("the pages of a browser the pack only attached to are never frozen: they are the person's", async () => {
     for (const kind of [{ kind: "connected", cdpUrl: "http://x" }, { kind: "relay", cdpUrl: "http://x" }, { kind: "spawned", path: "/x" }] satisfies BrowserKind[]) {
       const { port, frozen } = portOver(kind);
-      await port.setFrozen("b", "tab", true);
+      await port.setFrozen("b", "s1", "tab", true);
       expect(frozen).toEqual([]);
     }
   });
 
   test("a Chromium of the pack's is frozen and thawed as asked", async () => {
     const { port, frozen } = portOver({ kind: "headless", headless: true });
-    await port.setFrozen("b", "tab", true);
-    await port.setFrozen("b", "tab", false);
+    await port.setFrozen("b", "s1", "tab", true);
+    await port.setFrozen("b", "s1", "tab", false);
     expect(frozen).toEqual(["tab:true", "tab:false"]);
   });
 });

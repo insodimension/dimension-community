@@ -376,7 +376,7 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
   };
   const showHeld = async (browserId: string, url: string | undefined, opener: BrowserOpener, extra: CallExtra): Promise<BrowserState> => {
     await access(extra, browserId);
-    const state = await runtime.state(browserId, accessGuard(extra, browserId));
+    const state = await runtime.state(browserId, accessGuard(extra, browserId), sessionOf(extra));
     return url === undefined ? state : await navigateOpened(state, url, opener, extra);
   };
   // Opening never mounts the View: the host mounts it from a tool's STATIC `_meta.ui`, so a headless browser is
@@ -409,7 +409,7 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
     if (browserId !== undefined) await access(extra, browserId);
     const shownId = browserId === undefined && profile === undefined && engine === undefined ? heldId(extra) : undefined;
     const opener = openerOf(extra, "browser_view");
-    const state = browserId !== undefined ? await runtime.state(browserId, accessGuard(extra, browserId)) : shownId !== undefined ? await showHeld(shownId, url, opener, extra) : await openAt(profile, engine, url, opener, extra);
+    const state = browserId !== undefined ? await runtime.state(browserId, accessGuard(extra, browserId), sessionOf(extra)) : shownId !== undefined ? await showHeld(shownId, url, opener, extra) : await openAt(profile, engine, url, opener, extra);
     assertAccess(extra, state.browserId);
     // The View is mounted on this browser now, for whoever is in this session.
     showing(extra, state.browserId);
@@ -423,13 +423,13 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
     const caller = callerOf(extra);
     const id = browserId ?? held(extra);
     await access(extra, id);
-    const state = stateFor(caller, await runtime.state(id, accessGuard(extra, id)));
+    const state = stateFor(caller, await runtime.state(id, accessGuard(extra, id), sessionOf(extra)));
     assertAccess(extra, id);
     if (caller === "app") {
       showing(extra, id);
       return state;
     }
-    const logs = await runtime.logs(id, accessGuard(extra, id));
+    const logs = await runtime.logs(id, accessGuard(extra, id), sessionOf(extra));
     await access(extra, id);
     assertAccess(extra, id);
     return logs.length === 0 ? state : { ...state, logs };
@@ -441,7 +441,7 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
   // The text opens with the page's own `# title` and url lines, so the state is not repeated.
   }, ({ browserId }, extra) => respond(extra, async () => {
     await access(extra, browserId);
-    const snapshot = await runtime.snapshot(browserId, accessGuard(extra, browserId));
+    const snapshot = await runtime.snapshot(browserId, accessGuard(extra, browserId), sessionOf(extra));
     await access(extra, browserId);
     assertAccess(extra, browserId);
     return { text: snapshot.text, structured: snapshot };
@@ -452,7 +452,7 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
     _meta: stepMeta,
   }, ({ browserId, selector }, extra) => respond(extra, async () => {
     await access(extra, browserId);
-    const inspection = await runtime.inspect(browserId, selector, accessGuard(extra, browserId));
+    const inspection = await runtime.inspect(browserId, selector, accessGuard(extra, browserId), sessionOf(extra));
     await access(extra, browserId);
     assertAccess(extra, browserId);
     return { text: JSON.stringify(inspection), structured: inspection };
@@ -469,7 +469,7 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
   }, async ({ browserId, fullPage, selector, scale }, extra) => {
     try {
       await access(extra, browserId);
-      const shot = await runtime.shot(browserId, { ...(fullPage ? { fullPage } : {}), ...(selector === undefined ? {} : { selector }), ...(scale === undefined ? {} : { scale }) }, accessGuard(extra, browserId));
+      const shot = await runtime.shot(browserId, { ...(fullPage ? { fullPage } : {}), ...(selector === undefined ? {} : { selector }), ...(scale === undefined ? {} : { scale }) }, accessGuard(extra, browserId), sessionOf(extra));
       await access(extra, browserId);
       assertAccess(extra, browserId);
       return { content: [{ type: "image" as const, mimeType: shot.mimeType, data: shot.data }, { type: "text" as const, text: JSON.stringify({ url: shot.url, width: shot.width, height: shot.height, scale: shot.scale }) }] };
@@ -617,10 +617,10 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
     const resolved = preset !== undefined && recipe === undefined ? resolvePreset(presets, preset)
       : recipe !== undefined && preset === undefined ? { recipe, preset: undefined }
       : fail("bad_publish", "pass exactly one of preset or recipe");
-    const outcome = await runtime.publish(browserId, resolved.recipe, mode, callerOf(extra), resolved.preset, accessGuard(extra, browserId));
+    const outcome = await runtime.publish(browserId, resolved.recipe, mode, callerOf(extra), resolved.preset, accessGuard(extra, browserId), sessionOf(extra));
     // Posting mounts the View on this browser.
     showing(extra, browserId);
-    const state = await runtime.state(browserId, accessGuard(extra, browserId));
+    const state = await runtime.state(browserId, accessGuard(extra, browserId), sessionOf(extra));
     await access(extra, browserId);
     assertAccess(extra, browserId);
     return { ...outcome, state: stateFor(callerOf(extra), state) };
@@ -651,7 +651,7 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
     description: "Where the View reads this browser's live pictures and state, and sends the human's mouse and keys: { origin, token } of the pack's loopback listener (GET {origin}/s/{token}, POST {origin}/i/{token}). One token per View, for this browser only; it stops working when the browser closes or the View has been gone a while. Called when the View binds a browser or must reconnect, never per picture.",
     inputSchema: { browserId: capability }, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }, _meta: APP_ONLY,
   }, ({ browserId }, extra) => result(async () => {
-    const granted = await live.mint(browserId);
+    const granted = await live.mint(browserId, sessionOf(extra));
     // The View asking for a stream is proof of which browser the human is looking at, even after a reload of the app.
     showing(extra, browserId);
     return granted;
@@ -667,7 +667,7 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
     const access = runtime.previewAccess(session, browserId);
     if (!access.ok) return { content: [], structuredContent: access };
     try {
-      const grant = await live.mintCard(browserId, width);
+      const grant = await live.mintCard(browserId, sessionOf(extra), width);
       const value = "code" in grant ? { ok: false, code: grant.code } : { ok: true, url: `${grant.origin}/p/${grant.token}` };
       return { content: [], structuredContent: value };
     } catch (error) {
@@ -678,14 +678,14 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
   registerAppTool(server, "browser_frame", {
     description: "A fresh full-quality PNG capture of the active tab, retained for browser_annotate (its frameId is what annotation names). The live picture is not read here: it rides the stream (browser_stream).",
     inputSchema: { browserId: capability }, annotations: READ_ONLY, _meta: APP_ONLY,
-  }, ({ browserId }) => result(() => runtime.frame(browserId)));
+  }, ({ browserId }, extra) => result(() => runtime.frame(browserId, sessionOf(extra))));
   registerAppTool(server, "browser_annotate", {
     description: "The page under the regions the human marked on a retained png frame: address, title, where it is scrolled, and the elements under each region (a password field is named, never read). No pixels: the picture is the View's own frame and the shared annotation kit paints the marks on it. Does not send anything to an agent; the View explicitly updates its model context afterward.",
     inputSchema: {
       browserId: capability, frameId: capability,
       regions: z.array(z.object({ x: coordinate, y: coordinate, width: z.number().positive().max(4096), height: z.number().positive().max(4096) }).strict()).min(1).max(MAX_ANNOTATION_REGIONS),
     }, annotations: READ_ONLY, _meta: APP_ONLY,
-  }, ({ browserId, frameId, regions }) => result(() => runtime.annotate(browserId, frameId, regions)));
+  }, ({ browserId, frameId, regions }, extra) => result(() => runtime.annotate(browserId, frameId, regions, sessionOf(extra))));
   registerAppTool(server, "browser_annotation_file", {
     description: "Keep the annotation kit's detail document (every mark with the elements under it) in a file of this plugin's own folder and answer the absolute path the agent reads it at. Accepts only that document; keeps the newest few. A Private (throwaway) browser's file is deleted when that browser closes.",
     inputSchema: { browserId: capability, json: z.string().max(MAX_DETAIL_BYTES) },
@@ -695,7 +695,7 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
     description: "Fit the page to the View: set every tab's viewport to the page area's CSS size (bounded 320-2560 × 240-2000) at the View's pixel ratio (1-2) so the live view is crisp. The View calls this on resize, debounced.",
     inputSchema: { browserId: capability, width: z.number().int().min(1).max(8192), height: z.number().int().min(1).max(8192), scale: z.number().min(1).max(4).optional() },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }, _meta: APP_ONLY,
-  }, ({ browserId, width, height, scale }) => result(() => runtime.resize(browserId, { width, height }, scale)));
+  }, ({ browserId, width, height, scale }, extra) => result(() => runtime.resize(browserId, { width, height }, scale, sessionOf(extra))));
   // Read-only and offered to every space (like browser_state): an agent that is told "use my work profile" can find it.
   // The View reads the same tool as the human (`caller: "app"`) and gets the same list as structured content.
   server.registerTool("browser_profiles", {
@@ -720,7 +720,7 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
     description: "The person in the View takes this browser over (mode take: an agent's page actions on it are refused as human_driving until handed back; reads still work) or hands it back (mode return). Refused while " + (jev ? "a task runs or " : "") + "a post awaits confirmation. Answers the state.",
     inputSchema: { browserId: capability, mode: z.enum(CONTROL_MODES) },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }, _meta: APP_ONLY,
-  }, ({ browserId, mode }, extra) => result(async () => stateFor(callerOf(extra), await runtime.control(browserId, mode, callerOf(extra)))));
+  }, ({ browserId, mode }, extra) => result(async () => stateFor(callerOf(extra), await runtime.control(browserId, mode, callerOf(extra), sessionOf(extra)))));
   // The View's switch to another profile: closes the browser it leaves unless something depends on it, and gives the wheel back. App-only; the runtime refuses any other caller itself.
   registerAppTool(server, "browser_leave", {
     title: "Leave Browser",

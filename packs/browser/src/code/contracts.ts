@@ -194,11 +194,10 @@ export interface CodeBrowserPort {
    * (`app.target`), as it is, and navigates it when `url` is given. A cmux browser opens a split at `url`, or attaches to the surface the request named.
    */
   openTab(browserId: string, o: { session: string; url?: string; waitUntil?: WaitUntil; dialogs?: "accept" | "dismiss"; timeoutMs: number; target?: string }, signal: AbortSignal): Promise<TabRef>;
-  /** app.target */
-  findTab(browserId: string, match: string): Promise<TabRef | undefined>;
-  tabs(browserId: string): Promise<TabRef[]>;
-  closeTab(browserId: string, tabId: string): Promise<void>;
-  setFrozen(browserId: string, tabId: string, frozen: boolean): Promise<void>;
+  findTab(browserId: string, session: string, match: string): Promise<TabRef | undefined>;
+  tabs(browserId: string, session: string): Promise<TabRef[]>;
+  closeTab(browserId: string, session: string, tabId: string): Promise<void>;
+  setFrozen(browserId: string, session: string, tabId: string, frozen: boolean): Promise<void>;
   /** Counts as a call in flight; throws human_driving, publish_pending, task_running. */
   holdWork(browserId: string): () => void;
   /** Lets go of one hold (`o.by`); with several chats on a saved-profile browser it stays until the last is done. */
@@ -207,11 +206,11 @@ export interface CodeBrowserPort {
   onEnd(l: (browserId: string, why: "closed" | "retired" | "taken-over", reason?: string) => void): () => void;
   // ---- ADDED by L2 (the host needs them on reuse, on a View mounting, and for the freeze clock).
   /** Navigates a tab the session already holds (`browser.open({ name, url })` on a name that exists). A page that has not loaded in `timeoutMs` (or when `signal` aborts) is stopped and the call rejects. */
-  navigateTab(browserId: string, tabId: string, o: { url: string; waitUntil?: WaitUntil; timeoutMs: number }, signal: AbortSignal): Promise<TabRef>;
+  navigateTab(browserId: string, session: string, tabId: string, o: { url: string; waitUntil?: WaitUntil; timeoutMs: number }, signal: AbortSignal): Promise<TabRef>;
   /** How the tab answers its dialogs; `undefined` restores the engine's default. The engine is the only CDP client that answers (doc 77 §7.4.3 rule 7). */
-  setDialogPolicy(browserId: string, tabId: string, policy: "accept" | "dismiss" | undefined): void;
-  /** The page size and pixel ratio of every tab. A View mounted on the browser decides its own size, and this is the cell's ask. */
-  resize(browserId: string, viewport: { width: number; height: number; scale?: number }): Promise<void>;
+  setDialogPolicy(browserId: string, session: string, tabId: string, policy: "accept" | "dismiss" | undefined): void;
+  /** The page size and pixel ratio of the session's own tabs. A View mounted on the browser decides its own size, and this is the cell's ask. */
+  resize(browserId: string, session: string, viewport: { width: number; height: number; scale?: number }): Promise<void>;
   /** `persist: true` exempts the browser from idle close and from being closed to make room. */
   setPersist(browserId: string, persist: boolean): void;
   /** What the freeze clock reads; undefined once the browser is gone. `idleMs`: since any call reached it, the View's included. `working`: a call is queued or running, or a task agent is driving the browser (a task's steps do not touch `idleMs`). */
@@ -219,7 +218,6 @@ export interface CodeBrowserPort {
   /** The browser the session already holds (one a cell made, or the person opened in the View), without making one: what `browser.tabs()` and `browser.active()` read. */
   existing(session: string): { browserId: string; wsEndpoint: string; kind: BrowserKind } | undefined;
   standing(session: string, browserId: string): BrowserStanding | undefined;
-  ownedByAnotherChat(browserId: string, tabId: string, session: string): boolean;
   /** A View joined the browser's live stream, or a task agent began driving it: a frozen tab draws nothing and answers no timer, so the host thaws before either looks. */
   onViewed(l: (browserId: string) => void): () => void;
   /** The host is shutting down: let go of what the port holds that the runtime does not (the splits of a cmux browser). The runtime closes its own browsers. */

@@ -589,7 +589,7 @@ export class CodeSession {
     }
     const acquired = await this.#acquire(kind, request, deadline, run);
     const { record } = acquired;
-    if (!acquired.created && request.viewport !== undefined) await browsers.resize(record.browserId, request.viewport);
+    if (!acquired.created && request.viewport !== undefined) await browsers.resize(record.browserId, this.#d.session, request.viewport);
     let ref: TabRef;
     try {
       ref = await browsers.openTab(record.browserId, {
@@ -619,11 +619,11 @@ export class CodeSession {
       return undefined;
     }
     if (request.persist !== undefined) browsers.setPersist(existing.browserId, request.persist);
-    if (request.dialogs !== undefined) browsers.setDialogPolicy(existing.browserId, existing.handle.tabId, request.dialogs);
-    if (request.viewport !== undefined) await browsers.resize(existing.browserId, request.viewport);
+    if (request.dialogs !== undefined) browsers.setDialogPolicy(existing.browserId, this.#d.session, existing.handle.tabId, request.dialogs);
+    if (request.viewport !== undefined) await browsers.resize(existing.browserId, this.#d.session, request.viewport);
     const ref = request.url === undefined
       ? alive
-      : await browsers.navigateTab(existing.browserId, existing.handle.tabId, { url: request.url, ...(request.wait_until === undefined ? {} : { waitUntil: request.wait_until }), timeoutMs }, deadline);
+      : await browsers.navigateTab(existing.browserId, this.#d.session, existing.handle.tabId, { url: request.url, ...(request.wait_until === undefined ? {} : { waitUntil: request.wait_until }), timeoutMs }, deadline);
     const handle: TabHandle = { ...existing.handle, ...ref, created: existing.handle.created };
     this.#tabs.set(existing.name, { ...existing, handle });
     return this.#opened("Reused", existing.name, this.#browsers.get(existing.browserId) ?? existing, ref, handle, request);
@@ -632,7 +632,7 @@ export class CodeSession {
   /** The page a named tab was opened on, or undefined when the page (or its browser) is gone. */
   async #aliveTab(tab: NamedTab): Promise<TabRef | undefined> {
     try {
-      return (await this.#d.browsers.tabs(tab.browserId)).find(ref => ref.tabId === tab.handle.tabId);
+      return (await this.#d.browsers.tabs(tab.browserId, this.#d.session)).find(ref => ref.tabId === tab.handle.tabId);
     } catch {
       return undefined;
     }
@@ -718,7 +718,7 @@ export class CodeSession {
     const tab = this.#tabs.get(name);
     if (tab === undefined) return;
     this.#forgetTab(name);
-    await this.#d.browsers.closeTab(tab.browserId, tab.handle.tabId).catch(() => undefined);
+    await this.#d.browsers.closeTab(tab.browserId, this.#d.session, tab.handle.tabId).catch(() => undefined);
     const record = this.#browsers.get(tab.browserId);
     if (record === undefined || [...this.#tabs.values()].some(other => other.browserId === record.browserId)) return;
     await this.#dropBrowser(record, kill && record.createdByCode);
@@ -762,8 +762,7 @@ export class CodeSession {
     const value: CodeTabInfo[] = [];
     for (const record of this.#known()) {
       this.#holdFor(run, record.browserId);
-      for (const ref of await this.#d.browsers.tabs(record.browserId)) {
-        if (this.#d.browsers.ownedByAnotherChat(record.browserId, ref.tabId, this.#d.session)) continue;
+      for (const ref of await this.#d.browsers.tabs(record.browserId, this.#d.session)) {
         const named = [...this.#tabs.values()].find(tab => tab.browserId === record.browserId && tab.handle.tabId === ref.tabId);
         value.push({ ...(named === undefined ? {} : { name: named.name }), id: ref.tabId, url: ref.url, title: ref.title, active: ref.active });
       }
@@ -771,17 +770,13 @@ export class CodeSession {
     return { text: "", details: { action: "tabs", name: DEFAULT_TAB_NAME, value } };
   }
 
-  /** `browser.active()`: the tab the person is looking at, adopted like an `open` under its own name or one made up from its id. */
+  /** `browser.active()`: the tab the person is looking at in this session, adopted like an `open` under its own name or one made up from its id. */
   async #activeTab(run: Run): Promise<HostReply> {
-    let heldByAnotherChat = false;
-    for (const record of this.#known()) {
+    const known = this.#known();
+    for (const record of known) {
       this.#holdFor(run, record.browserId);
-      const current = (await this.#d.browsers.tabs(record.browserId)).find(ref => ref.active);
+      const current = (await this.#d.browsers.tabs(record.browserId, this.#d.session)).find(ref => ref.active);
       if (current === undefined) continue;
-      if (this.#d.browsers.ownedByAnotherChat(record.browserId, current.tabId, this.#d.session)) {
-        heldByAnotherChat = true;
-        continue;
-      }
       const named = [...this.#tabs.values()].find(tab => tab.browserId === record.browserId && tab.handle.tabId === current.tabId);
       const name = named?.name ?? `tab-${current.tabId.slice(0, 6)}`;
       const handle = this.#handleFor(current, record, { created: named?.handle.created ?? false });
@@ -789,8 +784,8 @@ export class CodeSession {
       this.#tabs.set(name, { name, browserId: record.browserId, kind: record.kind, handle });
       return { text: "", details: { action: "active", name, url: current.url }, attach: handle };
     }
-    if (heldByAnotherChat) throw new ToolError("The page in view belongs to another chat, and each chat works only on its own tabs. Open a tab of your own with browser.open().");
-    throw new ToolError("No browser is open in this session. Open one with browser.open() first.");
+    if (known.length === 0) throw new ToolError("No browser is open in this session. Open one with browser.open() first.");
+    throw new ToolError("This session has no tab of its own in the browser it holds; each chat works only on its own tabs. Open one with browser.open().");
   }
 
   // -----------------------------------------------------------------------
@@ -856,7 +851,7 @@ export class CodeSession {
         const [browserId, tabId] = key.split("\u0000") as [string, string];
         if (only !== undefined && browserId !== only) continue;
         this.#frozen.delete(key);
-        await this.#d.browsers.setFrozen(browserId, tabId, false).catch(() => undefined);
+        await this.#d.browsers.setFrozen(browserId, this.#d.session, tabId, false).catch(() => undefined);
       }
     });
     this.#sweeping = work.catch(() => undefined);
@@ -883,7 +878,7 @@ export class CodeSession {
         }
         for (const tab of [...this.#tabs.values()]) {
           if (tab.browserId !== record.browserId || this.#frozen.has(tabKey(tab.browserId, tab.handle.tabId))) continue;
-          await this.#d.browsers.setFrozen(tab.browserId, tab.handle.tabId, true).then(() => this.#frozen.add(tabKey(tab.browserId, tab.handle.tabId)), () => undefined);
+          await this.#d.browsers.setFrozen(tab.browserId, this.#d.session, tab.handle.tabId, true).then(() => this.#frozen.add(tabKey(tab.browserId, tab.handle.tabId)), () => undefined);
         }
       }
       if (Number.isFinite(nextIn) && this.#active === undefined) this.#armFreeze(nextIn);

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { z } from "zod";
+import type { BrowserRuntime } from "../src/runtime";
 import { createBrowserServer } from "../src/server";
 import {
 	BROWSER_TEST_TIMEOUT_MS,
@@ -69,6 +70,7 @@ const stateTab = (state: VState, tabId: string): { id: string; title: string; ur
 interface Rig {
 	call(name: string, args: Record<string, unknown>, who?: Who): Promise<ToolResult>;
 	fixture: Fixture;
+	runtime: BrowserRuntime;
 }
 
 async function rig(): Promise<Rig> {
@@ -90,7 +92,7 @@ async function rig(): Promise<Rig> {
 				? {}
 				: { _meta: { [CALLER]: who.caller, ...(who.session === undefined ? {} : { [SESSION]: { sessionId: who.session } }) } }),
 		})) as ToolResult;
-	return { call, fixture: startFixture() };
+	return { call, fixture: startFixture(), runtime };
 }
 
 const acting = async (r: Rig, who: Who, browserId: string, actions: Array<Record<string, unknown>>): Promise<void> => {
@@ -132,9 +134,9 @@ describeWithChrome("per-tab ownership between two chats sharing one saved-profil
 			await joinShared(r, browserId);
 			await acting(r, CHAT_B, browserId, [{ kind: "tab", op: "new" }]);
 			const held = stateOf(await r.call("browser_state", { browserId }, CHAT_B));
-			expect(held.tabs).toHaveLength(2);
-			const tabB = held.tabs.map((tab) => tab.id).find((id) => id !== tabA.id);
-			if (tabB === undefined) throw new Error("the second tab is missing from state.tabs");
+			expect(held.tabs).toHaveLength(1);
+			const tabB = held.tabs[0]?.id;
+			if (tabB === undefined || tabB === tabA.id) throw new Error("chat B's own tab is missing from state.tabs");
 			expect(held.activeTabId).toBe(tabB);
 
 			const refused = refusal(await r.call("browser_act", { browserId, actions: [{ kind: "tab", op: "activate", tabId: tabA.id }] }, CHAT_B));
@@ -215,31 +217,65 @@ describeWithChrome("per-tab ownership between two chats sharing one saved-profil
 
 			await acting(r, CHAT_A, browserId, [{ kind: "navigate", url: urlA2 }]);
 			const after = stateOf(await r.call("browser_state", { browserId }, CHAT_A));
+			expect(after.activeTabId).toBe(tabA.id);
 			expect(stateTab(after, tabA.id).url).toBe(urlA2);
-			expect(stateTab(after, tabB).url).toBe(urlB2);
+			const asB = stateOf(await r.call("browser_state", { browserId }, CHAT_B));
+			expect(stateTab(asB, tabB).url).toBe(urlB2);
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);
 
 	test(
-		"the person's View still drives any tab in the browser",
+		"each chat's View lists and focuses only that chat's tabs, whatever the other chat opens",
 		async () => {
 			const r = await rig();
-			const { browserId, tabA } = await openShared(r, r.fixture.url("/page2"));
+			const urlA = r.fixture.url("/page2");
+			const urlB = r.fixture.url("/opener");
+			const { browserId, tabA } = await openShared(r, urlA);
 			await joinShared(r, browserId);
-			await acting(r, CHAT_B, browserId, [{ kind: "tab", op: "new", url: r.fixture.url("/opener") }]);
-			const tabB = await ownTab(r, CHAT_B, browserId, tabA.id, r.fixture.url("/opener"));
+			await acting(r, CHAT_B, browserId, [{ kind: "tab", op: "new", url: urlB }]);
+			const tabB = await ownTab(r, CHAT_B, browserId, tabA.id, urlB);
 
-			const activated = await r.call("browser_act", { browserId, actions: [{ kind: "tab", op: "activate", tabId: tabB }] }, PERSON_IN_A);
-			expect(activated.isError).toBeFalsy();
-			const driven = stateOf(await r.call("browser_state", { browserId }, PERSON_IN_A));
-			expect(driven.activeTabId).toBe(tabB);
+			const viewA = stateOf(await r.call("browser_state", { browserId }, PERSON_IN_A));
+			expect(viewA.tabs.map((tab) => tab.id)).toEqual([tabA.id]);
+			expect(viewA.activeTabId).toBe(tabA.id);
+			expect(viewA.url).toBe(urlA);
+			const liveA = await r.runtime.liveState(browserId, CHAT_A.session);
+			expect(liveA.activeTabId).toBe(tabA.id);
+			expect(liveA.tabs.map((tab) => tab.id)).not.toContain(tabB);
 
-			const closed = await r.call("browser_act", { browserId, actions: [{ kind: "tab", op: "close", tabId: tabB }] }, PERSON_IN_A);
-			expect(closed.isError).toBeFalsy();
-			const after = stateOf(await r.call("browser_state", { browserId }, PERSON_IN_A));
-			expect(after.tabs.map((tab) => tab.id)).not.toContain(tabB);
-			expect(after.activeTabId).toBe(tabA.id);
+			const refused = refusal(await r.call("browser_act", { browserId, actions: [{ kind: "tab", op: "activate", tabId: tabB }] }, PERSON_IN_A));
+			expect(refused).toContain("not_your_tab");
+			expect((await r.runtime.liveState(browserId, CHAT_B.session)).activeTabId).toBe(tabB);
+		},
+		BROWSER_TEST_TIMEOUT_MS,
+	);
+
+	test(
+		"one chat's page size is its own: resizing chat B's View leaves chat A's page as it was",
+		async () => {
+			const r = await rig();
+			const { browserId } = await openShared(r, r.fixture.url("/page2"));
+			await joinShared(r, browserId, { url: r.fixture.url("/opener") });
+			const before = stateOf(await r.call("browser_state", { browserId }, CHAT_A)).viewport;
+			await r.runtime.resize(browserId, { width: 640, height: 480 }, 1, CHAT_B.session);
+			expect(stateOf(await r.call("browser_state", { browserId }, CHAT_B)).viewport).toEqual({ width: 640, height: 480 });
+			expect(stateOf(await r.call("browser_state", { browserId }, CHAT_A)).viewport).toEqual(before);
+		},
+		BROWSER_TEST_TIMEOUT_MS,
+	);
+
+	test(
+		"a chat that leaves closes its own tabs and nobody else's; the browser stays open for the other chat",
+		async () => {
+			const r = await rig();
+			const urlA = r.fixture.url("/page2");
+			const { browserId, tabA } = await openShared(r, urlA);
+			await joinShared(r, browserId, { url: r.fixture.url("/opener") });
+			await r.runtime.endProfileSession("chat-b");
+			const after = stateOf(await r.call("browser_state", { browserId }, CHAT_A));
+			expect(after.tabs.map((tab) => tab.id)).toEqual([tabA.id]);
+			expect(stateTab(after, tabA.id).url).toBe(urlA);
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);

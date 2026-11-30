@@ -27,7 +27,7 @@ import { originOf } from "./address.js";
 import { accountFromText } from "./connection.js";
 import type { EffectGuard, PublishCheck, PublishField, PublishMode, PublishRecipe, PublishRecord, PublishStatus } from "./contracts.js";
 import { PUBLISH_MODES } from "./contracts.js";
-import type { EngineDriver } from "./engines/types.js";
+import type { EngineSeat } from "./engines/types.js";
 import { ActionNotDispatched, fail } from "./store.js";
 
 const MAX_FIELDS = 8;
@@ -62,6 +62,7 @@ export interface Recipe extends PublishRecipe {
 /** A parked publish: the record the View shows, and the recipe confirm needs (never shown). */
 export interface Publication {
 	record: PublishRecord;
+	seat: string;
 	recipe: Recipe;
 	/** Set once confirm starts: expiry never overtakes a submit already under way. */
 	confirming: boolean;
@@ -213,7 +214,7 @@ function selector(value: unknown, name: string): string {
  * recipe's origin. `check` stops there; `post` fills and verifies every field
  * and returns the parked publication. A signed-out profile types nothing.
  */
-export async function prepare(driver: EngineDriver, profile: string, recipe: Recipe, mode: PublishMode, guard?: EffectGuard): Promise<PublishCheck | Publication> {
+export async function prepare(driver: EngineSeat, profile: string, recipe: Recipe, mode: PublishMode, guard?: EffectGuard): Promise<PublishCheck | Publication> {
 	if (guard !== undefined) await guard();
 	guard?.assertCurrent();
 	try {
@@ -288,6 +289,7 @@ export async function prepare(driver: EngineDriver, profile: string, recipe: Rec
 			expiresAt: new Date(now + PUBLISH_PENDING_MS).toISOString(),
 		},
 		recipe,
+		seat: driver.key,
 		confirming: false,
 		touchedWhilePending: false,
 		sharedPage: false,
@@ -315,7 +317,7 @@ export function requirePending(publication: Publication | null, publishId: strin
  * Re-verify, click submit exactly once, read the receipt. Always settles the
  * publication; never throws for a page outcome.
  */
-export async function confirm(driver: EngineDriver, publication: Publication, guard?: EffectGuard): Promise<void> {
+export async function confirm(driver: EngineSeat, publication: Publication, guard?: EffectGuard): Promise<void> {
 	publication.confirming = true;
 	const { recipe } = publication;
 	let submitDispatched = false;
@@ -364,7 +366,7 @@ export async function confirm(driver: EngineDriver, publication: Publication, gu
 }
 
 /** Why the page no longer matches what the human was shown, or null. */
-async function changedSinceShown(driver: EngineDriver, publication: Publication, guard?: EffectGuard): Promise<string | null> {
+async function changedSinceShown(driver: EngineSeat, publication: Publication, guard?: EffectGuard): Promise<string | null> {
 	try {
 		if (guard !== undefined) await guard();
 		guard?.assertCurrent();
@@ -390,7 +392,7 @@ async function changedSinceShown(driver: EngineDriver, publication: Publication,
  * recipe's template, in page order. Every link is read (bounded) and filtered
  * here, so a page cannot push the real receipt out of a small window.
  */
-async function receipts(driver: EngineDriver, recipe: Recipe, guard?: EffectGuard): Promise<string[]> {
+async function receipts(driver: EngineSeat, recipe: Recipe, guard?: EffectGuard): Promise<string[]> {
 	if (guard !== undefined) await guard();
 	guard?.assertCurrent();
 	const candidates = recipe.receipt.linkSelector === undefined
@@ -472,7 +474,7 @@ function settle(publication: Publication, status: Exclude<PublishStatus, "awaiti
 // Small helpers
 // ---------------------------------------------------------------------------
 
-async function currentUrl(driver: EngineDriver, guard?: EffectGuard): Promise<string> {
+async function currentUrl(driver: EngineSeat, guard?: EffectGuard): Promise<string> {
 	if (guard !== undefined) await guard();
 	guard?.assertCurrent();
 	const state = await driver.state().catch(() => null);

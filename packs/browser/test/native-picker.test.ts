@@ -89,10 +89,10 @@ const click = (x: number, y: number) => [
 	{ kind: "mouse", type: "up", x, y },
 ];
 
-const watched = (runtime: BrowserRuntime, browserId: string): (() => void) => runtime.watchFrames(browserId, () => undefined);
+const watched = (runtime: BrowserRuntime, browserId: string): (() => void) => runtime.watchFrames(browserId, undefined, () => undefined);
 
 async function openList(runtime: BrowserRuntime, browserId: string): Promise<NativePicker> {
-	const picker = await waitUntil("the open list in the live state", async () => (await runtime.liveState(browserId)).picker, (shown) => shown !== undefined);
+	const picker = await waitUntil("the open list in the live state", async () => (await runtime.liveState(browserId, undefined)).picker, (shown) => shown !== undefined);
 	if (picker === undefined) throw new Error("no open list");
 	return picker;
 }
@@ -104,7 +104,7 @@ describeWithChrome("a native list opened in the Browser View", () => {
 			const { runtime, browserId } = await openPage();
 			const stop = watched(runtime, browserId);
 			try {
-				await runtime.input(browserId, click(140, 55));
+				await runtime.input(browserId, undefined, click(140, 55));
 				const picker = await openList(runtime, browserId);
 				expect(picker.options.map((option) => option.label)).toEqual(["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"]);
 				expect(picker.options.filter((option) => option.disabled).map((option) => option.label)).toEqual(["Charlie"]);
@@ -126,21 +126,21 @@ describeWithChrome("a native list opened in the Browser View", () => {
 			const { runtime, browserId } = await openPage();
 			const stop = watched(runtime, browserId);
 			try {
-				await runtime.input(browserId, click(140, 55));
+				await runtime.input(browserId, undefined, click(140, 55));
 				const first = await openList(runtime, browserId);
-				await runtime.input(browserId, [{ kind: "pick", picker: first.id, index: 3 }]);
+				await runtime.input(browserId, undefined, [{ kind: "pick", picker: first.id, index: 3 }]);
 				expect(await pageValue<string>(runtime, browserId, "document.getElementById('top').value")).toBe("d");
 				expect(await pageValue<string[]>(runtime, browserId, "window.log")).toEqual(["input:trusted:d", "change:trusted:d"]);
 				expect(await pageValue<boolean>(runtime, browserId, "document.getElementById('top').matches(':open')")).toBe(false);
-				expect((await runtime.liveState(browserId)).picker).toBeUndefined();
+				expect((await runtime.liveState(browserId, undefined)).picker).toBeUndefined();
 
-				await runtime.input(browserId, click(140, 55));
+				await runtime.input(browserId, undefined, click(140, 55));
 				const second = await openList(runtime, browserId);
 				expect(second.selected).toBe(3);
-				await runtime.input(browserId, [{ kind: "pick", picker: second.id, index: 5 }]);
-				await runtime.input(browserId, click(140, 55));
+				await runtime.input(browserId, undefined, [{ kind: "pick", picker: second.id, index: 5 }]);
+				await runtime.input(browserId, undefined, click(140, 55));
 				const third = await openList(runtime, browserId);
-				await runtime.input(browserId, [{ kind: "pick", picker: third.id, index: 1 }]);
+				await runtime.input(browserId, undefined, [{ kind: "pick", picker: third.id, index: 1 }]);
 				expect(await pageValue<string[]>(runtime, browserId, "window.log")).toEqual(["input:trusted:d", "change:trusted:d", "input:trusted:f", "change:trusted:f", "input:trusted:b", "change:trusted:b"]);
 			} finally {
 				stop();
@@ -155,10 +155,10 @@ describeWithChrome("a native list opened in the Browser View", () => {
 			const { runtime, browserId } = await openPage();
 			const stop = watched(runtime, browserId);
 			try {
-				await runtime.input(browserId, click(500, 245));
+				await runtime.input(browserId, undefined, click(500, 245));
 				const picker = await openList(runtime, browserId);
 				expect(picker.box).toEqual({ x: 420, y: 230, width: 160, height: 30 });
-				await runtime.input(browserId, [{ kind: "pick", picker: picker.id, index: 4 }]);
+				await runtime.input(browserId, undefined, [{ kind: "pick", picker: picker.id, index: 4 }]);
 				await waitUntil("the frame's change", () => pageValue<string[]>(runtime, browserId, "window.log"), (log) => log.length === 2);
 				expect(await pageValue<string[]>(runtime, browserId, "window.log")).toEqual(["frame:input:trusted:e", "frame:change:trusted:e"]);
 			} finally {
@@ -174,13 +174,13 @@ describeWithChrome("a native list opened in the Browser View", () => {
 			const { runtime, browserId } = await openPage();
 			const stop = watched(runtime, browserId);
 			try {
-				await runtime.input(browserId, click(140, 55));
+				await runtime.input(browserId, undefined, click(140, 55));
 				const picker = await openList(runtime, browserId);
-				await runtime.input(browserId, [
+				await runtime.input(browserId, undefined, [
 					{ kind: "key", type: "down", key: "Escape", code: "Escape", keyCode: 27 },
 					{ kind: "key", type: "up", key: "Escape", code: "Escape", keyCode: 27 },
 				]);
-				expect(await failureCode(() => runtime.input(browserId, [{ kind: "pick", picker: picker.id, index: 1 }]))).toBe("picker_closed");
+				expect(await failureCode(() => runtime.input(browserId, undefined, [{ kind: "pick", picker: picker.id, index: 1 }]))).toBe("picker_closed");
 				expect(await pageValue<string>(runtime, browserId, "document.getElementById('top').value")).toBe("a");
 				expect(await pageValue<string[]>(runtime, browserId, "window.log")).toEqual([]);
 			} finally {
@@ -198,13 +198,13 @@ describeWithChrome("a native list opened in the Browser View", () => {
 			const stop = watched(runtime, browserId);
 			try {
 				await runtime.tab(browserId, { op: "new", url: `${origin.replace("127.0.0.1", "localhost")}/busy` });
-				await runtime.input(browserId, click(60, 30));
+				await runtime.input(browserId, undefined, click(60, 30));
 				await waitUntil("the busy tab's loop to start", () => hits, (seen) => seen.includes("/busy-started"));
-				expect((await runtime.liveState(browserId)).picker).toBeUndefined();
+				expect((await runtime.liveState(browserId, undefined)).picker).toBeUndefined();
 
 				await runtime.tab(browserId, { op: "activate", tabId: calmTab });
-				await runtime.input(browserId, click(140, 55));
-				const picker = await waitUntil("the calm tab's list in the live state", async () => (await runtime.liveState(browserId)).picker, (shown) => shown !== undefined, PICKER_SHOWN_WITHIN_MS);
+				await runtime.input(browserId, undefined, click(140, 55));
+				const picker = await waitUntil("the calm tab's list in the live state", async () => (await runtime.liveState(browserId, undefined)).picker, (shown) => shown !== undefined, PICKER_SHOWN_WITHIN_MS);
 				expect(picker?.options.map((option) => option.label)).toEqual(["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"]);
 				expect(picker?.box).toEqual({ x: 40, y: 40, width: 200, height: 30 });
 			} finally {
@@ -218,9 +218,9 @@ describeWithChrome("a native list opened in the Browser View", () => {
 		"is read only while a View watches: unwatched, the live state carries no list even with one open; watched, it does",
 		async () => {
 			const { runtime, browserId } = await openPage();
-			await runtime.input(browserId, click(140, 55));
+			await runtime.input(browserId, undefined, click(140, 55));
 			expect(await pageValue<boolean>(runtime, browserId, "document.getElementById('top').matches(':open')")).toBe(true);
-			for (let read = 0; read < 3; read += 1) expect((await runtime.liveState(browserId)).picker).toBeUndefined();
+			for (let read = 0; read < 3; read += 1) expect((await runtime.liveState(browserId, undefined)).picker).toBeUndefined();
 			const stop = watched(runtime, browserId);
 			try {
 				expect((await openList(runtime, browserId)).options).toHaveLength(6);
