@@ -22,6 +22,7 @@ const MAX_TIMER_MS = 2_147_483_647;
 
 export type EndWhy = "closed" | "retired" | "taken-over";
 export type EndListener = (browserId: string, why: EndWhy, reason?: string) => void;
+export type ContinueListener = (previous: string, successor: string) => boolean;
 
 /**
  * What a cell's browser may live for: its own idle clock, and whether it stays through idle close and being closed to make room. `kind` is the browser the cell asked for (what a second `browser.open` of the
@@ -70,6 +71,7 @@ export interface CodeSeam {
   serialize<T>(entry: CodeSeamEntry, work: () => Promise<T>): Promise<T>;
   onEnd(listener: EndListener): () => void;
   onViewed(listener: (browserId: string) => void): () => void;
+  onContinued(listener: ContinueListener): () => void;
 }
 
 /** The pack's error code in front of its message, so the cell and the model read which refusal it was. */
@@ -391,6 +393,10 @@ export class RuntimeCodeBrowsers implements CodeBrowserPort {
 
   onViewed(listener: (browserId: string) => void): () => void {
     return this.#seam.onViewed(listener);
+  }
+
+  onContinued(listener: ContinueListener): () => void {
+    return this.#seam.onContinued(listener);
   }
 
   /** The server is stopping: the splits the pack opened in cmux are closed with it. The runtime closes its own browsers. */

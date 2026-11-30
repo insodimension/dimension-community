@@ -439,8 +439,8 @@ Promise.allSettled([fetch("/nope?token=SECRET-TOKEN"), fetch("http://127.0.0.1:1
 // ---------------------------------------------------------------------------
 
 /** Perform an action that is expected to complete; anything else fails the test with its error. */
-export async function perform(runtime: BrowserRuntime, browserId: string, action: BrowserAction): Promise<BrowserState> {
-	const result = await runtime.act(browserId, action);
+export async function perform(runtime: BrowserRuntime, browserId: string, action: BrowserAction, session?: string): Promise<BrowserState> {
+	const result = await runtime.act(browserId, action, undefined, session);
 	if (result.status !== "completed") {
 		throw new Error(`expected ${action.kind} to complete, got ${result.status}: ${result.error ?? ""}`);
 	}

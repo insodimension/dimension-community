@@ -5285,7 +5285,7 @@ var PuppeteerDriver = class {
     if (seat === void 0 || this.#closed) return;
     seat.dropped = true;
     this.#seats.delete(key);
-    this.#taskClaims.delete(seat);
+    for (const [claim, holder] of this.#taskClaims) if (holder === seat) this.#taskClaims.delete(claim);
     await this.#silence(seat);
     const leaving = this.#tabsOf(seat);
     if (leaving.length === 0) return;
@@ -5307,9 +5307,7 @@ var PuppeteerDriver = class {
       return;
     }
     seat.dropped = true;
-    const claims = this.#taskClaims.get(seat);
-    this.#taskClaims.delete(seat);
-    if (claims !== void 0) this.#taskClaims.set(into, (this.#taskClaims.get(into) ?? 0) + claims);
+    for (const [claim, holder] of this.#taskClaims) if (holder === seat) this.#taskClaims.set(claim, into);
     const moving = this.#tabsOf(seat);
     for (const tab of moving) {
       tab.seat = into;
@@ -5395,20 +5393,19 @@ var PuppeteerDriver = class {
     return Promise.all([this.#stopScreencast(seat), ...widths.map((width) => this.#restartCard(seat, width))]).then(() => void 0);
   }
   #claimNewTabs(seat) {
-    this.#taskClaims.set(seat, (this.#taskClaims.get(seat) ?? 0) + 1);
-    let held = true;
+    const claim = Symbol("task-claim");
+    this.#taskClaims.set(claim, seat);
     return () => {
-      if (!held) return;
-      held = false;
-      const left = (this.#taskClaims.get(seat) ?? 1) - 1;
-      if (left > 0) this.#taskClaims.set(seat, left);
-      else this.#taskClaims.delete(seat);
+      this.#taskClaims.delete(claim);
     };
   }
   #taskClaimant() {
-    if (this.#taskClaims.size !== 1) return void 0;
-    const [seat] = this.#taskClaims.keys();
-    return seat?.dropped === false ? seat : void 0;
+    let claimant;
+    for (const seat of this.#taskClaims.values()) {
+      if (claimant !== void 0 && claimant !== seat) return void 0;
+      claimant = seat;
+    }
+    return claimant?.dropped === false ? claimant : void 0;
   }
   async #adoptUnclaimed(target) {
     const opener = target.opener();
@@ -11897,6 +11894,9 @@ var RuntimeCodeBrowsers = class {
   onViewed(listener) {
     return this.#seam.onViewed(listener);
   }
+  onContinued(listener) {
+    return this.#seam.onContinued(listener);
+  }
   /** The server is stopping: the splits the pack opened in cmux are closed with it. The runtime closes its own browsers. */
   async dispose() {
     await this.#cmux.dispose();
@@ -12071,7 +12071,10 @@ var CodeSession = class {
   #resetNote = false;
   #closed = false;
   constructor(deps) {
-    this.#d = deps;
+    this.#d = { ...deps };
+  }
+  continueAs(successor) {
+    this.#d.session = successor;
   }
   /** A cell is running in this session now. */
   get running() {
@@ -12818,6 +12821,7 @@ var CodeHost = class {
   #spawn;
   #timing;
   #sessions = /* @__PURE__ */ new Map();
+  #spillIds = /* @__PURE__ */ new Map();
   /** Shared by every session so the host-wide cap can hold; each session is also counted on its own (a session's stuck workers refuse that session only). */
   #terminating = new TerminatingWorkers();
   /** Every session's worker reports here: the host's total (DIMENSION_BROWSER_CODE_TOTAL_MB). */
@@ -12841,7 +12845,8 @@ var CodeHost = class {
       }),
       options.browsers.onViewed((browserId) => {
         for (const session of this.#sessions.values()) session.viewed(browserId);
-      })
+      }),
+      ...options.browsers.onContinued === void 0 ? [] : [options.browsers.onContinued((previous, successor) => this.#continue(previous, successor))]
     ];
   }
   #session(id) {
@@ -12866,15 +12871,26 @@ var CodeHost = class {
         excludeWebP: this.#options.excludeWebP ?? false,
         timing: this.#timing,
         onEmpty: () => {
-          if (this.#sessions.get(id) !== created) return;
-          this.#sessions.delete(id);
+          if (this.#spillIds.get(created) === void 0) return;
+          this.#spillIds.delete(created);
+          for (const [key, held] of this.#sessions) if (held === created) this.#sessions.delete(key);
           if (artifactsRoot !== void 0) discardSessionSpills(artifactsRoot, id);
         }
       });
       session = created;
       this.#sessions.set(id, session);
+      this.#spillIds.set(session, id);
     }
     return session;
+  }
+  #continue(previous, successor) {
+    const moving = this.#sessions.get(previous);
+    if (moving === void 0) return true;
+    if (this.#sessions.has(successor)) return false;
+    this.#sessions.delete(previous);
+    moving.continueAs(successor);
+    this.#sessions.set(successor, moving);
+    return true;
   }
   async run(session, o) {
     this.#ranCells = true;
@@ -12906,10 +12922,12 @@ var CodeHost = class {
     if (this.#disposed) return;
     this.#disposed = true;
     for (const stop of this.#unsubscribe) stop();
-    const sessions = [...this.#sessions];
+    const sessions = [...this.#sessions.values()];
+    const spills = [...this.#spillIds.values()];
     this.#sessions.clear();
-    await Promise.allSettled(sessions.map(([, session]) => session.close()));
-    if (this.#options.artifactsRoot !== void 0) for (const [id] of sessions) discardSessionSpills(this.#options.artifactsRoot, id);
+    this.#spillIds.clear();
+    await Promise.allSettled(sessions.map((session) => session.close()));
+    if (this.#options.artifactsRoot !== void 0) for (const id of spills) discardSessionSpills(this.#options.artifactsRoot, id);
     await this.#options.browsers.dispose?.();
     this.#commit?.close();
   }
@@ -14770,6 +14788,7 @@ var BrowserRuntime = class {
   /** The code host (src/code/host) hears when a browser ends, and when a View joins one. */
   endListeners = /* @__PURE__ */ new Set();
   viewListeners = /* @__PURE__ */ new Set();
+  continueListeners = /* @__PURE__ */ new Set();
   seam;
   constructor(options = {}) {
     this.options = options;
@@ -15385,6 +15404,10 @@ var BrowserRuntime = class {
       onViewed: (listener) => {
         this.viewListeners.add(listener);
         return () => void this.viewListeners.delete(listener);
+      },
+      onContinued: (listener) => {
+        this.continueListeners.add(listener);
+        return () => void this.continueListeners.delete(listener);
       }
     };
   }
@@ -15592,10 +15615,12 @@ var BrowserRuntime = class {
       this.viewBySession.delete(previous);
       if (!this.viewBySession.has(successor)) this.viewBySession.set(successor, shown2);
     }
-    for (const openers of this.openers.values()) moveHolds(openers, previous, successor);
+    let cellsFollow = true;
+    for (const listener of [...this.continueListeners]) if (!listener(previous, successor)) cellsFollow = false;
+    for (const openers of this.openers.values()) moveHolds(openers, previous, successor, cellsFollow);
     for (const entry of this.byId.values()) {
       if (entry.closed) continue;
-      moveHolds(entry.openers, previous, successor);
+      moveHolds(entry.openers, previous, successor, cellsFollow);
       if (entry.taskSession === previous) entry.taskSession = successor;
       if (entry.publish?.seat === previous) entry.publish.seat = successor;
       if (entry.probe.seat === previous) entry.probe.seat = successor;
@@ -16974,9 +16999,9 @@ function timerMs(name, value, fallback) {
 function isSavedProfile(entry) {
   return entry.profile !== null && entry.profile !== RELAY_PROFILE;
 }
-function moveHolds(openers, previous, successor) {
+function moveHolds(openers, previous, successor, cellsFollow) {
   for (const [key, opener] of [...openers]) {
-    if (opener.session !== previous) continue;
+    if (opener.session !== previous || opener.cell && !cellsFollow) continue;
     openers.delete(key);
     const moved = { ...opener, session: successor };
     openers.set(openerKey(moved), moved);

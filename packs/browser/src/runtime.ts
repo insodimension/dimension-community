@@ -110,7 +110,7 @@ import { blockedReason, DEFAULT_READ_CHARS, MAX_READ_CHARS, READ_TIMEOUT_MS, rea
 import { ActionNotDispatched, fail, MAX_PROFILES, ProfileStore, validateProfile } from "./store.js";
 import { type RunningWorker, releaseSpare, startWorker } from "./task.js";
 import { createGuardedTaskEndpoint } from "./task-authority.js";
-import type { CodeLifetime, CodeSeam, EndListener, EndWhy } from "./code/host/runtime-port.js";
+import type { CodeLifetime, CodeSeam, ContinueListener, EndListener, EndWhy } from "./code/host/runtime-port.js";
 // ---------------------------------------------------------------------------
 // Bounds. Every unbounded thing in a long-lived runtime is a leak or a weapon.
 // ---------------------------------------------------------------------------
@@ -470,6 +470,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	/** The code host (src/code/host) hears when a browser ends, and when a View joins one. */
 	private readonly endListeners = new Set<EndListener>();
 	private readonly viewListeners = new Set<(browserId: string) => void>();
+	private readonly continueListeners = new Set<ContinueListener>();
 	private seam: CodeSeam | undefined;
 
 	constructor(options: BrowserRuntimeOptions = {}) {
@@ -1153,6 +1154,10 @@ export class BrowserRuntime implements BrowserRuntimePort {
 				this.viewListeners.add(listener);
 				return () => void this.viewListeners.delete(listener);
 			},
+			onContinued: (listener) => {
+				this.continueListeners.add(listener);
+				return () => void this.continueListeners.delete(listener);
+			},
 		});
 	}
 
@@ -1375,10 +1380,12 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			this.viewBySession.delete(previous);
 			if (!this.viewBySession.has(successor)) this.viewBySession.set(successor, shown);
 		}
-		for (const openers of this.openers.values()) moveHolds(openers, previous, successor);
+		let cellsFollow = true;
+		for (const listener of [...this.continueListeners]) if (!listener(previous, successor)) cellsFollow = false;
+		for (const openers of this.openers.values()) moveHolds(openers, previous, successor, cellsFollow);
 		for (const entry of this.byId.values()) {
 			if (entry.closed) continue;
-			moveHolds(entry.openers, previous, successor);
+			moveHolds(entry.openers, previous, successor, cellsFollow);
 			if (entry.taskSession === previous) entry.taskSession = successor;
 			if (entry.publish?.seat === previous) entry.publish.seat = successor;
 			if (entry.probe.seat === previous) entry.probe.seat = successor;
@@ -2920,9 +2927,9 @@ function isSavedProfile(entry: Entry): boolean {
 	return entry.profile !== null && entry.profile !== RELAY_PROFILE;
 }
 
-function moveHolds(openers: Map<string, BrowserOpener>, previous: string, successor: string): void {
+function moveHolds(openers: Map<string, BrowserOpener>, previous: string, successor: string, cellsFollow: boolean): void {
 	for (const [key, opener] of [...openers]) {
-		if (opener.session !== previous) continue;
+		if (opener.session !== previous || (opener.cell && !cellsFollow)) continue;
 		openers.delete(key);
 		const moved: BrowserOpener = { ...opener, session: successor };
 		openers.set(openerKey(moved), moved);

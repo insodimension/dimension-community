@@ -786,7 +786,7 @@ class PuppeteerDriver implements EngineDriver {
 	readonly #browser: Browser;
 	readonly #tabs: Tab[] = [];
 	readonly #seats = new Map<string, Seat>();
-	readonly #taskClaims = new Map<Seat, number>();
+	readonly #taskClaims = new Map<symbol, Seat>();
 	#launchTabs: Tab[] | undefined;
 	#keepAlive: Tab | undefined;
 	readonly #adopting = new Map<Target, Promise<Tab | undefined>>();
@@ -877,7 +877,7 @@ class PuppeteerDriver implements EngineDriver {
 		if (seat === undefined || this.#closed) return;
 		seat.dropped = true;
 		this.#seats.delete(key);
-		this.#taskClaims.delete(seat);
+		for (const [claim, holder] of this.#taskClaims) if (holder === seat) this.#taskClaims.delete(claim);
 		await this.#silence(seat);
 		const leaving = this.#tabsOf(seat);
 		if (leaving.length === 0) return;
@@ -900,9 +900,7 @@ class PuppeteerDriver implements EngineDriver {
 			return;
 		}
 		seat.dropped = true;
-		const claims = this.#taskClaims.get(seat);
-		this.#taskClaims.delete(seat);
-		if (claims !== undefined) this.#taskClaims.set(into, (this.#taskClaims.get(into) ?? 0) + claims);
+		for (const [claim, holder] of this.#taskClaims) if (holder === seat) this.#taskClaims.set(claim, into);
 		const moving = this.#tabsOf(seat);
 		for (const tab of moving) {
 			tab.seat = into;
@@ -992,21 +990,20 @@ class PuppeteerDriver implements EngineDriver {
 	}
 
 	#claimNewTabs(seat: Seat): () => void {
-		this.#taskClaims.set(seat, (this.#taskClaims.get(seat) ?? 0) + 1);
-		let held = true;
+		const claim = Symbol("task-claim");
+		this.#taskClaims.set(claim, seat);
 		return () => {
-			if (!held) return;
-			held = false;
-			const left = (this.#taskClaims.get(seat) ?? 1) - 1;
-			if (left > 0) this.#taskClaims.set(seat, left);
-			else this.#taskClaims.delete(seat);
+			this.#taskClaims.delete(claim);
 		};
 	}
 
 	#taskClaimant(): Seat | undefined {
-		if (this.#taskClaims.size !== 1) return undefined;
-		const [seat] = this.#taskClaims.keys();
-		return seat?.dropped === false ? seat : undefined;
+		let claimant: Seat | undefined;
+		for (const seat of this.#taskClaims.values()) {
+			if (claimant !== undefined && claimant !== seat) return undefined;
+			claimant = seat;
+		}
+		return claimant?.dropped === false ? claimant : undefined;
 	}
 
 	async #adoptUnclaimed(target: Target): Promise<Tab | undefined> {

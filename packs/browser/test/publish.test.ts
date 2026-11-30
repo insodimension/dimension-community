@@ -79,6 +79,8 @@ afterEach(async () => {
 // Helpers
 // ---------------------------------------------------------------------------
 
+const CHAT = "publish-chat";
+
 interface Session {
 	call: Call;
 	client: Client;
@@ -104,7 +106,7 @@ async function session(profile: string, { signIn = true, relay = false } = {}): 
 	await writeFile(join(viewDir, "index.html"), "<!doctype html><title>view</title>");
 	const server = await createBrowserServer({ runtime, viewDir });
 	const client = new Client({ name: "publish-test", version: "0.0.0" });
-	const sessionId = "publish-chat";
+	const sessionId = CHAT;
 	const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
 	await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
 	clients.push(client);
@@ -116,7 +118,7 @@ async function session(profile: string, { signIn = true, relay = false } = {}): 
 	const opened = await call("browser_open", { profile, ...(relay ? { engine: "chrome-relay" } : {}) });
 	expect(opened.isError).toBeFalsy();
 	const browserId = opened.structuredContent?.browserId as string;
-	if (signIn) await perform(runtime, browserId, { kind: "navigate", url: fixture.url("/login") });
+	if (signIn) await perform(runtime, browserId, { kind: "navigate", url: fixture.url("/login") }, CHAT);
 	return { call, client, runtime, browserId, fixture, rootDir, profile };
 }
 
@@ -142,7 +144,7 @@ function recipe(fixture: PublishFixture, variant: ComposeVariant, overrides: Par
 
 /** What the compose page counted in its own title. */
 async function counters(runtime: BrowserRuntime, browserId: string): Promise<{ writes: number; clicks: number; secret: number }> {
-	const title = (await runtime.snapshot(browserId)).text.split("\n")[0] ?? "";
+	const title = (await runtime.snapshot(browserId, undefined, CHAT)).text.split("\n")[0] ?? "";
 	const found = /writes:(\d+) clicks:(\d+) secret:(\d+)/.exec(title);
 	if (!found) throw new Error(`not on the compose page: ${title}`);
 	return { writes: Number(found[1]), clicks: Number(found[2]), secret: Number(found[3]) };
@@ -185,7 +187,7 @@ async function humanPostsOnThePage(s: Session): Promise<void> {
 
 /** The middle of `selector` in page pixels, where the View's mouse would aim. */
 async function centerOf(s: Session, selector: string): Promise<{ x: number; y: number }> {
-	const box = await s.runtime.inspect(s.browserId, selector);
+	const box = await s.runtime.inspect(s.browserId, selector, undefined, CHAT);
 	if (!box.found) throw new Error(`no ${selector} on the page`);
 	return { x: box.rect.x + box.rect.width / 2, y: box.rect.y + box.rect.height / 2 };
 }
@@ -201,7 +203,7 @@ function driverOf(runtime: BrowserRuntime, browserId: string): DriverSeam {
 	const seam = runtime as unknown as { byId: Map<string, { driver: EngineDriver }> };
 	const entry = seam.byId.get(browserId);
 	if (!entry) throw new Error("no such browser");
-	return entry.driver.seat(DEFAULT_SEAT);
+	return entry.driver.seat(CHAT);
 }
 
 // ---------------------------------------------------------------------------
@@ -220,7 +222,7 @@ describeWithChrome("browser_publish", () => {
 
 			expect(result.structuredContent).toMatchObject({ status: "not-signed-in", url: s.fixture.url("/compose?v=nav"), profile: "pub-signed-out" });
 			expect(await counters(s.runtime, s.browserId)).toEqual({ writes: 0, clicks: 0, secret: 0 });
-			expect((await s.runtime.state(s.browserId)).publish).toBeNull();
+			expect((await s.runtime.state(s.browserId, undefined, CHAT)).publish).toBeNull();
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);
@@ -233,7 +235,7 @@ describeWithChrome("browser_publish", () => {
 
 			expect(result.structuredContent).toMatchObject({ status: "signed-in", url: s.fixture.url("/compose?v=nav"), profile: "pub-check" });
 			expect(await counters(s.runtime, s.browserId)).toEqual({ writes: 0, clicks: 0, secret: 0 });
-			expect((await s.runtime.state(s.browserId)).publish).toBeNull();
+			expect((await s.runtime.state(s.browserId, undefined, CHAT)).publish).toBeNull();
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);
@@ -252,7 +254,7 @@ describeWithChrome("browser_publish", () => {
 			});
 			// The View renders its bar from the state its stream carries: it must show the same record.
 			const { state: _state, ...shown } = parked as PublishRecord & { state?: unknown };
-			expect((await s.runtime.state(s.browserId)).publish).toEqual(shown);
+			expect((await s.runtime.state(s.browserId, undefined, CHAT)).publish).toEqual(shown);
 			const seen = await counters(s.runtime, s.browserId);
 			expect(seen.clicks).toBe(0);
 			expect(seen.writes).toBeGreaterThan(0);
@@ -270,7 +272,7 @@ describeWithChrome("browser_publish", () => {
 			expect(result.structuredContent?.status).toBe("failed");
 			expect(result.structuredContent?.error).toContain("password");
 			expect(await counters(s.runtime, s.browserId)).toEqual({ writes: 0, clicks: 0, secret: 0 });
-			expect((await s.runtime.state(s.browserId)).publish).toBeNull();
+			expect((await s.runtime.state(s.browserId, undefined, CHAT)).publish).toBeNull();
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);
@@ -285,7 +287,7 @@ describeWithChrome("browser_publish", () => {
 			expect(result.structuredContent?.error).toContain("field-mismatch");
 			expect((await counters(s.runtime, s.browserId)).clicks).toBe(0);
 			expect(s.fixture.hits("/submit")).toBe(0);
-			expect((await s.runtime.state(s.browserId)).publish).toBeNull();
+			expect((await s.runtime.state(s.browserId, undefined, CHAT)).publish).toBeNull();
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);
@@ -509,7 +511,7 @@ describeWithChrome("browser_publish", () => {
 				expect({ name: row.name, isError: result.isError }).toEqual({ name: row.name, isError: true });
 			}
 			expect(s.fixture.hits("/compose")).toBe(0);
-			expect((await s.runtime.state(s.browserId)).publish).toBeNull();
+			expect((await s.runtime.state(s.browserId, undefined, CHAT)).publish).toBeNull();
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);
@@ -520,7 +522,7 @@ describeWithChrome("browser_publish", () => {
 			const s = await session("pub-locked");
 			const parked = await post(s, "nav");
 			const id = s.browserId;
-			const before = await s.runtime.state(id);
+			const before = await s.runtime.state(id, undefined, CHAT);
 			const seen = await counters(s.runtime, id);
 			const calls: Array<[string, Record<string, unknown>]> = [
 				["browser_act", { browserId: id, actions: [{ kind: "type", selector: "#text", text: "not what the human saw" }] }],
@@ -535,15 +537,15 @@ describeWithChrome("browser_publish", () => {
 				}
 			}
 			// The code behind those messages, at each gated runtime entry point.
-			expect(await failureCode(() => s.runtime.act(id, { kind: "type", selector: "#text", text: "x" }, "model"))).toBe("publish_pending");
-			expect(await failureCode(() => s.runtime.act(id, { kind: "type", selector: "#text", text: "x" }))).toBe("publish_pending");
-			expect(await failureCode(() => s.runtime.tab(id, { op: "new" }, "model"))).toBe("publish_pending");
+			expect(await failureCode(() => s.runtime.act(id, { kind: "type", selector: "#text", text: "x" }, "model", CHAT))).toBe("publish_pending");
+			expect(await failureCode(() => s.runtime.act(id, { kind: "type", selector: "#text", text: "x" }, undefined, CHAT))).toBe("publish_pending");
+			expect(await failureCode(() => s.runtime.tab(id, { op: "new" }, "model", CHAT))).toBe("publish_pending");
 			// One refusal for a whole batch, before any of its steps reaches the page.
-			expect(await failureCode(() => s.runtime.actMany(id, [{ kind: "type", selector: "#text", text: "x" }, { kind: "click", selector: "#post" }], "model"))).toBe("publish_pending");
-			expect(await failureCode(() => s.runtime.startTask(id, { task: "post something else" }, "model"))).toBe("publish_pending");
-			expect(await failureCode(() => s.runtime.publish(id, recipe(s.fixture, "stay"), "check", "model"))).toBe("publish_pending");
+			expect(await failureCode(() => s.runtime.actMany(id, [{ kind: "type", selector: "#text", text: "x" }, { kind: "click", selector: "#post" }], "model", CHAT))).toBe("publish_pending");
+			expect(await failureCode(() => s.runtime.startTask(id, { task: "post something else" }, "model", CHAT))).toBe("publish_pending");
+			expect(await failureCode(() => s.runtime.publish(id, recipe(s.fixture, "stay"), "check", "model", undefined, undefined, CHAT))).toBe("publish_pending");
 
-			const after = await s.runtime.state(id);
+			const after = await s.runtime.state(id, undefined, CHAT);
 			expect({ url: after.url, activeTabId: after.activeTabId, tabs: after.tabs.length, task: after.task }).toEqual({
 				url: before.url,
 				activeTabId: before.activeTabId,
@@ -632,7 +634,7 @@ describeWithChrome("browser_publish", () => {
 			const labelled = [{ selector: "#text", value: TEXT, label: "Post text" }, { selector: "#rich", value: RICH, label: "L".repeat(40) }];
 			await post(s, "nav", { fields: labelled });
 
-			expect((await s.runtime.state(s.browserId)).publish?.fields).toEqual(labelled);
+			expect((await s.runtime.state(s.browserId, undefined, CHAT)).publish?.fields).toEqual(labelled);
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);
@@ -646,7 +648,7 @@ describeWithChrome("browser_publish", () => {
 			expect(result.structuredContent?.status).toBe("failed");
 			// `#other`'s input events count as writes on this variant.
 			expect(await counters(s.runtime, s.browserId)).toEqual({ writes: 0, clicks: 0, secret: 0 });
-			expect((await s.runtime.state(s.browserId)).publish).toBeNull();
+			expect((await s.runtime.state(s.browserId, undefined, CHAT)).publish).toBeNull();
 			expect(s.fixture.hits("/submit")).toBe(0);
 		},
 		BROWSER_TEST_TIMEOUT_MS,
@@ -716,7 +718,7 @@ describeWithChrome("browser_publish", () => {
 			expect(confirmed.structuredContent).toMatchObject({ status: "posted", url: s.fixture.url("/alice/status/1") });
 			const holder = JSON.parse((await s.call("browser_profiles", {}, "model")).content[0]?.text ?? "null") as { profiles: Array<{ heldBy: string | null }> };
 			expect(holder.profiles[0]?.heldBy).toBe("this chat");
-			await expect(s.runtime.close(s.browserId, "model", undefined, { caller: "model", session: "publish-chat" })).resolves.toBe(true);
+			await expect(s.runtime.close(s.browserId, "model", undefined, { caller: "model", session: CHAT })).resolves.toBe(true);
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);
@@ -760,10 +762,10 @@ describeWithChrome("browser_publish", () => {
 			const parked = await post(s, "nav");
 			const { x, y } = await centerOf(s, "#post");
 
-			await s.runtime.input(s.browserId, undefined, [{ kind: "mouse", type: "move", x, y }, { kind: "wheel", x, y, deltaX: 0, deltaY: 10 }]);
+			await s.runtime.input(s.browserId, CHAT, [{ kind: "mouse", type: "move", x, y }, { kind: "wheel", x, y, deltaX: 0, deltaY: 10 }]);
 			expect(await record(s, parked.publishId)).toMatchObject({ status: "awaiting-confirmation" });
 
-			await s.runtime.input(s.browserId, undefined, [{ kind: "mouse", type: "down", x, y, buttons: 1 }, { kind: "mouse", type: "up", x, y }]);
+			await s.runtime.input(s.browserId, CHAT, [{ kind: "mouse", type: "down", x, y, buttons: 1 }, { kind: "mouse", type: "up", x, y }]);
 			await s.fixture.reached("/landed");
 			const confirmed = await s.call("browser_publish_confirm", { browserId: s.browserId, publishId: parked.publishId }, "app");
 
@@ -785,9 +787,9 @@ describeWithChrome("browser_publish", () => {
 			// The bar clicked submit and the site keeps its text, so the Post now waits for a receipt that is not coming.
 			await s.fixture.reached("/submit");
 
-			expect(await failureCode(() => s.runtime.input(s.browserId, undefined, pressAt(at)))).toBe("publish_pending");
-			expect(await failureCode(() => s.runtime.input(s.browserId, undefined, [{ kind: "key", type: "down", key: "Enter", code: "Enter", keyCode: 13 }]))).toBe("publish_pending");
-			expect(await failureCode(() => s.runtime.input(s.browserId, undefined, [{ kind: "mouse", type: "move", ...at }]))).toBe("publish_pending");
+			expect(await failureCode(() => s.runtime.input(s.browserId, CHAT, pressAt(at)))).toBe("publish_pending");
+			expect(await failureCode(() => s.runtime.input(s.browserId, CHAT, [{ kind: "key", type: "down", key: "Enter", code: "Enter", keyCode: 13 }]))).toBe("publish_pending");
+			expect(await failureCode(() => s.runtime.input(s.browserId, CHAT, [{ kind: "mouse", type: "move", ...at }]))).toBe("publish_pending");
 
 			const confirmed = await racingClock(() => true, confirming);
 			expect(confirmed.structuredContent).toMatchObject({ status: "unknown" });
@@ -796,7 +798,7 @@ describeWithChrome("browser_publish", () => {
 			expect(s.fixture.submissions()).toHaveLength(1);
 			expect((await counters(s.runtime, s.browserId)).clicks).toBe(1);
 
-			await s.runtime.input(s.browserId, undefined, pressAt(at));
+			await s.runtime.input(s.browserId, CHAT, pressAt(at));
 			expect((await counters(s.runtime, s.browserId)).clicks).toBe(2);
 		},
 		BROWSER_TEST_TIMEOUT_MS,
@@ -817,7 +819,7 @@ describeWithChrome("browser_publish", () => {
 				await release.promise;
 				await send(events);
 			};
-			const press = s.runtime.input(s.browserId, undefined, pressAt(at));
+			const press = s.runtime.input(s.browserId, CHAT, pressAt(at));
 			try {
 				await sending.promise;
 				const confirmed = await s.call("browser_publish_confirm", { browserId: s.browserId, publishId: parked.publishId }, "app");
@@ -850,7 +852,7 @@ describeWithChrome("browser_publish", () => {
 				await release.promise;
 				return await read();
 			};
-			const press = s.runtime.input(s.browserId, undefined, pressAt(at));
+			const press = s.runtime.input(s.browserId, CHAT, pressAt(at));
 			press.catch(() => undefined);
 			await reading.promise;
 			const confirming = s.call("browser_publish_confirm", { browserId: s.browserId, publishId: parked.publishId }, "app");
@@ -878,7 +880,7 @@ describeWithChrome("browser_publish", () => {
 			driverOf(s.runtime, s.browserId).input = async () => {
 				throw new ActionNotDispatched("unknown_tab", "no active tab");
 			};
-			expect(await failureCode(() => s.runtime.input(s.browserId, undefined, pressAt(at)))).toBe("unknown_tab");
+			expect(await failureCode(() => s.runtime.input(s.browserId, CHAT, pressAt(at)))).toBe("unknown_tab");
 
 			const confirmed = await s.call("browser_publish_confirm", { browserId: s.browserId, publishId: parked.publishId }, "app");
 
@@ -897,7 +899,7 @@ describeWithChrome("browser_publish", () => {
 			driverOf(s.runtime, s.browserId).input = async () => {
 				throw new Error("target closed mid-press");
 			};
-			const sent = await s.runtime.input(s.browserId, undefined, pressAt(at)).catch((error: unknown) => error);
+			const sent = await s.runtime.input(s.browserId, CHAT, pressAt(at)).catch((error: unknown) => error);
 			expect(sent).toEqual(new Error("target closed mid-press"));
 
 			const confirmed = await s.call("browser_publish_confirm", { browserId: s.browserId, publishId: parked.publishId }, "app");
@@ -954,7 +956,7 @@ describeWithChrome("browser_publish", () => {
 			expect(result.structuredContent?.status).toBe("failed");
 			// `#decoy`'s input events count as writes: the document's own activeElement is the host either way.
 			expect(await counters(s.runtime, s.browserId)).toEqual({ writes: 0, clicks: 0, secret: 0 });
-			expect((await s.runtime.state(s.browserId)).publish).toBeNull();
+			expect((await s.runtime.state(s.browserId, undefined, CHAT)).publish).toBeNull();
 			expect(s.fixture.hits("/submit")).toBe(0);
 		},
 		BROWSER_TEST_TIMEOUT_MS,

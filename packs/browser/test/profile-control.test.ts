@@ -140,7 +140,7 @@ async function navigate(r: Rig, who: Who, browserId: string, path: string): Prom
 	if (done.isError) throw new Error(`navigating to ${path} failed: ${textOf(done)}`);
 }
 
-const pageText = async (r: Rig, browserId: string): Promise<string> => textOf(await r.call("browser_snapshot", { browserId }, VIEW));
+const pageText = async (r: Rig, browserId: string, who: Who = VIEW): Promise<string> => textOf(await r.call("browser_snapshot", { browserId }, who));
 
 /** `browser_profiles` as `who` is sent it: the View's structured list, or the model's compact text. */
 async function listAs(r: Rig, who: Who): Promise<Array<Record<string, unknown>>> {
@@ -341,11 +341,11 @@ describeWithChrome("taking a browser over in the View", () => {
 
 			// The person's own steps go through: the View's act, and its direct input channel, which no wheel refuses.
 			await navigate(r, VIEW_OF_CHAT, id, "/show-cookie");
-			expect(await pageText(r, id)).toContain("COOKIE:none");
+			expect(await pageText(r, id, VIEW_OF_CHAT)).toContain("COOKIE:none");
 			await navigate(r, VIEW_OF_CHAT, id, "/nav");
-			const idle = Inspected.parse(await r.runtime.inspect(id, "#idle"));
+			const idle = Inspected.parse(await r.runtime.inspect(id, "#idle", undefined, VIEW_OF_CHAT.session));
 			const at = { x: idle.rect.x + idle.rect.width / 2, y: idle.rect.y + idle.rect.height / 2 };
-			await r.runtime.input(id, undefined, [
+			await r.runtime.input(id, VIEW_OF_CHAT.session, [
 				{ kind: "mouse", type: "down", x: at.x, y: at.y, buttons: 1 },
 				{ kind: "mouse", type: "up", x: at.x, y: at.y },
 			]);

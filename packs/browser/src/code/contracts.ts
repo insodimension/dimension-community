@@ -220,6 +220,7 @@ export interface CodeBrowserPort {
   standing(session: string, browserId: string): BrowserStanding | undefined;
   /** A View joined the browser's live stream, or a task agent began driving it: a frozen tab draws nothing and answers no timer, so the host thaws before either looks. */
   onViewed(l: (browserId: string) => void): () => void;
+  onContinued?(l: (previous: string, successor: string) => boolean): () => void;
   /** The host is shutting down: let go of what the port holds that the runtime does not (the splits of a cmux browser). The runtime closes its own browsers. */
   dispose?(): Promise<void>;
 }

@@ -217,7 +217,11 @@ export class CodeSession {
   #closed = false;
 
   constructor(deps: SessionDeps) {
-    this.#d = deps;
+    this.#d = { ...deps };
+  }
+
+  continueAs(successor: string): void {
+    this.#d.session = successor;
   }
 
   /** A cell is running in this session now. */

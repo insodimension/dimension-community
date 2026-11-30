@@ -46,6 +46,7 @@ interface Who {
 }
 const CHAT_A: Who = { caller: "model", session: "chat-a" };
 const CHAT_B: Who = { caller: "model", session: "chat-b" };
+const CHAT_A2: Who = { caller: "model", session: "chat-a2" };
 const PERSON_IN_A: Who = { caller: "app", session: "chat-a" };
 
 const StateSchema = z
@@ -444,6 +445,75 @@ describeWithChrome("per-tab ownership between two chats sharing one saved-profil
 			expect(successor.url).toBe(url);
 			expect((await r.runtime.liveState(browserId, "chat-a")).activeTabId).toBe(tabA.id);
 			expect((await r.runtime.profileList("chat-a2")).find((profile) => profile.name === "shared-a")?.heldBy).toBe("this chat");
+		},
+		BROWSER_TEST_TIMEOUT_MS,
+	);
+
+	test(
+		"a chat's successor owns the cell its chat ran: it reads the cell's tab and its close lets the browser go",
+		async () => {
+			const r = await rig();
+			const url = r.fixture.url("/page2");
+			const opened = await r.call("browser_run", { code: `await browser.open({ name: "c", url: ${JSON.stringify(url)} }); 0` }, CHAT_A);
+			expect(opened.isError).toBeFalsy();
+			const [cellBrowser] = r.runtime.codeSeam().browsersOf("chat-a");
+			if (cellBrowser === undefined) throw new Error("the cell opened no browser");
+
+			r.runtime.continueProfileSession("chat-a", "chat-a2");
+			await r.runtime.endProfileSession("chat-a");
+			expect([...cellBrowser.openers.values()].map((opener) => ({ session: opener.session, cell: opener.cell }))).toEqual([{ session: "chat-a2", cell: true }]);
+
+			const read = await r.call("browser_run", { code: `await browser.tab("c").url()` }, CHAT_A2);
+			expect(textOf(read)).toContain(url);
+			const closed = await r.call("browser_run", { code: `await browser.close({ name: "c" }); 0` }, CHAT_A2);
+			expect(closed.isError).toBeFalsy();
+			expect(cellBrowser.closed).toBe(true);
+			expect(r.runtime.codeSeam().browsersOf("chat-a2")).toEqual([]);
+		},
+		BROWSER_TEST_TIMEOUT_MS,
+	);
+
+	test(
+		"a successor that already runs cells of its own leaves the continued chat's cell hold with that chat, and its end lets it go",
+		async () => {
+			const r = await rig();
+			const url = r.fixture.url("/page2");
+			expect((await r.call("browser_run", { code: `await browser.open({ name: "c", url: ${JSON.stringify(url)} }); 0` }, CHAT_A)).isError).toBeFalsy();
+			expect((await r.call("browser_run", { code: `await browser.open({ name: "own", url: ${JSON.stringify(url)} }); 0` }, CHAT_A2)).isError).toBeFalsy();
+			const [previousCell] = r.runtime.codeSeam().browsersOf("chat-a");
+			if (previousCell === undefined) throw new Error("the cell opened no browser");
+
+			r.runtime.continueProfileSession("chat-a", "chat-a2");
+			expect([...previousCell.openers.values()].filter((opener) => opener.cell).map((opener) => opener.session)).toEqual(["chat-a"]);
+			await r.runtime.endProfileSession("chat-a");
+			expect([...previousCell.openers.values()].filter((opener) => opener.cell)).toEqual([]);
+		},
+		BROWSER_TEST_TIMEOUT_MS,
+	);
+
+	test(
+		"a task's claim on new tabs ends where its seat went: after a merge the successor adopts no stray tab, and another chat's claim takes the next one",
+		async () => {
+			const r = await rig();
+			const { browserId } = await openShared(r, r.fixture.url("/page2"));
+			stateOf(await r.call("browser_open", { profile: "shared-a" }, CHAT_A2));
+			await joinShared(r, browserId);
+			const driver = driverOf(r, browserId);
+			const releaseA = driver.seat("chat-a").claimNewTabs();
+			r.runtime.continueProfileSession("chat-a", "chat-a2");
+			releaseA();
+
+			const releaseB = driver.seat("chat-b").claimNewTabs();
+			const strayUrl = r.fixture.url("/signup");
+			const stray = await createBareTarget(driver.cdpEndpoint(), strayUrl);
+			try {
+				await waitUntil("the opener-less tab joins the one chat claiming new tabs", async () => stateOf(await r.call("browser_state", { browserId }, CHAT_B)), (state) => state.tabs.some((tab) => tab.url === strayUrl));
+				const successor = stateOf(await r.call("browser_state", { browserId }, CHAT_A2));
+				expect(successor.tabs.some((tab) => tab.url === strayUrl)).toBe(false);
+			} finally {
+				releaseB();
+				stray.close();
+			}
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);
