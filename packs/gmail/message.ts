@@ -1,4 +1,4 @@
-import { realpathSync, type Stats, statSync } from "node:fs";
+import { closeSync, openSync, realpathSync, type Stats, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { parseAccount } from "./account";
@@ -167,6 +167,14 @@ export function resolveAttachment(raw: string): Attachment {
 		);
 	}
 	if (!stats.isFile()) throw new Error(`"${requested}" is not a file, so nothing was sent. Attach files one by one.`);
+	try {
+		closeSync(openSync(path, "r"));
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		throw new Error(
+			`"${requested}" cannot be opened for reading${code === undefined ? "" : ` (${code})`}, so nothing was sent. Check who may read it, or copy it somewhere readable and attach the copy.`,
+		);
+	}
 	const mimeType = Bun.file(path).type.split(";")[0]?.trim() || "application/octet-stream";
 	const hiddenLocation = path.split(/[\\/]/).some(segment => segment.startsWith(".") || segment === "AppData");
 	return { path, requested, name: basename(path), bytes: stats.size, mimeType, hiddenLocation };

@@ -35,7 +35,7 @@ const listMessagesSchema = type({
 		'The folder to list, INBOX when left out. Gmail labels are folders, e.g. "[Gmail]/Sent Mail" or "[Gmail]/All Mail".',
 	),
 	"query?": type("string").describe(
-		'Filter and sort words, joined with and / or / not: from <text>, to <text>, subject <text>, body <text>, flag seen|answered|flagged, date|before|after <yyyy-mm-dd>, then optionally order by date desc. Each filter takes one word; put a phrase in double quotes. Examples: not flag seen; from acme.com and after 2026-11-01; subject "Virtual Office".',
+		'Filter and sort words, joined with and / or / not: from <text>, to <text>, subject <text>, body <text>, flag seen|answered|flagged, date|before|after <yyyy-mm-dd>, then optionally order by date desc. A filter takes one word, or a phrase inside double quotes that is matched as written. Examples: not flag seen; from acme.com and after 2026-11-01; subject "Virtual Office"; subject Virtual and subject Office (both words, in any order).',
 	),
 	"limit?": type("1 <= number.integer <= 50").describe("How many messages at most, from 1 to 50. 20 when left out."),
 	"account?": readAccount,
@@ -132,7 +132,7 @@ export function createListMessagesTool(run: RunHimalaya): ToolDefinition<typeof 
 	return {
 		name: "gmail_list_messages",
 		label: "Gmail: List Messages",
-		description: `List messages in the connected mailbox, one line each: id, read state, date, sender, recipient, subject. Read-only: nothing is marked read, moved, flagged or deleted. Newest first unless the query sorts. Defaults to INBOX, 20 messages (at most 50). \`query\` filters and sorts with himalaya's words (from, to, subject, body, flag, date, before, after, joined with and / or / not, then order by date desc); each filter takes one word, so put a phrase in double quotes, e.g. \`not flag seen\` for unread or \`subject "Virtual Office"\`. \`account\` (optional) picks the himalaya account to read, by name, e.g. \`company\`; the default account when left out. Message ids belong to an account and a folder: pass the same \`account\` and \`folder\` to gmail_read_message. ${UNTRUSTED_NOTE}`,
+		description: `List messages in the connected mailbox, one line each: id, read state, date, sender, recipient, subject. Read-only: nothing is marked read, moved, flagged or deleted. Newest first unless the query sorts. Defaults to INBOX, 20 messages (at most 50). \`query\` filters and sorts with himalaya's words (from, to, subject, body, flag, date, before, after, joined with and / or / not, then order by date desc); a filter takes one word, or a phrase inside double quotes that is matched as written, e.g. \`not flag seen\` for unread, \`subject "Virtual Office"\` for the phrase, or \`subject Virtual and subject Office\` for both words in any order. \`account\` (optional) picks the himalaya account to read, by name, e.g. \`company\`; the default account when left out. Message ids belong to an account and a folder: pass the same \`account\` and \`folder\` to gmail_read_message. ${UNTRUSTED_NOTE}`,
 		parameters: listMessagesSchema,
 		approval: "read",
 		async execute(_toolCallId: string, params: typeof listMessagesSchema.infer, signal: AbortSignal | undefined) {

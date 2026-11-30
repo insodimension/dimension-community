@@ -32,7 +32,7 @@ function deliver(name: string, flags: string, lines: readonly string[], root = "
 
 beforeAll(() => {
 	if (!available) return;
-	for (const root of ["mail", "archive-mail"]) {
+	for (const root of ["mail", "archive-mail", "phrase-mail"]) {
 		for (const dir of ["cur", "new", "tmp"]) mkdirSync(join(sandbox, root, dir), { recursive: true });
 	}
 	writeFileSync(
@@ -51,6 +51,13 @@ beforeAll(() => {
 			'display-name = "Archive Tester"',
 			'backend.type = "maildir"',
 			'backend.root-dir = "archive-mail"',
+			'folder.aliases.inbox = ""',
+			"",
+			"[accounts.phrase]",
+			'email = "phrase@example.org"',
+			'display-name = "Phrase Tester"',
+			'backend.type = "maildir"',
+			'backend.root-dir = "phrase-mail"',
 			'folder.aliases.inbox = ""',
 		].join("\n"),
 	);
@@ -125,6 +132,31 @@ beforeAll(() => {
 		],
 		"archive-mail",
 	);
+	const phrases: [string, string, string, string][] = [
+		["1730000011.tour.host", "Virtual Office tour", "Alex Ng <alex@example.com>", "Welcome to the tour."],
+		["1730000012.reversed.host", "Office Virtual reversed", "Bo <bo@example.org>", "Nothing here."],
+		["1730000013.draft.host", "Plan (draft) v2", "Cy <cy@example.com>", "We agreed gamma delta today."],
+		["1730000014.quoted.host", 'Say "hi" now', "Dee <dee@example.net>", "Quotes."],
+		["1730000015.path.host", "Path C:\\tmp ready", "Eve <eve@example.net>", "Backslash."],
+		["1730000016.order.host", "Please order by Friday", "Fay <fay@example.net>", "Sort words."],
+	];
+	for (const [name, subject, from, text] of phrases) {
+		deliver(
+			name,
+			"",
+			[
+				`From: ${from}`,
+				"To: phrase@example.org",
+				`Subject: ${subject}`,
+				"Date: Fri, 06 Nov 2026 08:00:00 +0000",
+				`Message-ID: <${name}@example.net>`,
+				"Content-Type: text/plain; charset=utf-8",
+				"",
+				text,
+			],
+			"phrase-mail",
+		);
+	}
 });
 
 afterAll(() => {
@@ -262,3 +294,71 @@ test.skipIf(!available)("through real himalaya, an account himalaya does not kno
 	);
 	expect(read).toContain("could not read message 1 in INBOX of account no-such-account");
 });
+
+async function phraseRows(query: string): Promise<string[]> {
+	const listing = await listMessages(parseListRequest({ account: "phrase", query }), run);
+	return listing.split("\n").filter(line => line.startsWith("id "));
+}
+
+function subjectsOf(rows: readonly string[]): string[] {
+	return rows.map(row => row.split(" | ").slice(5).join(" | "));
+}
+
+test.skipIf(!available)(
+	"through real himalaya, a quoted phrase finds the messages that hold it, however it is spelled",
+	async () => {
+		expect(subjectsOf(await phraseRows('subject "Virtual Office"'))).toEqual(["Virtual Office tour"]);
+		expect(subjectsOf(await phraseRows("subject Virtual\\ Office"))).toEqual(["Virtual Office tour"]);
+		expect(subjectsOf(await phraseRows("subject Virtual and subject Office")).sort()).toEqual([
+			"Office Virtual reversed",
+			"Virtual Office tour",
+		]);
+		expect(subjectsOf(await phraseRows('subject "Invoice"'))).toEqual([]);
+		const listing = await listMessages(
+			parseListRequest({ account: "phrase", query: 'subject "Virtual Office"' }),
+			run,
+		);
+		expect(listing.split("\n")[0]).toContain(
+			'1 message in INBOX of account phrase matching "subject \\"Virtual Office\\"",',
+		);
+	},
+);
+
+test.skipIf(!available)(
+	"through real himalaya, a phrase that holds parentheses, quotes, a backslash or the words order by is matched as written",
+	async () => {
+		expect(subjectsOf(await phraseRows('subject "Plan (draft) v2"'))).toEqual(["Plan (draft) v2"]);
+		expect(subjectsOf(await phraseRows('subject "Say \\"hi\\" now"'))).toEqual(['Say "hi" now']);
+		expect(subjectsOf(await phraseRows('subject "Path C:\\\\tmp ready"'))).toEqual(["Path C:\\tmp ready"]);
+		expect(subjectsOf(await phraseRows('subject "order by Friday"'))).toEqual(["Please order by Friday"]);
+	},
+);
+
+test.skipIf(!available)(
+	"through real himalaya, phrases work after from and body and beside other filters, sorting and grouping",
+	async () => {
+		expect(subjectsOf(await phraseRows('from "Alex Ng"'))).toEqual(["Virtual Office tour"]);
+		expect(subjectsOf(await phraseRows('body "gamma delta"'))).toEqual(["Plan (draft) v2"]);
+		expect(
+			subjectsOf(
+				await phraseRows('(subject "Virtual Office" or subject "Plan (draft) v2") and not flag seen'),
+			).sort(),
+		).toEqual(["Plan (draft) v2", "Virtual Office tour"]);
+		expect(
+			subjectsOf(await phraseRows('subject "Virtual Office" or subject "Office Virtual" order by subject desc')),
+		).toEqual(["Virtual Office tour", "Office Virtual reversed"]);
+	},
+);
+
+test.skipIf(!available)(
+	"through real himalaya, a phrase with its quote left open, or with no quotes at all, is an error that says what to fix, not an empty list",
+	async () => {
+		for (const query of ['subject "Virtual Office', "subject Virtual Office"]) {
+			const message = await listMessages(parseListRequest({ account: "phrase", query }), run).catch(
+				(error: Error) => error.message,
+			);
+			expect(message).toContain("could not read the query");
+			expect(message).toContain('a phrase inside a pair of double quotes, like: subject "Virtual Office"');
+		}
+	},
+);

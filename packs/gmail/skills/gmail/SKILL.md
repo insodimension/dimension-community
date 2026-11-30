@@ -56,9 +56,7 @@ sender, recipient, subject.
 | `limit` | optional whole number from 1 to 50, 20 when left out |
 | `account` | optional himalaya account name, e.g. `company`; the default account when left out |
 
-The query uses himalaya's words, joined with `and`, `or` and `not`. Each
-filter takes one word; put a phrase in double quotes (`subject "Virtual
-Office"`), or the query is refused:
+The query uses himalaya's words, joined with `and`, `or` and `not`:
 
 - "from X" → `from <addr-or-domain>`
 - "to X" → `to <addr>`
@@ -68,8 +66,18 @@ Office"`), or the query is refused:
 - "since / before a date" → `after <yyyy-mm-dd>`, `before <yyyy-mm-dd>`, `date <yyyy-mm-dd>`
 - oldest first → `order by date asc` (newest first is the default)
 
-For example `from acme.com and after 2026-11-01`. A phrase with spaces is not
-one word: search for its most distinctive word.
+For example `from acme.com and after 2026-11-01`.
+
+A filter takes one word, or a phrase inside double quotes (`subject "Virtual
+Office"`); several words with no quotes, or a quote left open, is refused. To
+match several words in any order rather than as one phrase, join single words:
+`subject Virtual and subject Office`.
+
+The tool rewrites a quoted phrase into the escaped form himalaya reads
+(`subject Virtual\ Office`) before it runs, because himalaya 1.2.0 would
+otherwise search for the quote marks themselves and answer with an empty list.
+In bash, `himalaya envelope list` does not do that: escape each space of a
+phrase with a backslash there.
 
 `gmail_read_message` takes the `id` the list showed and the same `folder` and
 `account` (ids belong to one account and one folder). It returns the headers (From, To, Cc, Date,

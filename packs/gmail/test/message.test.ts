@@ -20,6 +20,7 @@ import {
 	resolveAttachment,
 	type SendEmailParams,
 } from "../message";
+import { allowRead, canDenyRead, denyRead } from "./unreadable";
 
 const FROM = "Me <me@gmail.com>";
 const ID = "<id-1@gmail.com>";
@@ -576,6 +577,24 @@ test.skipIf(process.platform !== "win32")("on Windows HIMALAYA_CONFIG written in
 
 test.skipIf(process.platform !== "linux")("on Linux /proc, /sys and /dev are system state, so even a readable file or the folder itself is refused", () => {
 	for (const path of ["/proc/self/status", "/sys", "/dev/null"]) expect(() => resolveAttachment(path)).toThrow(PROTECTED);
+});
+
+test.skipIf(!canDenyRead)("a file that is there but may not be read is refused with nothing-was-sent wording, and reads again once allowed", () => {
+	const locked = fileAt(join(files, "readability", "locked.pdf"), "secret");
+	const open = fileAt(join(files, "readability", "open.pdf"), "fine");
+	denyRead(locked);
+	try {
+		const message = attachmentRefusal(locked);
+		expect(message).toContain(`"${locked}" cannot be opened for reading`);
+		expect(message).toContain(", so nothing was sent.");
+		expect(message).not.toContain("There is no file at");
+		expect(message).not.toContain("is not a file");
+		expect(refusal({ ...OK, attachments: [open, locked] })).toContain("cannot be opened for reading");
+		expect(parseEmail({ ...OK, attachments: [open] }).attachments).toHaveLength(1);
+	} finally {
+		allowRead(locked);
+	}
+	expect(resolveAttachment(locked)).toMatchObject({ path: locked, name: "locked.pdf", bytes: 6 });
 });
 
 test("the 25 MB cap is on the encoded size of all the files together: 18,750,000 raw bytes fit and one more does not", () => {

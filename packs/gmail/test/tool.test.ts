@@ -6,6 +6,7 @@ import { type } from "arktype";
 import type { ProcessResult, RunHimalaya } from "../himalaya";
 import gmailExtension, { createSendEmailTool } from "../index";
 import { resolveAttachment } from "../message";
+import { allowRead, canDenyRead, denyRead } from "./unreadable";
 
 function stubHimalaya(...answers: ProcessResult[]): { readonly run: RunHimalaya; readonly calls: string[][] } {
 	const calls: string[][] = [];
@@ -313,6 +314,28 @@ test("attachments that cannot be sent are refused in plain words before himalaya
 	}
 	expect(calls).toHaveLength(0);
 });
+
+test.skipIf(!canDenyRead)(
+	"a file that is there but may not be read is refused on the card and by the send, before himalaya is run",
+	async () => {
+		const { run, calls } = stubHimalaya();
+		const report = fileOfSize("readable.pdf", 1500);
+		const locked = fileOfSize("locked.pdf", 1500);
+		denyRead(locked);
+		try {
+			const reason = refusalOf(locked);
+			expect(reason).toContain(`"${locked}" cannot be opened for reading`);
+			expect(reason).toContain("so nothing was sent");
+			expect(card({ ...ARGS, attachments: [report, locked] })).toContain(
+				[`- ${report} (1.5 KB${sandboxNote})`, `- ${locked} (refused: ${reason})`].join("\n"),
+			);
+			await expect(send(run, { ...ARGS, attachments: [report, locked] })).rejects.toThrow(reason);
+			expect(calls).toHaveLength(0);
+		} finally {
+			allowRead(locked);
+		}
+	},
+);
 
 test("a himalaya failure comes back as an error the agent can read to the person, even when himalaya exits 0 without confirming", async () => {
 	const { run } = stubHimalaya(SENDER, { exitCode: 1, stdout: "", stderr: "Error: \n   0: smtp login refused\n" });

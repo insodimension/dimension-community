@@ -1017,8 +1017,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/gmail-v0.4.0/gmail-0.4.0.tgz",
-				"sha256": "e447e2f557163f49d91dc6402b3d833e73f27869f90c3f08f0f182d4b78e07d7",
-				"size": 54044
+				"sha256": "21ad1b8e1a0a0516080060fdcff5a3981d5e8f7817fd7643733855ef0183241a",
+				"size": 57859
 			},
 			"pluginId": "gmail",
 			"title": "Gmail",
