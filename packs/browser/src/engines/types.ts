@@ -112,6 +112,7 @@ export interface EngineDriver {
   seat(key: string): EngineSeat;
   ownerOf(tabId: string): string | undefined;
   dropSeat(key: string): Promise<void>;
+  moveSeat(from: string, to: string): void;
   cdpEndpoint(): string;
   close(): Promise<void>;
   kill(options?: { application?: boolean }): Promise<void>;
@@ -120,7 +121,7 @@ export interface EngineDriver {
 export interface EngineSeat {
   readonly key: string;
   activeTabId(): string | undefined;
-  receiveNewTabs(): void;
+  claimNewTabs(): () => void;
   state(): Promise<EngineState>;
   screenshot(): Promise<Uint8Array>;
   shotForModel(request: ShotRequest): Promise<Omit<ModelShot, "url">>;

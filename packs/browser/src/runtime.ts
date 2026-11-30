@@ -160,6 +160,7 @@ const MAX_RELEASED = 64;
  */
 const VIEW_GONE_MS = 30 * 60_000;
 const MAX_FRAMES_RETAINED = 8;
+const MAX_CONTINUATION_HOPS = 16;
 /** A batch takes no new step after this long: a host times a tool call out (the desktop at 30 s). */
 const ACT_BUDGET_MS = 20_000;
 /** While a cell holds a browser the runtime reports an agent as acting on it, as of the last multiple of this: the View keeps its Take over for the whole run
@@ -280,7 +281,7 @@ interface MissedPage {
 }
 
 interface Seat {
-	readonly key: string;
+	key: string;
 	readonly page: EngineSeat;
 	url: string;
 	title: string;
@@ -300,6 +301,9 @@ interface Entry {
 	viewport: Viewport;
 	driver: EngineDriver;
 	seats: Map<string, Seat>;
+	continued: Map<string, string>;
+	watching: Map<string, number>;
+	wheelSeat: string | undefined;
 	release(): void;
 	frames: FrameRecord[];
 	/** Per-browser serializer: page reads and actions run in order. */
@@ -376,7 +380,7 @@ interface Entry {
  * holds on one session, and letting go of one must never give up the other (the person's eyes outrank a cell's tidy-up).
  */
 function openerKey(opener: BrowserOpener): string {
-	return `${opener.caller ?? ""} ${opener.session ?? ""}`;
+	return `${opener.caller ?? ""} ${opener.session ?? ""}${opener.cell ? " cell" : ""}`;
 }
 
 /** Whether `asker`'s session has this browser open — their View, their cells, or both. */
@@ -654,7 +658,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			if (released) fail("browser_closed", "The browser closed during initialization.");
 			entry = {
 				browserId: randomBytes(24).toString("base64url"),
-				profile, engine, viewport: initial.viewport, driver, seats: new Map(),
+				profile, engine, viewport: initial.viewport, driver, seats: new Map(), continued: new Map(), watching: new Map(), wheelSeat: undefined,
 				release, frames: [], queue: Promise.resolve(), inputQueue: Promise.resolve(), closed: false,
 				task: null, worker: null, publish: null, secrets: new Set(), annotations,
 				openers, takenOver: false, starting: null, agentAt: null, look: profile === null || profile === RELAY_PROFILE ? null : resolveProfileMeta(profile, this.store.meta(profile)),
@@ -876,7 +880,8 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		if (entry.closed) return { ok: false, code: "source_closed" };
 		if (!openedBy(entry.openers, session) && this.viewOf(session) !== browserId) return { ok: false, code: "not_owner" };
 		if (entry.engine !== "chromium" || this.options.headless === false) return { ok: false, code: "not_headless" };
-		const seat = this.seatOf(entry, session);
+		const seat = entry.seats.get(this.seatKey(entry, session));
+		if (seat === undefined) return { ok: false, code: "source_closed" };
 		const state = this.redact(entry, { url: seat.url, title: seat.title });
 		return { ok: true, profile: entry.profile === null ? "throwaway" : "saved", url: state.url, title: state.title };
 	}
@@ -890,7 +895,8 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		if (now - (this.previewLast.get(browserId) ?? 0) < 1_000) return undefined;
 		this.previewLast.set(browserId, now);
 		const entry = this.byId.get(browserId);
-		const jpeg = entry === undefined ? undefined : await this.seatOf(entry, session).page.previewStill().catch(() => undefined);
+		const seat = entry === undefined ? undefined : entry.seats.get(this.seatKey(entry, session));
+		const jpeg = seat === undefined ? undefined : await seat.page.previewStill().catch(() => undefined);
 		return jpeg && jpeg.byteLength <= 64 * 1024 ? Buffer.from(jpeg).toString("base64") : undefined;
 	}
 
@@ -942,9 +948,21 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		if (!entry.takenOver || entry.viewers > 0 || entry.closed || this.disposed) return;
 		entry.wheelTimer = setTimeout(() => {
 			entry.wheelTimer = undefined;
-			if (entry.takenOver && entry.viewers === 0) entry.takenOver = false;
+			if (entry.takenOver && entry.viewers === 0) this.returnWheel(entry);
 		}, this.viewGoneMs);
 		entry.wheelTimer.unref();
+	}
+
+	private returnWheel(entry: Entry): void {
+		entry.takenOver = false;
+		const seat = entry.wheelSeat;
+		entry.wheelSeat = undefined;
+		if (seat !== undefined) this.dropIfLeft(entry, seat);
+	}
+
+	private dropIfLeft(entry: Entry, session: string): void {
+		if (entry.closed) return;
+		void this.serialize(entry, () => this.leaveSeat(entry, session)).catch((error: unknown) => console.error("A chat's tabs were not closed:", describe(error)));
 	}
 
 	/** Look at `entry` again after `afterMs`. One timer per idle period, never one per call: a call only stamps `lastUsed`. */
@@ -1028,8 +1046,10 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	 * A View joined `browserId`'s live stream (stream.ts): while any View is joined nobody may give the browser up, and it is not idle.
 	 * Returns what ends that. A count, not a clock: a View whose page answers slowly is still watching.
 	 */
-	viewing(browserId: string): () => void {
+	viewing(browserId: string, session: string | undefined): () => void {
 		const entry = this.require(browserId);
+		const key = this.liveSeat(entry, session).key;
+		entry.watching.set(key, (entry.watching.get(key) ?? 0) + 1);
 		entry.viewers += 1;
 		this.watchWheel(entry);
 		this.wake(browserId);
@@ -1040,7 +1060,12 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			ended = true;
 			entry.viewers -= 1;
 			entry.lastUsed = performance.now();
+			const now = this.seatKey(entry, session);
+			const left = (entry.watching.get(now) ?? 1) - 1;
+			if (left > 0) entry.watching.set(now, left);
+			else entry.watching.delete(now);
 			this.watchWheel(entry);
+			if (left <= 0) this.dropIfLeft(entry, now);
 		};
 	}
 	previewHolding(browserId: string): () => void {
@@ -1141,12 +1166,12 @@ export class BrowserRuntime implements BrowserRuntimePort {
 
 	watchFrames(browserId: string, session: string | undefined, onFrame: (frame: LiveFrame) => void, size?: "view" | { maxWidth: 480 | 1280 }): () => void {
 		const entry = this.require(browserId);
-		return this.seatOf(entry, session).page.watchFrames(onFrame, size);
+		return this.liveSeat(entry, session).page.watchFrames(onFrame, size);
 	}
 
 	async liveState(browserId: string, session: string | undefined): Promise<BrowserState> {
 		const entry = this.require(browserId);
-		const seat = this.seatOf(entry, session);
+		const seat = this.liveSeat(entry, session);
 		const state = await this.buildState(entry, seat);
 		const picker = seat.page.picker();
 		return this.redact(entry, picker === null ? state : { ...state, picker });
@@ -1154,7 +1179,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 
 	async input(browserId: string, session: string | undefined, events: unknown): Promise<void> {
 		const entry = this.require(browserId);
-		const seat = this.seatOf(entry, session);
+		const seat = this.liveSeat(entry, session);
 		const admitted = admitInput(events, seat.viewport);
 		const run = async (): Promise<void> => {
 			if (entry.closed) fail("unknown_browser", "unknown or already closed browserId");
@@ -1343,6 +1368,55 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		}
 	}
 
+	continueProfileSession(previous: string, successor: string): void {
+		if (previous === successor) return;
+		const shown = this.viewBySession.get(previous);
+		if (shown !== undefined) {
+			this.viewBySession.delete(previous);
+			if (!this.viewBySession.has(successor)) this.viewBySession.set(successor, shown);
+		}
+		for (const openers of this.openers.values()) moveHolds(openers, previous, successor);
+		for (const entry of this.byId.values()) {
+			if (entry.closed) continue;
+			moveHolds(entry.openers, previous, successor);
+			if (entry.taskSession === previous) entry.taskSession = successor;
+			if (entry.publish?.seat === previous) entry.publish.seat = successor;
+			if (entry.probe.seat === previous) entry.probe.seat = successor;
+			for (const frame of entry.frames) if (frame.seat === previous) frame.seat = successor;
+			if (entry.wheelSeat === previous) entry.wheelSeat = successor;
+			const seat = entry.seats.get(previous);
+			if (seat === undefined) continue;
+			entry.seats.delete(previous);
+			if (!entry.seats.has(successor)) {
+				seat.key = successor;
+				entry.seats.set(successor, seat);
+				entry.continued.set(previous, successor);
+				const watched = entry.watching.get(previous);
+				if (watched !== undefined) {
+					entry.watching.delete(previous);
+					entry.watching.set(successor, (entry.watching.get(successor) ?? 0) + watched);
+				}
+			}
+			entry.driver.moveSeat(previous, successor);
+		}
+	}
+
+	private seatKey(entry: Entry, session: string | undefined): string {
+		let key = session ?? DEFAULT_SEAT;
+		for (let hop = 0; hop < MAX_CONTINUATION_HOPS; hop += 1) {
+			const next = entry.continued.get(key);
+			if (next === undefined) break;
+			key = next;
+		}
+		return key;
+	}
+
+	private liveSeat(entry: Entry, session: string | undefined): Seat {
+		const seat = entry.seats.get(this.seatKey(entry, session));
+		if (seat === undefined) fail("no_seat", "this chat has left the browser and its tabs are closed; open the browser again to see it");
+		return seat;
+	}
+
 	private seatOf(entry: Entry, session: string | undefined): Seat {
 		const key = session ?? DEFAULT_SEAT;
 		const known = entry.seats.get(key);
@@ -1353,10 +1427,22 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	}
 
 	private async leaveSeat(entry: Entry, session: string | undefined): Promise<void> {
-		if (session === undefined || openedBy(entry.openers, session) || entry.closed) return;
+		if (session === undefined || session === DEFAULT_SEAT) return;
+		const kept = (): boolean => entry.closed || openedBy(entry.openers, session) || this.personHolds(entry, session);
+		if (kept()) return;
+		if (entry.worker && entry.taskSession === session) await this.stopTask(entry);
+		if (kept()) return;
+		if (entry.publish !== null && entry.publish.seat === session && !entry.publish.confirming && isPending(entry.publish)) {
+			cancel(entry.publish, "The chat that prepared this post left the browser and its tab was closed. Nothing was submitted.");
+		}
 		entry.seats.delete(session);
+		for (const [from, to] of [...entry.continued]) if (to === session) entry.continued.delete(from);
 		for (let index = entry.frames.length - 1; index >= 0; index -= 1) if (entry.frames[index]?.seat === session) entry.frames.splice(index, 1);
 		await entry.driver.dropSeat(session);
+	}
+
+	private personHolds(entry: Entry, session: string): boolean {
+		return (entry.watching.get(session) ?? 0) > 0 || (entry.takenOver && entry.wheelSeat === session);
 	}
 
 	requireOpen(browserId: string, allowClosed = false): void {
@@ -1449,7 +1535,10 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			if (entry.starting === "task") fail("task_running", "a browser_task is starting on this browser; take over once it has finished or been cancelled");
 		}
 		// Not queued behind page work: it must hold before the agent's next step, not after its whole batch.
-		entry.takenOver = mode === "take";
+		if (mode === "take") {
+			entry.takenOver = true;
+			entry.wheelSeat = this.seatKey(entry, session);
+		} else if (entry.takenOver) this.returnWheel(entry);
 		this.watchWheel(entry);
 		// The code host holds this browser's tabs in a worker: it drops them, and stops a cell that is using the page (the cell is told human_driving) before the person's first click lands in the middle of it.
 		if (mode === "take") this.notifyEnd(entry, "taken-over");
@@ -1467,7 +1556,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		if (entry.closed || entry.retiring !== undefined) return { closed: true };
 		// Not queued behind page work, like `control`: a browser nobody is looking at must not stay refused to the agent.
 		const heldWheel = entry.takenOver;
-		entry.takenOver = false;
+		if (entry.takenOver) this.returnWheel(entry);
 		clearTimeout(entry.wheelTimer);
 		entry.wheelTimer = undefined;
 		if (this.keptOnLeave(entry, heldWheel)) return { closed: false };
@@ -1643,7 +1732,8 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	/** A page just loaded (or changed route) in the active tab: look at it shortly, once however many events come. */
 	private schedulePageProbe(entry: Entry, seat: string): void {
 		if (this.disposed || entry.closed) return;
-		entry.probe.seat = this.seatOf(entry, seat).key;
+		if (!entry.seats.has(seat)) return;
+		entry.probe.seat = seat;
 		clearTimeout(entry.probe.timer);
 		clearTimeout(entry.probe.relook);
 		const timer = setTimeout(() => void this.probeLoaded(entry), PROBE_DEBOUNCE_MS);
@@ -2158,22 +2248,28 @@ export class BrowserRuntime implements BrowserRuntimePort {
 				usage: { modelCalls: 0, inputTokens: 0, outputTokens: 0, costUsd: null },
 				...(credential ? { credential: { origin: credential.origin, created: credential.created } } : {}),
 			};
-			taskSeat.page.receiveNewTabs();
-			const worker: RunningWorker = startWorker(
-				{ cdpUrl: endpoint?.url ?? entry.driver.cdpEndpoint(), task, maxSteps, startUrl: state.url, ...(credential ? { credential: { origin: credential.origin, password: credential.password } } : {}) },
-				(step) => {
-					const record: TaskStep = { n: step.n, action: step.action, url: step.url, elapsedMs: step.elapsedMs };
-					run.steps.push(record);
-					if (run.steps.length > TASK_STEPS_RETAINED) run.steps.shift();
-					run.stepCount = Math.max(run.stepCount, step.n);
-					run.elapsedMs = step.elapsedMs;
-					run.usage = step.usage;
-					if (onStep) onStep(this.redact(entry, record), this.redact(entry, cloneTask(run)));
-				},
-			);
+			const releaseClaim = taskSeat.page.claimNewTabs();
+			let worker: RunningWorker;
+			try {
+				worker = startWorker(
+					{ cdpUrl: endpoint?.url ?? entry.driver.cdpEndpoint(), task, maxSteps, startUrl: state.url, ...(credential ? { credential: { origin: credential.origin, password: credential.password } } : {}) },
+					(step) => {
+						const record: TaskStep = { n: step.n, action: step.action, url: step.url, elapsedMs: step.elapsedMs };
+						run.steps.push(record);
+						if (run.steps.length > TASK_STEPS_RETAINED) run.steps.shift();
+						run.stepCount = Math.max(run.stepCount, step.n);
+						run.elapsedMs = step.elapsedMs;
+						run.usage = step.usage;
+						if (onStep) onStep(this.redact(entry, record), this.redact(entry, cloneTask(run)));
+					},
+				);
+			} catch (error) {
+				releaseClaim();
+				throw error;
+			}
 			entry.taskSession = caller === "model" ? session : undefined;
 			entry.taskEndpoint = endpoint;
-			const finished = worker.done.then((result) => {
+			const finished = worker.done.finally(releaseClaim).then((result) => {
 				endpoint?.close();
 				entry.taskEndpoint = undefined;
 				Object.assign(run, {
@@ -2822,6 +2918,15 @@ function timerMs(name: string, value: number | undefined, fallback: number): num
 
 function isSavedProfile(entry: Entry): boolean {
 	return entry.profile !== null && entry.profile !== RELAY_PROFILE;
+}
+
+function moveHolds(openers: Map<string, BrowserOpener>, previous: string, successor: string): void {
+	for (const [key, opener] of [...openers]) {
+		if (opener.session !== previous) continue;
+		openers.delete(key);
+		const moved: BrowserOpener = { ...opener, session: successor };
+		openers.set(openerKey(moved), moved);
+	}
 }
 
 function releaseSessionHolds(entry: Entry, sessionId: string): boolean {

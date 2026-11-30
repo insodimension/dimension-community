@@ -29,6 +29,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { z } from "zod";
 import type { PublishRecipe } from "../src/contracts";
+import type { EngineDriver, EngineSeat } from "../src/engines/types";
 import type { BrowserRuntime, BrowserRuntimeOptions } from "../src/runtime";
 import { createBrowserServer } from "../src/server";
 import { chromePidsByThrowaway, waitUntilGone } from "./chrome-processes";
@@ -116,6 +117,13 @@ async function rig(options: Omit<BrowserRuntimeOptions, "rootDir"> = {}): Promis
 			...(who === undefined ? {} : { _meta: { [CALLER]: who.caller, ...(who.session === undefined ? {} : { [SESSION]: { sessionId: who.session } }) } }),
 		})) as ToolResult;
 	return { call, runtime, fixture: startFixture(), rootDir };
+}
+
+function engineSeat(r: Rig, browserId: string, session: string): EngineSeat {
+	const seam = r.runtime as unknown as { byId: Map<string, { driver: EngineDriver }> };
+	const found = seam.byId.get(browserId);
+	if (!found) throw new Error("no such browser");
+	return found.driver.seat(session);
 }
 
 /** A tool call that must have worked; its structured content as a browser state. */
@@ -547,7 +555,7 @@ describeWithChrome("taking a browser over in the View", () => {
 				expect(refusal(await r.call("browser_control", { browserId: id, mode: "take" }, VIEW_OF_CHAT))).toContain("being prepared");
 				expect(await failureCode(() => r.runtime.control(id, "take", "app"))).toBe("publish_pending");
 				// The state the View reads is not queued behind the fill (a queued read would wait for the page this fill is held on).
-				expect((await r.runtime.liveState(id, undefined)).takenOver).toBe(false);
+				expect((await r.runtime.liveState(id, CHAT.session)).takenOver).toBe(false);
 
 				site.release();
 				const parked = await filling;
@@ -670,15 +678,12 @@ describeTasks("taking over while a task runs", () => {
 			const r = await rig();
 			const id = (await open(r, CHAT, { profile: "tasked" })).browserId;
 			// Hold the task's first look at the page (the read before its worker spawns), so the start is provably in flight.
-			// Reason: test seam into the runtime's private browser map (as publish.test.ts has); the driver's own state read is what the start awaits.
-			const seam = r.runtime as unknown as { byId: Map<string, { driver: { state(): Promise<unknown> } }> };
-			const entryOf = seam.byId.get(id);
-			if (!entryOf) throw new Error("no such browser");
-			const realState = entryOf.driver.state.bind(entryOf.driver);
+			const seat = engineSeat(r, id, "s-chat");
+			const realState = seat.state.bind(seat);
 			const reading = Promise.withResolvers<void>();
 			const resume = Promise.withResolvers<void>();
 			let gated = false;
-			entryOf.driver.state = async () => {
+			seat.state = async () => {
 				// Only the task's first read is held; any later one (the take-over's own) goes straight through.
 				if (!gated) {
 					gated = true;
@@ -726,15 +731,12 @@ describeTasks("taking over while a task runs", () => {
 		async () => {
 			const r = await rig();
 			const id = (await open(r, VIEW_OF_CHAT, { profile: "tasked" })).browserId;
-			// Hold the task's first look at the page, so the start is provably in flight (the seam of the test above).
-			const seam = r.runtime as unknown as { byId: Map<string, { driver: { state(): Promise<unknown> } }> };
-			const entryOf = seam.byId.get(id);
-			if (!entryOf) throw new Error("no such browser");
-			const realState = entryOf.driver.state.bind(entryOf.driver);
+			const seat = engineSeat(r, id, "s-chat");
+			const realState = seat.state.bind(seat);
 			const reading = Promise.withResolvers<void>();
 			const resume = Promise.withResolvers<void>();
 			let gated = false;
-			entryOf.driver.state = async () => {
+			seat.state = async () => {
 				if (!gated) {
 					gated = true;
 					reading.resolve();
@@ -1043,7 +1045,7 @@ describeWithChrome("leaving a browser for another profile in the View", () => {
 });
 
 describeWithChrome("a wheel nobody is watching", () => {
-	const wheelOf = async (r: Rig, id: string): Promise<boolean> => (await r.runtime.liveState(id, undefined)).takenOver;
+	const wheelOf = async (r: Rig, id: string): Promise<boolean> => (await r.runtime.liveState(id, CHAT.session)).takenOver;
 	// Real clock on purpose: the wheel is given back by the runtime's own timer, and "still taken a while after the View was joined or came
 	// back in time" is a negative with no signal to await. The window is set to under a second so each wait stays short.
 	const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -1053,7 +1055,7 @@ describeWithChrome("a wheel nobody is watching", () => {
 		async () => {
 			const r = await rig({ viewGoneMs: 800 });
 			const id = (await open(r, CHAT, {})).browserId;
-			const joined = r.runtime.viewing(id);
+			const joined = r.runtime.viewing(id, CHAT.session);
 			stateOf(await r.call("browser_control", { browserId: id, mode: "take" }, VIEW_OF_CHAT));
 
 			// Watched: well past the window and still taken.
@@ -1063,7 +1065,7 @@ describeWithChrome("a wheel nobody is watching", () => {
 			// The View goes and comes back inside the window: still taken, and not given back later by the first timer.
 			joined();
 			await sleep(300);
-			const rejoined = r.runtime.viewing(id);
+			const rejoined = r.runtime.viewing(id, CHAT.session);
 			await sleep(1_500);
 			expect(await wheelOf(r, id)).toBe(true);
 
@@ -1110,7 +1112,7 @@ describeWithChrome("a wheel nobody is watching", () => {
 			// Clocks from here on are driven by the test: the real ones are only needed to launch the browser.
 			jest.useFakeTimers();
 			try {
-				const joined = r.runtime.viewing(id);
+				const joined = r.runtime.viewing(id, CHAT.session);
 				stateOf(await r.call("browser_control", { browserId: id, mode: "take" }, VIEW_OF_CHAT));
 				// The document is hidden: the View closes its stream and nobody is joined.
 				joined();
@@ -1120,7 +1122,7 @@ describeWithChrome("a wheel nobody is watching", () => {
 				jest.advanceTimersByTime(24 * 60_000);
 				expect(await wheelOf(r, id)).toBe(true);
 				// The View comes back to its half-filled form: joined again, so the clock stops altogether.
-				const back = r.runtime.viewing(id);
+				const back = r.runtime.viewing(id, CHAT.session);
 				jest.advanceTimersByTime(60 * 60_000);
 				expect(await wheelOf(r, id)).toBe(true);
 

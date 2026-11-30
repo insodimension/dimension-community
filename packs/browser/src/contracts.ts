@@ -400,7 +400,7 @@ export interface BrowserOpenOptions {
  */
 /** The tool a model opened a browser with: what it is told to open another with when this one is given up (idle, to make room, left), because those two are not both in every space's list. */
 export type OpeningTool = "browser_open" | "browser_view";
-export interface BrowserOpener { caller?: ToolCaller; session?: string; tool?: OpeningTool }
+export interface BrowserOpener { caller?: ToolCaller; session?: string; tool?: OpeningTool; cell?: true }
 /** Who holds a saved profile, as `browser_profiles` tells the asking chat. No ids: only whose it is. */
 export type ProfileHolder = null | "this chat" | "human" | "another chat";
 /**
@@ -462,7 +462,7 @@ export interface BrowserRuntimePort {
    * A View joined this browser's live stream. While any View is joined nobody may give the browser up to make room, and it is never
    * idle. Returns what ends the watching (idempotent). Throws `unknown_browser`. A count, never a clock: a slow page is still watched.
    */
-  viewing(browserId: string): () => void;
+  viewing(browserId: string, session: string | undefined): () => void;
   /** A consuming preview holds idle eviction without joining the human's View or wheel. */
   previewHolding(browserId: string): () => void;
   /**
@@ -517,6 +517,7 @@ export interface BrowserRuntimePort {
   profileList(asker?: string): Promise<ProfileListing[]>;
   requireOpen(browserId: string, allowClosed?: boolean): void;
   endProfileSession(sessionId: string): Promise<void>;
+  continueProfileSession(previous: string, successor: string): void;
   /** The browsers this chat holds that are not saved profiles (Private ones, the person's own Chrome), for the View's menu; never another chat's. */
   openBrowsers(asker?: string): Promise<OpenBrowserListing[]>;
   /** The label, colour and avatar of every saved profile that has any observation, for the connection report. */

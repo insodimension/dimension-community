@@ -12,7 +12,7 @@
 	"extensions": {
 		"ai.insodimension.dimension": {
 			"contractVersion": 1,
-			"requires": { "dimension": ">=0.11.27" },
+			"requires": { "dimension": ">=0.12.14" },
 			"title": "Browser",
 			"icon": "globe",
 			"artifactories": [

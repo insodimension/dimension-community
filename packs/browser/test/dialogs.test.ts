@@ -9,6 +9,7 @@
  */
 import { afterEach, expect, test } from "bun:test";
 import puppeteer from "puppeteer-core";
+import { DEFAULT_SEAT, type EngineDriver } from "../src/engines/types";
 import type { BrowserRuntime } from "../src/runtime";
 import { BROWSER_TEST_TIMEOUT_MS, createRuntime, describeWithChrome, perform, startFixture, teardown, waitUntil, within } from "./fixture";
 
@@ -111,7 +112,9 @@ describeWithChrome("page dialogs", () => {
 			const fixture = startFixture();
 			const { runtime } = await createRuntime();
 			const { browserId } = await runtime.open({ viewport: VIEWPORT });
-			const endpoint = agentEndpoint(runtime);
+			const driver = agentDriver(runtime);
+			const endpoint = driver.cdpEndpoint();
+			const releaseClaim = driver.seat(DEFAULT_SEAT).claimNewTabs();
 			// What a task agent does: attach to the same Chrome, open its own tab, drive it.
 			const agent = await puppeteer.connect({ browserWSEndpoint: endpoint, defaultViewport: null });
 			try {
@@ -125,6 +128,7 @@ describeWithChrome("page dialogs", () => {
 				expect(state.dialogs).toEqual([{ type: "alert", message: "from the agent", handled: "accepted" }]);
 				expect(state.url).toBe(fixture.url("/page2"));
 			} finally {
+				releaseClaim();
 				await agent.disconnect();
 			}
 		},
@@ -133,10 +137,9 @@ describeWithChrome("page dialogs", () => {
 });
 
 /** The CDP endpoint a task agent is handed (`browser_task` passes exactly this), read off the runtime's only browser. */
-function agentEndpoint(runtime: BrowserRuntime): string {
-	// Reason: test seam into the runtime's private browser map; the endpoint is otherwise only handed to a task worker.
-	const browsers = (runtime as unknown as { byId: Map<string, { driver: { cdpEndpoint(): string } }> }).byId;
-	const [entry] = [...browsers.values()];
+function agentDriver(runtime: BrowserRuntime): EngineDriver {
+	const seam = runtime as unknown as { byId: Map<string, { driver: EngineDriver }> };
+	const [entry] = [...seam.byId.values()];
 	if (!entry) throw new Error("no open browser");
-	return entry.driver.cdpEndpoint();
+	return entry.driver;
 }

@@ -8,7 +8,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import type { BrowserRuntime } from "../src/runtime";
-import type { LiveFrame } from "../src/engines/types";
+import { DEFAULT_SEAT, type EngineDriver, type LiveFrame } from "../src/engines/types";
 import { BROWSER_TEST_TIMEOUT_MS, createRuntime, describeWithChrome, teardown, waitUntil } from "./fixture";
 
 const VIEWPORT = { width: 800, height: 600 };
@@ -206,15 +206,14 @@ describeWithChrome("the human's input on a real page", () => {
 		"a batch is applied however long the page takes to reach it, never dropped: a press and its release sent as two batches, the page stalled between them, still complete as one click",
 		async () => {
 			const { runtime, browserId } = await openPage();
-			// The runtime has no public door to a browser's driver; this test replaces its `input`, the way publish.test.ts does.
-			const seam = runtime as unknown as { byId: Map<string, { driver: { input(events: unknown): Promise<void> } }> };
+			const seam = runtime as unknown as { byId: Map<string, { driver: EngineDriver }> };
 			const entry = seam.byId.get(browserId);
 			if (!entry) throw new Error("no entry");
-			// The page takes the first batch and does not acknowledge it, as a renderer stuck in a navigation would; the later ones go straight through.
+			const seat = entry.driver.seat(DEFAULT_SEAT);
 			const stalled = Promise.withResolvers<void>();
 			let reached = 0;
-			const send = entry.driver.input.bind(entry.driver);
-			entry.driver.input = async (events) => {
+			const send = seat.input.bind(seat);
+			seat.input = async (events) => {
 				reached += 1;
 				if (reached === 1) await stalled.promise;
 				await send(events);

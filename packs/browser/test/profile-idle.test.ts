@@ -93,7 +93,7 @@ describeWithChrome("a saved profile's browser nobody calls", () => {
 			const rootDir = await createRoot();
 			const runtime = newRuntime(rootDir, { profileIdleMs: IDLE_MS });
 			const watched = await openProfile(runtime, rootDir, "watched", asSession("chat-a"));
-			leases.push(runtime.viewing(watched.browserId));
+			leases.push(runtime.viewing(watched.browserId, "chat-a"));
 			const taken = await openProfile(runtime, rootDir, "taken", asSession("chat-a"));
 			await runtime.control(taken.browserId, "take", "app");
 			const called = await openProfile(runtime, rootDir, "called", asSession("chat-a"));
@@ -180,7 +180,7 @@ describeWithChrome("a browser nobody holds any more", () => {
 			const rootDir = await createRoot();
 			const runtime = newRuntime(rootDir, { unheldIdleMs: UNHELD_MS });
 			const watched = await openProfile(runtime, rootDir, "watched", asSession("chat-a"));
-			const release = runtime.viewing(watched.browserId);
+			const release = runtime.viewing(watched.browserId, "chat-a");
 			leases.push(release);
 
 			await runtime.close(watched.browserId, "model", undefined, asSession("chat-a"));

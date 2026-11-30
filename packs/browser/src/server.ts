@@ -5,7 +5,7 @@ import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from "@model
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { ARTIFACTORY_HOST_CONTEXT_ENDED_METHOD } from "@dimension/sdk/artifactory";
+import { ARTIFACTORY_HOST_CONTEXT_CONTINUED_METHOD, ARTIFACTORY_HOST_CONTEXT_ENDED_METHOD } from "@dimension/sdk/artifactory";
 import type { CodeHostPort } from "./code/contracts.js";
 import { type CodeHost, createRuntimeCodeHost } from "./code/host/code-host.js";
 import { registerCodeTool } from "./code/tool.js";
@@ -288,6 +288,11 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
     method: z.literal(ARTIFACTORY_HOST_CONTEXT_ENDED_METHOD), params: contextRefSchema,
   }), async notification => {
     await runtime.endProfileSession(notification.params.sessionId);
+  });
+  server.server.setNotificationHandler(z.object({
+    method: z.literal(ARTIFACTORY_HOST_CONTEXT_CONTINUED_METHOD), params: contextRefSchema.extend({ successor: contextRefSchema }).strict(),
+  }), notification => {
+    runtime.continueProfileSession(notification.params.sessionId, notification.params.successor.sessionId);
   });
   // jev's key is read once, as the server is created. This value decides which tools exist and what their descriptions say.
   const jev = options.taskTools ?? taskToolsOffered();

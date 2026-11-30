@@ -165,7 +165,7 @@ export class RuntimeCodeBrowsers implements CodeBrowserPort {
       started.promise.then(settle, settle);
       // A browser made for an open that nobody waits for any more (its deadline passed or the cell was cancelled) must not outlive it: no Chrome, no application and no cmux connection left behind (matrix C8).
       started.promise.then(async made => {
-        if (made.created && started.waiting === 0) await this.#letGo(made.browserId, { caller: "model", session });
+        if (made.created && started.waiting === 0) await this.#letGo(made.browserId, { caller: "model", session, cell: true });
       }, () => undefined);
     }
     launch.waiting += 1;
@@ -210,7 +210,7 @@ export class RuntimeCodeBrowsers implements CodeBrowserPort {
       return { browserId: entry.browserId, created: false, wsEndpoint: entry.driver.cdpEndpoint() };
     }
     const size = req.viewport ?? CODE_VIEWPORT;
-    const state = await this.#seam.open({ engine: "chromium", viewport: { width: size.width, height: size.height } }, { caller: "model", session }, this.#lifetime(req.persist, kind));
+    const state = await this.#seam.open({ engine: "chromium", viewport: { width: size.width, height: size.height } }, { caller: "model", session, cell: true }, this.#lifetime(req.persist, kind));
     const entry = this.#seam.require(state.browserId);
     if (size.scale !== undefined && size.scale !== 1) await this.#seam.resize(state.browserId, session, { width: size.width, height: size.height }, size.scale);
     // The browser a cell made is the one `browser_view()` shows when the human has not opened another in this session.
@@ -221,7 +221,7 @@ export class RuntimeCodeBrowsers implements CodeBrowserPort {
   async #acquireSaved(session: string, kind: BrowserKind, profile: string, req: Parameters<CodeBrowserPort["acquire"]>[1]): Promise<AcquiredBrowser> {
     const size = req.viewport ?? CODE_VIEWPORT;
     const lifetime = this.#lifetime(req.persist, kind);
-    const state = await this.#seam.open({ profile, engine: "chromium", viewport: { width: size.width, height: size.height } }, { caller: "model", session }, lifetime);
+    const state = await this.#seam.open({ profile, engine: "chromium", viewport: { width: size.width, height: size.height } }, { caller: "model", session, cell: true }, lifetime);
     const entry = this.#seam.require(state.browserId);
     const created = entry.code === lifetime;
     if (!created) {
@@ -251,7 +251,7 @@ export class RuntimeCodeBrowsers implements CodeBrowserPort {
     try {
       signal.throwIfAborted();
       const lifetime = this.#lifetime(req.persist, kind, attach.label);
-      const state = await this.#seam.open({ engine: "chrome-relay" }, { caller: "model", session }, lifetime, attach);
+      const state = await this.#seam.open({ engine: "chrome-relay" }, { caller: "model", session, cell: true }, lifetime, attach);
       opened = state.browserId;
       const entry = this.#seam.require(state.browserId);
       const created = entry.code === lifetime;
@@ -265,7 +265,7 @@ export class RuntimeCodeBrowsers implements CodeBrowserPort {
       return { browserId: state.browserId, created, wsEndpoint: entry.driver.cdpEndpoint(), label: attach.label };
     } catch (error) {
       if (attach.terminate !== undefined) {
-        if (opened !== undefined) await this.#letGo(opened, { caller: "model", session });
+        if (opened !== undefined) await this.#letGo(opened, { caller: "model", session, cell: true });
         await attach.terminate().catch(() => undefined);
       }
       throw error;

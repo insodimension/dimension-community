@@ -341,7 +341,7 @@ describeWithChrome("a cell's browser has its own clock", () => {
     await valueOf(host, "seen", `await browser.open({ name: "main", url: ${JSON.stringify(pages.url("/other"))} }); 0`);
     const seen = seam.browsersOf("seen")[0]?.browserId;
     if (seen === undefined) throw new Error("a session holds no browser");
-    const leave = runtime.viewing(seen);
+    const leave = runtime.viewing(seen, "seen");
     await valueOf(host, "kept", `await browser.open({ name: "main", url: ${JSON.stringify(pages.url("/other"))}, persist: true }); 0`);
     await valueOf(host, "plain", `await browser.open({ name: "main", url: ${JSON.stringify(pages.url("/other"))} }); 0`);
     const plain = seam.browsersOf("plain")[0]?.browserId;
