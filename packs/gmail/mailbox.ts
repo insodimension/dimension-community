@@ -20,6 +20,8 @@ const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const NOT_PLAIN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 const MML_TAG = /<#(?:multipart|part)\b([^>\n]*)>|<#\/(?:multipart|part)>/g;
 const HEADER_LINE = /^([A-Za-z][A-Za-z0-9-]*):[ \t]*(.*)$/;
+const QUOTED_PHRASE = /(?<=^|[ (])(from|to|subject|body) +"((?:[^"\\]|\\["\\])*)"/g;
+const PATTERN_SPECIALS = /[\\ ()]/g;
 const MISSING =
 	"himalaya is not installed, or is not on your PATH. Open Plugins → Gmail to install it and connect your mailbox.";
 const READ_HEADERS = ["From", "To", "Cc", "Date", "Subject", "Message-ID", "In-Reply-To", "References"] as const;
@@ -77,6 +79,13 @@ function queryFrom(value: unknown): string | null {
 		);
 	}
 	return query;
+}
+
+export function himalayaQuery(query: string): string {
+	return query.replace(QUOTED_PHRASE, (_match, keyword: string, phrase: string) => {
+		const value = phrase.replace(/\\(["\\])/g, "$1").replace(PATTERN_SPECIALS, "\\$&");
+		return `${keyword} ${value}`;
+	});
 }
 
 function limitFrom(value: unknown): number {
@@ -200,12 +209,14 @@ export async function listMessages(request: ListRequest, run: RunHimalaya, signa
 			request.folder,
 			"--page-size",
 			String(request.limit),
-			...(request.query === null ? [] : ["--", request.query]),
+			...(request.query === null ? [] : ["--", himalayaQuery(request.query)]),
 		],
 		stdin: "",
 		options: { signal, timeoutMs: LIST_TIMEOUT_MS },
 		onFailure: why =>
-			`himalaya could not list the messages in ${place} (${why}). Open Plugins → Gmail to check that your mailbox is connected, and that the folder exists.`,
+			why.includes("search emails query")
+				? `himalaya could not read the query (${why}). Each filter takes one word, or a phrase inside a pair of double quotes, like: subject "Virtual Office" and after 2026-11-01`
+				: `himalaya could not list the messages in ${place} (${why}). Open Plugins → Gmail to check that your mailbox is connected, and that the folder exists.`,
 		onMissing: MISSING,
 	});
 	const envelopes = parseEnvelopes(stdout).slice(0, request.limit);

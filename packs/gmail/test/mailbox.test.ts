@@ -5,6 +5,7 @@ import { ProcessInterrupted, type ProcessResult, type RunHimalaya, type RunOptio
 import {
 	BODY_CHARS,
 	DEFAULT_LIMIT,
+	himalayaQuery,
 	listMessages,
 	MAX_LIMIT,
 	parseListRequest,
@@ -160,6 +161,63 @@ test("a list asks himalaya for JSON envelopes of one folder, one page, with the 
 	]);
 });
 
+test("a quoted phrase after from, to, subject or body reaches himalaya with its spaces escaped and no quote marks, because himalaya 1.2.0 would search for the quote marks themselves", () => {
+	for (const keyword of ["from", "to", "subject", "body"]) {
+		expect(himalayaQuery(`${keyword} "Virtual Office"`)).toBe(`${keyword} Virtual\\ Office`);
+	}
+	expect(himalayaQuery('subject "Invoice"')).toBe("subject Invoice");
+	expect(himalayaQuery('subject   "Virtual Office"')).toBe("subject Virtual\\ Office");
+	expect(himalayaQuery('subject "a  b"')).toBe("subject a\\ \\ b");
+});
+
+test("only the phrase is rewritten: the operators, dates, flags, grouping and sort around it are passed on as written", () => {
+	expect(himalayaQuery('from "Alex Ng" and subject "Virtual Office" and after 2026-11-01 order by date desc')).toBe(
+		"from Alex\\ Ng and subject Virtual\\ Office and after 2026-11-01 order by date desc",
+	);
+	expect(himalayaQuery('(from "a b" or to "c d") and not flag seen')).toBe(
+		"(from a\\ b or to c\\ d) and not flag seen",
+	);
+	expect(himalayaQuery('not subject "out of office"')).toBe("not subject out\\ of\\ office");
+	expect(himalayaQuery('subject "Re: Plan" or body "plan b"')).toBe("subject Re:\\ Plan or body plan\\ b");
+});
+
+test("inside a phrase, parentheses and backslashes are escaped for himalaya and an escaped quote becomes a plain quote", () => {
+	expect(himalayaQuery('subject "Plan (draft) v2"')).toBe("subject Plan\\ \\(draft\\)\\ v2");
+	expect(himalayaQuery('subject "C:\\\\tmp ready"')).toBe("subject C:\\\\tmp\\ ready");
+	expect(himalayaQuery('subject "say \\"hi\\" now"')).toBe('subject say\\ "hi"\\ now');
+});
+
+test("words inside a phrase are never read as the query's own words: order by, and, to and from stay part of the phrase", () => {
+	expect(himalayaQuery('subject "order by Friday"')).toBe("subject order\\ by\\ Friday");
+	expect(himalayaQuery('subject "this and that" and body "reply to \\"Ann Lee\\" soon"')).toBe(
+		'subject this\\ and\\ that and body reply\\ to\\ "Ann\\ Lee"\\ soon',
+	);
+});
+
+test("a query with no quoted phrase, or one already written with escaped spaces, or a quote left open, reaches himalaya exactly as given", () => {
+	for (const query of [
+		"not flag seen",
+		"from acme.com and after 2026-11-01",
+		"subject Virtual\\ Office",
+		"subject Virtual and subject Office",
+		"order by date asc",
+		'subject "Virtual Office',
+		'subject Virtual "Office"',
+		'flag "seen"',
+		'date "2026-11-01"',
+		'xfrom "a b"',
+	]) {
+		expect(himalayaQuery(query)).toBe(query);
+	}
+});
+
+test("a list sends himalaya the rewritten query but reports the query as the caller wrote it", async () => {
+	const { run, calls } = stubHimalaya(answer([envelope("7", { subject: "Virtual Office tour" })]));
+	const text = await listMessages(parseListRequest({ query: 'subject "Virtual Office"' }), run);
+	expect(calls[0]?.args.slice(-2)).toEqual(["--", "subject Virtual\\ Office"]);
+	expect(text).toContain('1 message in INBOX matching "subject \\"Virtual Office\\"",');
+});
+
 test("a list with an account passes --account <name> right after the verb, ahead of every option and of the -- that guards the query", async () => {
 	const { run, calls } = stubHimalaya(answer([]));
 	await listMessages(
@@ -309,6 +367,34 @@ test("a failed list reports himalaya's reason without its debug chatter; no inst
 
 	const slow = stubHimalaya(new ProcessInterrupted("timeout"));
 	expect(await refusal(listMessages(parseListRequest({}), slow.run))).toContain("did not finish within 30 seconds");
+});
+
+const BAD_QUERY_STDERR = [
+	"Error: cannot parse search emails query `subject Virtual Office Onboarding`",
+	"   ╭─[query:1:17]",
+	"   │",
+	" 1 │ subject Virtual Office Onboarding",
+	"   │                 ┬  ",
+	"   │                 ╰── found 'O' expected space between filters, `and`, `or`, or end of input",
+	"───╯",
+	"",
+].join("\n");
+
+test("a query himalaya cannot parse is an error that says what to fix, not an empty list, and its drawn diagram is left out", async () => {
+	const { run } = stubHimalaya(failed(BAD_QUERY_STDERR, 0));
+	const message = await refusal(listMessages(parseListRequest({ query: "subject Virtual Office Onboarding" }), run));
+	expect(message).toContain("could not read the query");
+	expect(message).toContain("found 'O' expected space between filters");
+	expect(message).toContain('a phrase inside a pair of double quotes, like: subject "Virtual Office" and after');
+	expect(message).not.toMatch(/[╭╮╰╯│─┬┴├┤┼]/);
+	expect(message).not.toContain("[query:1:17]");
+});
+
+test("a list that exits 0 with nothing on stdout and an Error on stderr fails with himalaya's reason, and blames the query only when the query was the cause", async () => {
+	const { run } = stubHimalaya(failed("Error: \n   0: cannot list envelopes\n   1: imap login refused\n", 0));
+	const message = await refusal(listMessages(parseListRequest({ query: "from alex" }), run));
+	expect(message).toContain("could not list the messages in INBOX (cannot list envelopes: imap login refused)");
+	expect(message).not.toContain("could not read the query");
 });
 
 test("the caller's abort signal reaches himalaya", async () => {

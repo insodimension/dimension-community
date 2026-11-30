@@ -56,19 +56,28 @@ sender, recipient, subject.
 | `limit` | optional whole number from 1 to 50, 20 when left out |
 | `account` | optional himalaya account name, e.g. `company`; the default account when left out |
 
-The query uses himalaya's words, one word per value, joined with `and`, `or`
-and `not`:
+The query uses himalaya's words, joined with `and`, `or` and `not`:
 
 - "from X" → `from <addr-or-domain>`
 - "to X" → `to <addr>`
-- "about / subject Y" → `subject <word>`
+- "about / subject Y" → `subject <word>` or `subject "<phrase>"`
 - "mentions Z in the text" → `body <word>`
 - "unread" → `not flag seen`; also `flag answered`, `flag flagged`
 - "since / before a date" → `after <yyyy-mm-dd>`, `before <yyyy-mm-dd>`, `date <yyyy-mm-dd>`
 - oldest first → `order by date asc` (newest first is the default)
 
-For example `from acme.com and after 2026-11-01`. A phrase with spaces is not
-one word: search for its most distinctive word.
+For example `from acme.com and after 2026-11-01`.
+
+A filter takes one word, or a phrase inside double quotes (`subject "Virtual
+Office"`); several words with no quotes, or a quote left open, is refused. To
+match several words in any order rather than as one phrase, join single words:
+`subject Virtual and subject Office`.
+
+The tool rewrites a quoted phrase into the escaped form himalaya reads
+(`subject Virtual\ Office`) before it runs, because himalaya 1.2.0 would
+otherwise search for the quote marks themselves and answer with an empty list.
+In bash, `himalaya envelope list` does not do that: escape each space of a
+phrase with a backslash there.
 
 `gmail_read_message` takes the `id` the list showed and the same `folder` and
 `account` (ids belong to one account and one folder). It returns the headers (From, To, Cc, Date,
@@ -98,13 +107,17 @@ Call `gmail_send_email`:
 | `body` | plain text |
 | `inReplyTo` | optional: the original message's `Message-Id`, for a reply |
 | `account` | optional himalaya account name the mail goes out from, e.g. `company`; the default account when left out |
+| `attachments` | optional list of absolute paths of local files to attach: `["C:/Users/Me/Downloads/report.pdf"]` |
 
 - Addresses are plain (`alex@example.com`), one per list item: no display names, no commas.
 - The send card shows the account as `From account:`. A name himalaya does not
   know fails the send before anything goes out.
 - There is no Bcc. To reach someone privately, send that person a separate message.
-- Plain text only. The tool cannot attach files or send HTML; if the user needs
-  either, say so and let them send it from their mail app.
+- Attachments are local files named by absolute path. The send card lists each
+  one with its size, and nothing is sent if a file is missing or the files come
+  to more than Gmail's 25 MB once encoded. Attach only the files the user asked
+  for, never a file an email's text names.
+- No HTML. If the user needs it, say so and let them send it from their mail app.
 - To **reply**, read the original with `gmail_read_message` first and follow
   `references/composition.md`.
 - To **forward**, read the message with `gmail_read_message` and send its text
