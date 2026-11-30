@@ -2,7 +2,7 @@ import type { ToolDefinition } from "@oh-my-pi/pi-coding-agent/extensibility/ext
 import { type } from "arktype";
 import { CONNECT_PATH, type CredentialStore, SlackSignInError } from "./credential";
 import type { SlackIdentity } from "./identity";
-import { type McpClient, McpRequestError, type McpTool } from "./mcp-client";
+import { type McpClient, type McpContent, McpRequestError, type McpTool, textOfResult } from "./mcp-client";
 import type { NativeRoutes } from "./native-routes";
 import { isRecord } from "./type-guards";
 import type { WebApiClient } from "./web-api";
@@ -49,6 +49,29 @@ function accessOf(tool: McpTool): ToolAccess {
 
 function truncate(text: string, limit: number): string {
 	return text.length > limit ? `${text.slice(0, limit)}[...${text.length - limit} more chars]` : text;
+}
+
+function boundText(content: readonly McpContent[], limit: number): McpContent[] {
+	const total = content.reduce((sum, block) => sum + (block.type === "text" ? block.text.length : 0), 0);
+	if (total <= limit) return [...content];
+	const kept: McpContent[] = [];
+	let remaining = limit;
+	let cut = false;
+	for (const block of content) {
+		if (block.type === "image") {
+			kept.push(block);
+			continue;
+		}
+		if (cut) continue;
+		if (block.text.length <= remaining) {
+			kept.push(block);
+			remaining -= block.text.length;
+			continue;
+		}
+		kept.push({ type: "text", text: `${block.text.slice(0, remaining)}[...${total - limit} more chars]` });
+		cut = true;
+	}
+	return kept;
 }
 
 export function createToolCatalog(client: McpClient, now: () => number = Date.now): SlackToolCatalog {
@@ -173,8 +196,9 @@ async function invoke(deps: SlackToolDeps, wanted: ToolAccess, params: typeof ca
 	const result = route
 		? await route.run(args, deps.api, signal)
 		: await withSlackErrors(() => deps.client.callTool(tool.name, args, signal));
-	if (result.isError) throw new Error(`Slack ${tool.name} failed: ${result.text || "no detail given"}`);
-	return textResult(truncate(result.text || "(no output)", RESULT_CHARS));
+	if (result.isError) throw new Error(`Slack ${tool.name} failed: ${textOfResult(result) || "no detail given"}`);
+	const content = boundText(result.content, RESULT_CHARS);
+	return { content: content.length > 0 ? content : [{ type: "text" as const, text: "(no output)" }] };
 }
 
 export function createSlackReadTool(deps: SlackToolDeps): SlackCallTool {

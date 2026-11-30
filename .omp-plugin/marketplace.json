@@ -1641,15 +1641,15 @@
 			"source": "./packs/slack",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/slack-v0.3.3/slack-0.3.3.tgz",
-				"sha256": "8045528fe834f7e50530acb7b344db1cfe91a105cf4f00db753d67e32630227b",
-				"size": 64326
+				"url": "https://github.com/insodimension/dimension-community/releases/download/slack-v0.3.4/slack-0.3.4.tgz",
+				"sha256": "a5362ca2df477696cac007341263f40edb9e64aaccab7d41eb5ab514cdbe3596",
+				"size": 65200
 			},
 			"pluginId": "slack",
 			"title": "Slack",
 			"icon": "packs/slack/assets/icon.svg",
 			"description": "Let your agent use Slack two ways: as a bot app you add to channels, or as you through your own account. Connect one or both.",
-			"version": "0.3.3",
+			"version": "0.3.4",
 			"author": {
 				"name": "Dimension"
 			},

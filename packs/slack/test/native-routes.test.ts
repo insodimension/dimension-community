@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { CONNECT_PATH, SlackSignInError } from "../credential";
+import { textOfResult } from "../mcp-client";
 import { createNativeRoutes } from "../native-routes";
 import { SlackApiError, type WebApiClient, type WebApiParams } from "../web-api";
 
@@ -90,10 +91,10 @@ test("a sent message is reported with its channel, timestamp and permalink", asy
 	const result = await run(SEND, { channel_id: "C0123ABC", message: "hello" }, api);
 
 	expect(result.isError).toBe(false);
-	expect(result.text).toContain("Message sent.");
-	expect(result.text).toContain("Channel: C0123ABC");
-	expect(result.text).toContain(`Message TS: ${POSTED_TS}`);
-	expect(result.text).toContain(`Link: ${PERMALINK}`);
+	expect(textOfResult(result)).toContain("Message sent.");
+	expect(textOfResult(result)).toContain("Channel: C0123ABC");
+	expect(textOfResult(result)).toContain(`Message TS: ${POSTED_TS}`);
+	expect(textOfResult(result)).toContain(`Link: ${PERMALINK}`);
 });
 
 test("a permalink Slack cannot produce does not turn a delivered message into a failure", async () => {
@@ -104,9 +105,9 @@ test("a permalink Slack cannot produce does not turn a delivered message into a 
 	const result = await run(SEND, { channel_id: "C0123ABC", message: "hello" }, api);
 
 	expect(result.isError).toBe(false);
-	expect(result.text).toContain("Message sent.");
-	expect(result.text).toContain(`Message TS: ${POSTED_TS}`);
-	expect(result.text).not.toContain("Link:");
+	expect(textOfResult(result)).toContain("Message sent.");
+	expect(textOfResult(result)).toContain(`Message TS: ${POSTED_TS}`);
+	expect(textOfResult(result)).not.toContain("Link:");
 });
 
 test.each([
@@ -121,10 +122,10 @@ test.each([
 		const result = await run(SEND, { channel_id: "C0123ABC", message: "hello" }, api);
 
 		expect(result.isError).toBe(false);
-		expect(result.text).toContain("Message sent.");
-		expect(result.text).toContain("Channel: C0123ABC");
-		expect(result.text).toContain(`Message TS: ${POSTED_TS}`);
-		expect(result.text).not.toContain("Link:");
+		expect(textOfResult(result)).toContain("Message sent.");
+		expect(textOfResult(result)).toContain("Channel: C0123ABC");
+		expect(textOfResult(result)).toContain(`Message TS: ${POSTED_TS}`);
+		expect(textOfResult(result)).not.toContain("Link:");
 	},
 );
 
@@ -182,10 +183,10 @@ test("a scheduled message is stored verbatim as markdown for its delivery time, 
 	expect(scheduled?.params).toEqual({ channel: "C0123ABC", markdown_text: message, post_at: POST_AT });
 	expect(calls.some(call => call.method === "chat.postMessage")).toBe(false);
 	expect(result.isError).toBe(false);
-	expect(result.text).toContain("Message scheduled.");
-	expect(result.text).toContain("Channel: C0123ABC");
-	expect(result.text).toContain(`Scheduled for: ${POST_AT_ISO}`);
-	expect(result.text).toContain("Scheduled message id: Q0123ABC");
+	expect(textOfResult(result)).toContain("Message scheduled.");
+	expect(textOfResult(result)).toContain("Channel: C0123ABC");
+	expect(textOfResult(result)).toContain(`Scheduled for: ${POST_AT_ISO}`);
+	expect(textOfResult(result)).toContain("Scheduled message id: Q0123ABC");
 });
 
 test("a scheduled thread reply carries thread_ts and the broadcast flag to Slack", async () => {
@@ -490,7 +491,7 @@ for (const route of ROUTES) {
 
 		const result = await run(route.tool, args({ channel_id: "U0123ABC" }), api);
 
-		expect(result.text).toContain("Channel: D0999XYZ");
+		expect(textOfResult(result)).toContain("Channel: D0999XYZ");
 	});
 
 	test(`${route.tool} reports the addressed id as the channel when Slack's answer names none`, async () => {
@@ -500,7 +501,7 @@ for (const route of ROUTES) {
 
 		const result = await run(route.tool, args({ channel_id: "U0123ABC" }), api);
 
-		expect(result.text).toContain("Channel: U0123ABC");
+		expect(textOfResult(result)).toContain("Channel: U0123ABC");
 	});
 
 	test.each([

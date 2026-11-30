@@ -134,16 +134,15 @@ test("a response framed as server-sent events is read, skipping notifications th
 
 	const result = await clientFor(fetcher).callTool("slack_send_message", { channel: "C1" });
 
-	expect(result).toEqual({ text: "line one\nline two", isError: false });
+	expect(result).toEqual({ content: [{ type: "text", text: "line one\nline two" }], isError: false });
 });
 
-test("a tool result flagged as an error and its non-text blocks are reported faithfully", async () => {
+test("a tool result flagged as an error keeps its text and resource blocks", async () => {
 	const failing = serverWith("tools/call", message =>
 		rpcResult(message.id, {
 			isError: true,
 			content: [
 				{ type: "text", text: "channel_not_found" },
-				{ type: "image", mimeType: "image/png", data: "AAAA" },
 				{ type: "resource", resource: { uri: "slack://canvas/1", text: "# Canvas" } },
 			],
 		}),
@@ -153,7 +152,74 @@ test("a tool result flagged as an error and its non-text blocks are reported fai
 	const result = await clientFor(fetcher).callTool("slack_send_message", {});
 
 	expect(result.isError).toBe(true);
-	expect(result.text).toBe("channel_not_found\n[image image/png omitted]\n# Canvas");
+	expect(result.content).toEqual([{ type: "text", text: "channel_not_found\n# Canvas" }]);
+});
+
+test("an image Slack returns for a file, as an image block or an image resource blob, reaches the caller as image data", async () => {
+	const fileRead = serverWith("tools/call", message =>
+		rpcResult(message.id, {
+			content: [
+				{ type: "text", text: "File F0123: screenshot.png (image/png, 190 KB)" },
+				{ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
+				{ type: "resource", resource: { uri: "slack://file/F0456", mimeType: "image/jpeg", blob: "/9j/4AAQ" } },
+				{ type: "resource", resource: { uri: "slack://file/F0789", mimeType: "application/pdf", blob: "JVBERi0=" } },
+			],
+		}),
+	);
+	const { fetcher } = fakeSlack(fileRead);
+
+	const result = await clientFor(fetcher).callTool("slack_read_file", { file_id: "F0123" });
+
+	expect(result.content).toEqual([
+		{ type: "text", text: "File F0123: screenshot.png (image/png, 190 KB)" },
+		{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
+		{ type: "text", text: "[resource slack://file/F0456]" },
+		{ type: "image", data: "/9j/4AAQ", mimeType: "image/jpeg" },
+		{ type: "text", text: "[resource slack://file/F0789]" },
+	]);
+});
+
+test("text and images Slack returns together keep the order Slack sent them in", async () => {
+	const thread = serverWith("tools/call", message =>
+		rpcResult(message.id, {
+			content: [
+				{ type: "text", text: "Thread C1/1700000000.000100" },
+				{ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
+				{ type: "text", text: "ada: here is the second one" },
+				{ type: "text", text: "bob: and a third" },
+				{ type: "resource", resource: { uri: "slack://file/F0456", mimeType: "image/jpeg", blob: "/9j/4AAQ" } },
+				{ type: "text", text: "end of thread" },
+			],
+		}),
+	);
+	const { fetcher } = fakeSlack(thread);
+
+	const result = await clientFor(fetcher).callTool("slack_read_thread", { channel_id: "C1" });
+
+	expect(result.content).toEqual([
+		{ type: "text", text: "Thread C1/1700000000.000100" },
+		{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
+		{ type: "text", text: "ada: here is the second one\nbob: and a third\n[resource slack://file/F0456]" },
+		{ type: "image", data: "/9j/4AAQ", mimeType: "image/jpeg" },
+		{ type: "text", text: "end of thread" },
+	]);
+});
+
+test("a result carrying only images and structured content keeps the images and gains the structured text first", async () => {
+	const structured = serverWith("tools/call", message =>
+		rpcResult(message.id, {
+			content: [{ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" }],
+			structuredContent: { file: "F0123" },
+		}),
+	);
+	const { fetcher } = fakeSlack(structured);
+
+	const result = await clientFor(fetcher).callTool("slack_read_file", { file_id: "F0123" });
+
+	expect(result.content).toEqual([
+		{ type: "text", text: '{"file":"F0123"}' },
+		{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
+	]);
 });
 
 test("a JSON-RPC error becomes a request error carrying Slack's message and code", async () => {
