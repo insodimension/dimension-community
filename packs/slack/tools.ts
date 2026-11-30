@@ -174,7 +174,13 @@ async function invoke(deps: SlackToolDeps, wanted: ToolAccess, params: typeof ca
 		? await route.run(args, deps.api, signal)
 		: await withSlackErrors(() => deps.client.callTool(tool.name, args, signal));
 	if (result.isError) throw new Error(`Slack ${tool.name} failed: ${result.text || "no detail given"}`);
-	return textResult(truncate(result.text || "(no output)", RESULT_CHARS));
+	const text = truncate(result.text || (result.images.length ? "" : "(no output)"), RESULT_CHARS);
+	return {
+		content: [
+			...(text ? [{ type: "text" as const, text }] : []),
+			...result.images.map(image => ({ type: "image" as const, data: image.data, mimeType: image.mimeType })),
+		],
+	};
 }
 
 export function createSlackReadTool(deps: SlackToolDeps): SlackCallTool {

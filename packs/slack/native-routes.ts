@@ -145,7 +145,7 @@ async function permalinkOf(
 }
 
 function report(lines: readonly (string | undefined)[]): McpToolResult {
-	return { text: lines.filter((line): line is string => line !== undefined).join("\n"), isError: false };
+	return { text: lines.filter((line): line is string => line !== undefined).join("\n"), images: [], isError: false };
 }
 
 const sendMessage: NativeRoute = {

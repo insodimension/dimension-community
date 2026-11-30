@@ -20,8 +20,14 @@ export interface McpTool {
 	readonly annotations: McpToolAnnotations;
 }
 
+export interface McpImage {
+	readonly data: string;
+	readonly mimeType: string;
+}
+
 export interface McpToolResult {
 	readonly text: string;
+	readonly images: readonly McpImage[];
 	readonly isError: boolean;
 }
 
@@ -121,12 +127,22 @@ function toTool(raw: unknown): McpTool[] {
 	];
 }
 
-function renderBlock(block: unknown): string {
-	if (!isRecord(block)) return "";
-	if (block.type === "text" && typeof block.text === "string") return block.text;
-	if (block.type === "image") {
-		return `[image ${typeof block.mimeType === "string" ? block.mimeType : "data"} omitted]`;
+function imageOf(block: unknown): McpImage | undefined {
+	if (!isRecord(block)) return undefined;
+	if (block.type === "image" && typeof block.data === "string" && typeof block.mimeType === "string") {
+		return { data: block.data, mimeType: block.mimeType };
 	}
+	if (block.type !== "resource" || !isRecord(block.resource)) return undefined;
+	const { blob, mimeType } = block.resource;
+	if (typeof blob === "string" && typeof mimeType === "string" && mimeType.startsWith("image/")) {
+		return { data: blob, mimeType };
+	}
+	return undefined;
+}
+
+function renderBlock(block: unknown): string {
+	if (!isRecord(block) || imageOf(block)) return "";
+	if (block.type === "text" && typeof block.text === "string") return block.text;
 	if (block.type === "resource" && isRecord(block.resource)) {
 		const { text, uri } = block.resource;
 		if (typeof text === "string") return text;
@@ -139,6 +155,11 @@ function renderBlock(block: unknown): string {
 function renderContent(content: unknown): string {
 	if (!Array.isArray(content)) return "";
 	return content.map(renderBlock).filter(Boolean).join("\n");
+}
+
+function imagesOf(content: unknown): McpImage[] {
+	if (!Array.isArray(content)) return [];
+	return content.flatMap(block => imageOf(block) ?? []);
 }
 
 export function createMcpClient(options: McpClientOptions): McpClient {
@@ -253,7 +274,7 @@ export function createMcpClient(options: McpClientOptions): McpClient {
 		}
 		const rendered = renderContent(result.content);
 		const text = rendered || (result.structuredContent === undefined ? "" : JSON.stringify(result.structuredContent));
-		return { text, isError: result.isError === true };
+		return { text, images: imagesOf(result.content), isError: result.isError === true };
 	}
 
 	return { listTools, callTool };

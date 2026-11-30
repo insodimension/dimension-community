@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { ToolDefinition } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { resolveApproval } from "@oh-my-pi/pi-coding-agent/tools/approval";
 import { type CredentialStore, SlackSignInError, type StoredCredential } from "../credential";
-import { type McpClient, McpRequestError, type McpTool } from "../mcp-client";
+import { createMcpClient, type McpClient, McpRequestError, type McpTool, type McpToolResult } from "../mcp-client";
 import { createNativeRoutes, type NativeRoutes } from "../native-routes";
 import {
 	approvalDetails,
@@ -24,6 +24,7 @@ const SEND: McpTool = { name: "slack_send_message", description: "Send a message
 const UNLABELLED_READ: McpTool = { name: "slack_read_channel", description: "Read a channel", annotations: {} };
 const SCHEDULE: McpTool = { name: "slack_schedule_message", description: "Schedule a message", annotations: {} };
 const REACT: McpTool = { name: "slack_add_reaction", description: "Add a reaction", annotations: {} };
+const READ_FILE: McpTool = { name: "slack_read_file", description: "Read a file", annotations: { readOnlyHint: true } };
 
 const NO_CONTEXT = {} as Parameters<ToolDefinition["execute"]>[4];
 
@@ -57,7 +58,7 @@ function harness(
 			options.callTool ??
 			(async (name, args) => {
 				calls.push({ name, args });
-				return { text: `ran ${name}`, isError: false };
+				return { text: `ran ${name}`, images: [], isError: false };
 			}),
 	};
 	const credential: StoredCredential = options.credential ?? { access: "xoxp-1", scopes: ["chat:write"] };
@@ -120,6 +121,28 @@ test("slack_read runs a read-only tool with the arguments it was given", async (
 
 	expect(textOf(result)).toBe("ran slack_search_public");
 	expect(calls).toEqual([{ name: "slack_search_public", args: { query: "launch" } }]);
+});
+
+test("slack_read hands an image Slack's MCP server returns for a file to the model as image content", async () => {
+	const screenshot = { type: "image", mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUg==" };
+	const slackMcp = (async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+		const message = JSON.parse(String(init?.body)) as { id?: number; method: string };
+		if (message.method === "notifications/initialized") return new Response(null, { status: 202 });
+		const result =
+			message.method === "initialize"
+				? { protocolVersion: "2025-06-18", capabilities: {} }
+				: { content: [{ type: "text", text: "F0123 screenshot.png image/png 190 KB" }, screenshot] };
+		return Response.json({ jsonrpc: "2.0", id: message.id, result });
+	}) as typeof fetch;
+	const client = createMcpClient({ fetch: slackMcp, accessToken: async () => "xoxp-1", renewRejected: async t => t });
+	const { deps } = harness({ tools: [READ_FILE], callTool: client.callTool });
+
+	const result = await run(createSlackReadTool(deps), { tool: "slack_read_file", arguments: { file_id: "F0123" } });
+
+	expect(result.content).toEqual([
+		{ type: "text", text: "F0123 screenshot.png image/png 190 KB" },
+		{ type: "image", mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUg==" },
+	]);
 });
 
 test("slack_act runs a write tool", async () => {
@@ -255,7 +278,7 @@ test("Slack's refusals reach the agent as actionable errors", async () => {
 		"may not have approved the Dimension app",
 	);
 
-	const failing = harness({ callTool: async () => ({ text: "channel_not_found", isError: true }) });
+	const failing = harness({ callTool: async () => ({ text: "channel_not_found", images: [], isError: true }) });
 	await expect(run(createSlackActTool(failing.deps), { tool: "slack_send_message", arguments: {} })).rejects.toThrow(
 		"Slack slack_send_message failed: channel_not_found",
 	);
@@ -273,8 +296,8 @@ test.each([
 		const { deps } = harness({
 			callTool: (_toolName, _args, signal) => {
 				reachedSlack = true;
-				const answer = Promise.withResolvers<{ text: string; isError: boolean }>();
-				if (!signal) answer.resolve({ text: "Slack answered anyway", isError: false });
+				const answer = Promise.withResolvers<McpToolResult>();
+				if (!signal) answer.resolve({ text: "Slack answered anyway", images: [], isError: false });
 				else if (signal.aborted) answer.reject(cancelled);
 				else signal.addEventListener("abort", () => answer.reject(cancelled), { once: true });
 				return answer.promise;
