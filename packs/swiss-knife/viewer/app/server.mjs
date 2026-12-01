@@ -34746,7 +34746,8 @@ import { pipeline } from "node:stream/promises";
 // src/page-recordings.ts
 var MAX_PAGE_RECORDINGS = 256;
 var RECORDING_EXTENSIONS = "mp3|wav|flac|ogg|oga|opus|m4a|m4b|aac|weba|mka|mp4|m4v|mov|webm|ogv|mkv";
-var MEDIA_TAG = /<(?:audio|video|source)\b[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
+var MEDIA_TAG_START = /<(?:audio|video|source)\b/gi;
+var TAG_SRC = /\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i;
 var QUOTED_RECORDING = new RegExp(`(["'\`])([^"'\`\\n\\r<>\\\\]{1,512}?\\.(?:${RECORDING_EXTENSIONS})(?:[?#][^"'\`\\n\\r<>\\\\]*)?)\\1`, "gi");
 var ENTITY = /&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|(amp|quot|apos|lt|gt));/g;
 var NAMED_ENTITIES = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">" };
@@ -34794,8 +34795,13 @@ function pageRecordings(page) {
     if (route !== void 0) routes.add(route);
     return routes.size < MAX_PAGE_RECORDINGS;
   };
-  for (const match of page.matchAll(MEDIA_TAG)) {
-    if (!add(decodeEntities(match[1] ?? match[2] ?? match[3] ?? ""))) return routes;
+  const starts = Array.from(page.matchAll(MEDIA_TAG_START), (start) => start.index ?? 0);
+  let tagEnd = -1;
+  for (const [index, at] of starts.entries()) {
+    if (at >= tagEnd) tagEnd = page.indexOf(">", at);
+    if (tagEnd === -1) break;
+    const src = TAG_SRC.exec(page.slice(at, Math.min(tagEnd, starts[index + 1] ?? tagEnd)));
+    if (src !== null && !add(decodeEntities(src[1] ?? src[2] ?? src[3] ?? ""))) return routes;
   }
   for (const match of page.matchAll(QUOTED_RECORDING)) {
     if (!add(match[2] ?? "")) return routes;

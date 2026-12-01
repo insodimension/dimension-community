@@ -37,6 +37,18 @@ describe("pageRecordings: what a page names", () => {
 		const page = Array.from({ length: MAX_PAGE_RECORDINGS + 10 }, (_, index) => `<audio src='c/${index}.wav'></audio>`).join("");
 		expect(pageRecordings(page).size).toBe(MAX_PAGE_RECORDINGS);
 	});
+
+	test("an unclosed media tag repeated through a large page is read in linear time", () => {
+		const started = performance.now();
+		expect(pageRecordings("<audio x ".repeat(120_000)).size).toBe(0);
+		expect(performance.now() - started).toBeLessThan(1_000);
+	});
+
+	test("many media tag starts sharing one closing bracket are read in linear time", () => {
+		const started = performance.now();
+		expect([...pageRecordings(`${"<audio ".repeat(150_000)} src="clips/a.wav">`)]).toEqual(["clips/a.wav"]);
+		expect(performance.now() - started).toBeLessThan(1_000);
+	});
 });
 
 describe("recordingRoute and routeSegments agree with the browser's resolution", () => {
