@@ -1,0 +1,104 @@
+{
+	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+	"name": "speech-qwen",
+	"version": "0.1.0",
+	"description": "Talk live, hear replies and dictate with Alibaba's Qwen-Audio-3.1 models. Paste your own Model Studio API key and workspace ID to connect; until then it is idle and sends nothing.",
+	"author": {
+		"name": "Dimension"
+	},
+	"license": "MIT",
+	"keywords": [
+		"speech",
+		"voice",
+		"qwen",
+		"alibaba",
+		"dashscope",
+		"tts",
+		"stt",
+		"dictation",
+		"live",
+		"realtime",
+		"provider"
+	],
+	"extensions": {
+		"ai.insodimension.dimension": {
+			"contractVersion": 1,
+			"requires": { "dimension": ">=0.11.4" },
+			"title": "Qwen voice",
+			"channel": "canary",
+			"icon": "assets/icon.svg",
+			"category": "connector",
+			"defaultEnabled": false,
+			"entry": "src/index.ts",
+			"providers": {
+				"speech": [
+					{
+						"id": "qwen",
+						"speak": true,
+						"listen": true,
+						"converse": true
+					}
+				]
+			},
+			"connect": {
+				"kind": [
+					"form"
+				],
+				"setup": [
+					{
+						"title": "Create a Model Studio API key",
+						"detail": "In Alibaba Cloud Model Studio open API Keys and create a key in the region you will use (Singapore or Beijing; a key works only in its own region). The key stays on this machine and is sent only to your workspace's address on maas.aliyuncs.com, and only once you have connected it here and chosen Qwen for a voice role. A key that is only set in the environment (DASHSCOPE_API_KEY) is not used.",
+						"url": "https://modelstudio.console.alibabacloud.com/ap-southeast-1/?tab=model#/api-key",
+						"urlLabel": "Open Model Studio API keys"
+					},
+					{
+						"title": "Copy your workspace ID",
+						"detail": "Qwen-Audio-3.1 answers only on a workspace's own address, so the pack needs the workspace ID from the same region as the key (Model Studio, Settings, Workspace).",
+						"url": "https://modelstudio.console.alibabacloud.com/ap-southeast-1/settings/workspace",
+						"urlLabel": "Open Model Studio workspaces"
+					},
+					{
+						"title": "Choose it in a voice profile",
+						"detail": "Connecting changes nobody's voice. A voice profile picks Qwen by naming provider \"qwen\", a model and a voice: qwen-audio-3.1-tts-flash speaks (for example with Emily_v3.1), qwen-audio-3.1-asr-flash listens and qwen-audio-3.1-live talks live (for example with yunshu). The qwen profile shipped with this pack listens and speaks with Qwen only; the live-qwen profile lists Qwen under converse. A live call is billed by Model Studio per second the call is open, silence included."
+					}
+				],
+				"form": [
+					{
+						"id": "apiKey",
+						"label": "Model Studio API key",
+						"secret": true,
+						"help": "A Model Studio (DashScope) API key for the region below. Stored only on this machine.",
+						"helpUrl": "https://modelstudio.console.alibabacloud.com/ap-southeast-1/?tab=model#/api-key",
+						"helpUrlLabel": "Open Model Studio API keys"
+					},
+					{
+						"id": "workspaceId",
+						"label": "Workspace ID",
+						"placeholder": "llm-...",
+						"help": "The Model Studio workspace the key belongs to.",
+						"helpUrl": "https://modelstudio.console.alibabacloud.com/ap-southeast-1/settings/workspace",
+						"helpUrlLabel": "Open Model Studio workspaces"
+					},
+					{
+						"id": "region",
+						"label": "Region",
+						"options": [
+							{
+								"value": "ap-southeast-1",
+								"label": "Singapore"
+							},
+							{
+								"value": "cn-beijing",
+								"label": "China (Beijing)"
+							}
+						],
+						"defaultValue": "ap-southeast-1",
+						"help": "The region the key and the workspace were created in."
+					}
+				],
+				"configTemplate": "connect/key.template.json",
+				"configTarget": "~/.config/dimension-speech/qwen.json"
+			}
+		}
+	}
+}
