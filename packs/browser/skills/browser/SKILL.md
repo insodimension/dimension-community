@@ -55,9 +55,9 @@ shows the user a browser you hold.
   already has open is joined, and you open tabs of your own on it (opening it
   with a `url` gives you the first). Make a new
   one (`personal`, `work`, `jobs`…, with `create: true`) only when the user asks
-  for one, to keep logins and cookies across sessions. Profiles never share
-  cookies. `browser_profile_remove({ profile })` deletes one made by mistake (never
-  the Default one, one that is open, or one seen signed in anywhere).
+  for one, or asks you to connect an account to its own profile, to keep logins
+  and cookies across sessions. Profiles never share cookies. Only the user
+  removes a profile, from the Browser's profile menu.
 - `engine`: `chromium` (default, a Chrome this pack manages) or `chrome-relay`
   (the user's own running Chrome; its profile is always `relay`, which you may
   omit). `abp` and `browser4` are refused with the reason.

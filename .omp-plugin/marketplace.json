@@ -192,8 +192,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/browser-v0.9.28/browser-0.9.28.tgz",
-				"sha256": "5807c439ffbac47b6b8fc8cbc0565773ec66328fe479450dbf6bc537bbdfe527",
-				"size": 1995898
+				"sha256": "c5a121a12f958fa6d176dac3a99b55da4116a35389e6672b07382bf013f89475",
+				"size": 1998294
 			},
 			"pluginId": "browser",
 			"title": "Browser",

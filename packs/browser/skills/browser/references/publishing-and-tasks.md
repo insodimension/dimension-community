@@ -9,7 +9,8 @@ apply to it. Open, view, snapshot, act, read and close are in [steps.md](steps.m
 ## Connect a platform
 
 One named profile per account, signed in once; the login persists in it across
-restarts. `browser_open({ profile, url })` on the site's login page, then sign in
+restarts. The first time, make it: `browser_open({ profile, create: true, url })` on the
+site's login page (a saved one opens without `create`), then sign in
 yourself with `browser_act` (`useSavedPassword` or `generatePassword` for the password) or let
 the user sign in in the Browser View (`browser_view`). `browser_task` refuses a
 profile a Traction account posts from (below), so it never signs in such an account. A verification step (CAPTCHA, email or
@@ -18,7 +19,8 @@ it. Verify with `browser_publish` `mode: "check"` (below): `signed-in` means the
 account is connected.
 
 `browser_task` `credential` and `browser_publish` need a profile: on a throwaway
-browser they fail `profile_required`, so close it and open again with a name. On
+browser they fail `profile_required`, so close it and open again with the account's
+profile (`create: true` the first time). On
 `engine: "chrome-relay"` (the user's own Chrome) `browser_task` is refused; use a
 chromium browser for the task agent. `browser_task` also takes a password in `task`,
 but anything put in `task` lands in the session transcript: prefer `credential`.

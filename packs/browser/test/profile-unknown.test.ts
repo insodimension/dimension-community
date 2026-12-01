@@ -5,7 +5,8 @@ import { afterEach, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { type CallToolResult, CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
-import { looksLikeId } from "../src/profile-name";
+import type { EffectGuard } from "../src/contracts";
+import { checkNewProfile } from "../src/profile-meta";
 import type { BrowserRuntime } from "../src/runtime";
 import { createBrowserServer } from "../src/server";
 import { BrowserRuntimeError, ProfileStore } from "../src/store";
@@ -13,8 +14,8 @@ import { BROWSER_TEST_TIMEOUT_MS, createRoot, describeWithChrome, failureCode, n
 
 const CALLER = "ai.insodimension/caller";
 const clients: Client[] = [];
-const BROWSER_ID_SHAPED = "Ab3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY";
-const SESSION_ID_SHAPED = "01m1y4p5hz5asbhbyjds9ec0bm";
+const HANDLE_PROFILE = "traction-x-gamer4life2k24";
+const CHAT = { caller: "model", session: "chat" } as const;
 
 afterEach(async () => {
 	for (const client of clients.splice(0)) await client.close().catch(() => undefined);
@@ -51,109 +52,156 @@ async function connect(runtime: BrowserRuntime, rootDir: string): Promise<Client
 	return client;
 }
 
-const asModel = async (client: Client, name: string, args: Record<string, unknown>): Promise<CallToolResult> =>
-	CallToolResultSchema.parse(await client.callTool({ name, arguments: args, _meta: { [CALLER]: "model" } }));
+const callAs = async (client: Client, caller: "model" | "app", name: string, args: Record<string, unknown>): Promise<CallToolResult> =>
+	CallToolResultSchema.parse(await client.callTool({ name, arguments: args, _meta: { [CALLER]: caller } }));
 
 const textOf = (result: CallToolResult): string => result.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
 
-test("ids are told from names: a browserId, a session id and a hex token look like ids; names people pick do not", () => {
-	for (const id of [BROWSER_ID_SHAPED, BROWSER_ID_SHAPED.toLowerCase(), SESSION_ID_SHAPED, "9f86d081884c7d659a2feaa0c55ad015", "123e4567-e89b-12d3-a456-426614174000"]) expect({ id, looksLikeId: looksLikeId(id) }).toEqual({ id, looksLikeId: true });
-	for (const name of ["work", "default", "traction-x-acme", "bench-codex", "client-acme-2026-marketing-team1", "reddit-1", "a".repeat(48), "Work Account"]) expect({ name, looksLikeId: looksLikeId(name) }).toEqual({ name, looksLikeId: false });
-});
+const ticks = async (count: number): Promise<void> => {
+	for (let tick = 0; tick < count; tick += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+};
 
-test("a name that is no saved profile is refused with the saved ones and creates nothing; create: true makes it", async () => {
+test("a name that is no saved profile is refused with the saved ones and creates nothing; create: true makes it, and create: false is the same as leaving it out", async () => {
 	const { runtime, rootDir } = await launchless();
 	await runtime.addProfile({ name: "Personal" }, "app");
-	const refused = await refusal(() => runtime.open({ profile: "work" }, { caller: "model", session: "chat" }));
-	expect(refused.code).toBe("profile_unknown");
-	expect(refused.message).toContain("personal");
-	expect(refused.message).toContain("create: true");
+	for (const create of [undefined, false]) {
+		const refused = await refusal(() => runtime.open({ profile: "work", ...(create === undefined ? {} : { create }) }, CHAT));
+		expect({ create, code: refused.code }).toEqual({ create, code: "profile_unknown" });
+		expect(refused.message).toContain("personal");
+		expect(refused.message).toContain("create: true");
+	}
 	expect(await folders(rootDir)).toEqual(["personal"]);
-	expect((await refusal(() => runtime.open({ profile: "work", create: true }, { caller: "model", session: "chat" }))).code).toBe("launch_failed");
+	expect((await refusal(() => runtime.open({ profile: "work", create: true }, CHAT))).code).toBe("launch_failed");
 	expect(await folders(rootDir)).toEqual(["personal", "work"]);
 });
 
 test("create without a profile is refused, and the person's Default opens without create", async () => {
 	const { runtime, rootDir } = await launchless();
-	expect((await refusal(() => runtime.open({ create: true }, { caller: "model", session: "chat" }))).code).toBe("bad_profile");
+	expect((await refusal(() => runtime.open({ create: true }, CHAT))).code).toBe("bad_profile");
 	expect((await refusal(() => runtime.open({ profile: "default" }, { caller: "app", session: "chat" }))).code).toBe("launch_failed");
 	expect(await folders(rootDir)).toEqual(["default"]);
 });
 
-test("an id-shaped name is refused even with create, pointing to browserId, and leaves no folder", async () => {
+test("a profile named after a handle that mixes letters and digits is made with create, and opens once it exists, from every door", async () => {
 	const { runtime, rootDir } = await launchless();
-	for (const id of [BROWSER_ID_SHAPED, BROWSER_ID_SHAPED.toLowerCase(), SESSION_ID_SHAPED]) {
-		for (const create of [false, true]) {
-			const refused = await refusal(() => runtime.open({ profile: id, create }, { caller: "model", session: "chat" }));
-			expect({ id, create, code: refused.code }).toEqual({ id, create, code: "profile_is_id" });
-			expect(refused.message).toContain("browserId");
-		}
+	expect((await refusal(() => runtime.open({ profile: HANDLE_PROFILE, create: true }, CHAT))).code).toBe("launch_failed");
+	expect(await folders(rootDir)).toEqual([HANDLE_PROFILE]);
+	expect((await refusal(() => runtime.open({ profile: HANDLE_PROFILE }, CHAT))).code).toBe("launch_failed");
+	expect(runtime.codeSeam().resolveProfile(HANDLE_PROFILE)).toBe(HANDLE_PROFILE);
+	const client = await connect(runtime, rootDir);
+	for (const name of ["browser_view", "browser_open"]) {
+		const text = textOf(await callAs(client, "model", name, { profile: HANDLE_PROFILE }));
+		expect({ name, refusedAsUnknown: text.includes("no saved profile"), refusedAsId: text.includes("looks like an id") }).toEqual({ name, refusedAsUnknown: false, refusedAsId: false });
 	}
-	expect(await folders(rootDir)).toEqual([]);
+	expect(checkNewProfile("user123abc456def", [])).toEqual({ ok: true, slug: "user123abc456def", label: "user123abc456def" });
 });
 
-test("browser_view and browser_open refuse an unknown profile through the real server; browser_view takes create", async () => {
+test("browser_view and browser_open refuse an unknown profile through the real server; browser_view takes create, and create: false never counts as one", async () => {
 	const { runtime, rootDir } = await launchless();
 	await runtime.addProfile({ name: "Personal" }, "app");
 	const client = await connect(runtime, rootDir);
 	for (const name of ["browser_view", "browser_open"]) {
-		const unknown = await asModel(client, name, { profile: "epic" });
-		expect(unknown.isError).toBe(true);
-		expect(textOf(unknown)).toContain("no saved profile is named \"epic\"");
-		expect(textOf(unknown)).toContain("personal");
-		const id = await asModel(client, name, { profile: BROWSER_ID_SHAPED, create: true });
-		expect(textOf(id)).toContain("looks like an id");
+		for (const create of [undefined, false]) {
+			const unknown = await callAs(client, "model", name, { profile: "epic", ...(create === undefined ? {} : { create }) });
+			expect(unknown.isError).toBe(true);
+			expect(textOf(unknown)).toContain("no saved profile is named \"epic\"");
+			expect(textOf(unknown)).toContain("personal");
+		}
 	}
 	expect(await folders(rootDir)).toEqual(["personal"]);
-	const created = await asModel(client, "browser_view", { profile: "epic", create: true });
+	const created = await callAs(client, "model", "browser_view", { profile: "epic", create: true });
 	expect(textOf(created)).not.toContain("no saved profile");
 	expect(await folders(rootDir)).toEqual(["epic", "personal"]);
-	const withId = await asModel(client, "browser_view", { browserId: "x".repeat(32), create: true });
-	expect(textOf(withId)).toContain("pass it alone, without profile, create");
+	expect(textOf(await callAs(client, "model", "browser_view", { browserId: "x".repeat(32), create: true }))).toContain("pass it alone, without profile, create");
+	expect(textOf(await callAs(client, "model", "browser_view", { browserId: "x".repeat(32), create: false }))).not.toContain("pass it alone");
 });
 
 test("a browser_run cell's profile goes through the same resolver: an unknown name is refused, not created", async () => {
 	const { runtime, rootDir } = await launchless();
-	const seam = runtime.codeSeam();
-	expect(await failureCode(async () => seam.resolveProfile("epic"))).toBe("profile_unknown");
-	expect(await failureCode(async () => seam.resolveProfile(SESSION_ID_SHAPED))).toBe("profile_is_id");
+	expect(await failureCode(async () => runtime.codeSeam().resolveProfile("epic"))).toBe("profile_unknown");
 	expect(await folders(rootDir)).toEqual([]);
 });
 
-test("browser_profile_remove deletes a stray profile, the id-shaped one the old bug made included, and nothing it should keep", async () => {
+test("only the person removes a profile: a model is never offered browser_profile_remove and the runtime refuses it", async () => {
+	const { runtime, rootDir } = await launchless();
+	await runtime.addProfile({ name: "Stray" }, "app");
+	const client = await connect(runtime, rootDir);
+	const tool = (await client.listTools()).tools.find((listed) => listed.name === "browser_profile_remove");
+	expect((tool?._meta as { ui?: { visibility?: string[] } } | undefined)?.ui?.visibility).toEqual(["app"]);
+	for (const caller of ["model", undefined] as const) {
+		expect(await failureCode(() => runtime.removeProfile("stray", caller))).toBe("human_only");
+	}
+	expect(textOf(await callAs(client, "model", "browser_profile_remove", { profile: "stray" }))).toContain("only the person in the View");
+	expect(await folders(rootDir)).toEqual(["stray"]);
+});
+
+test("the person removes a stray, an id-shaped one and one seen signed in; Default, one in use and an unknown name are refused; nothing is left behind", async () => {
 	const { runtime, rootDir } = await launchless();
 	const client = await connect(runtime, rootDir);
 	const store = new ProfileStore(rootDir);
+	const idShaped = "ab3de5fg7hj9kl1mn3pq5rs7tu9vw1xy";
 	await runtime.addProfile({ name: "Stray" }, "app");
-	await mkdir(store.userDataDir(BROWSER_ID_SHAPED.toLowerCase()), { recursive: true });
+	await mkdir(store.userDataDir(idShaped), { recursive: true });
 	await runtime.addProfile({ name: "Work" }, "app");
 	store.recordConnection("work", "mail.example.com", { signedIn: true, observedAt: Date.now() });
 	await runtime.addProfile({ name: "Busy" }, "app");
 	const busyLock = new ProfileStore(rootDir).acquireLock("busy");
 	store.ensureProfile("default");
 
-	const removed = await asModel(client, "browser_profile_remove", { profile: "Stray" });
-	expect(removed.structuredContent).toEqual({ removed: "stray" });
-	expect(await runtime.removeProfile(BROWSER_ID_SHAPED)).toEqual({ removed: BROWSER_ID_SHAPED.toLowerCase() });
-	expect(existsSync(store.profileDir("stray"))).toBe(false);
-
-	expect(await failureCode(() => runtime.removeProfile("work"))).toBe("profile_signed_in");
-	expect(await failureCode(() => runtime.removeProfile("busy"))).toBe("profile_in_use");
-	expect(await failureCode(() => runtime.removeProfile("default"))).toBe("profile_kept");
-	expect(await failureCode(() => runtime.removeProfile("nothing-here"))).toBe("profile_unknown");
+	expect((await callAs(client, "app", "browser_profile_remove", { profile: "Stray" })).structuredContent).toEqual({ removed: "stray" });
+	expect(await runtime.removeProfile(idShaped, "app")).toEqual({ removed: idShaped });
+	expect(await runtime.removeProfile("work", "app")).toEqual({ removed: "work" });
+	expect(await failureCode(() => runtime.removeProfile("busy", "app"))).toBe("profile_in_use");
+	expect(await failureCode(() => runtime.removeProfile("default", "app"))).toBe("profile_kept");
+	expect(await failureCode(() => runtime.removeProfile("nothing-here", "app"))).toBe("profile_unknown");
 	store.releaseLock(busyLock);
-	expect(await folders(rootDir)).toEqual(["busy", "default", "work"]);
-	expect((await runtime.profileList()).map((profile) => profile.name)).toEqual(["busy", "default", "work"]);
+	expect(await folders(rootDir)).toEqual(["busy", "default"]);
+	expect((await runtime.profileList()).map((profile) => profile.name)).toEqual(["busy", "default"]);
+});
+
+test("a removed profile's leftover folder is deleted at the next start, and never listed meanwhile", async () => {
+	const rootDir = await createRoot();
+	const store = new ProfileStore(rootDir);
+	await mkdir(join(store.profilesRoot, ".removing-old-0a1b2c", "chrome"), { recursive: true });
+	expect(store.list()).toEqual([]);
+	newRuntime(rootDir, { executablePath: join(rootDir, "no-such-chrome") });
+	expect(await folders(rootDir)).toEqual([]);
+});
+
+test("an open and a removal of one profile, run together again and again, never leave an empty profile in its place", async () => {
+	const { runtime, rootDir } = await launchless();
+	const store = new ProfileStore(rootDir);
+	const outcomes = new Set<string>();
+	for (let round = 0; round < 48; round += 1) {
+		if (!store.exists("spare")) await runtime.addProfile({ name: "Spare" }, "app");
+		const openDelay = round % 4;
+		const removeDelay = Math.floor(round / 4) % 4;
+		const guard: EffectGuard = Object.assign(async () => ticks(openDelay), { assertCurrent: () => undefined });
+		const [opened, removed] = await Promise.allSettled([
+			runtime.open({ profile: "spare" }, CHAT, undefined, undefined, guard),
+			ticks(removeDelay).then(() => runtime.removeProfile("spare", "app")),
+		]);
+		const openCode = opened.status === "rejected" ? (opened.reason instanceof BrowserRuntimeError ? opened.reason.code : "launch_failed") : "opened";
+		const removedUnderOpen = opened.status === "rejected" && String(opened.reason?.message).includes("no longer exists");
+		const removeCode = removed.status === "fulfilled" ? "removed" : (removed.reason as BrowserRuntimeError).code;
+		outcomes.add(`${openCode}${removedUnderOpen ? " after it resolved" : ""}/${removeCode}`);
+		expect({ round, removeCode }).toEqual({ round, removeCode: removeCode === "removed" ? "removed" : "profile_in_use" });
+		expect({ round, openCode }).toEqual({ round, openCode: openCode === "profile_unknown" ? "profile_unknown" : "launch_failed" });
+		expect({ round, left: store.exists("spare") }).toEqual({ round, left: removeCode !== "removed" });
+		expect({ round, tombstones: (await folders(rootDir)).filter((name) => name.startsWith(".")) }).toEqual({ round, tombstones: [] });
+	}
+	expect([...outcomes]).toEqual(expect.arrayContaining(["profile_unknown after it resolved/removed", "profile_unknown/removed", "launch_failed/removed"]));
 });
 
 describeWithChrome("a browserId passed as profile", () => {
-	test("is refused in any case, even with create, and never becomes a profile", async () => {
+	test("is refused in any case, even with create, while open and after the chat closed it, and never becomes a profile", async () => {
 		const rootDir = await createRoot();
 		const runtime = newRuntime(rootDir);
-		const { browserId } = await runtime.open({}, { caller: "model", session: "chat" });
-		for (const asProfile of [browserId, browserId.toLowerCase(), ` ${browserId} `]) {
-			expect(await failureCode(() => runtime.open({ profile: asProfile, create: true }, { caller: "model", session: "chat" }))).toBe("profile_is_browser_id");
-		}
+		const { browserId } = await runtime.open({}, CHAT);
+		const asProfiles = [browserId, browserId.toLowerCase(), ` ${browserId} `];
+		for (const asProfile of asProfiles) expect(await failureCode(() => runtime.open({ profile: asProfile, create: true }, CHAT))).toBe("profile_is_browser_id");
+		await runtime.close(browserId, "model", undefined, CHAT);
+		for (const asProfile of asProfiles) expect(await failureCode(() => runtime.open({ profile: asProfile, create: true }, CHAT))).toBe("profile_is_browser_id");
 		expect(await folders(rootDir)).toEqual([]);
 	}, BROWSER_TEST_TIMEOUT_MS);
 });

@@ -531,7 +531,7 @@ export interface BrowserRuntimePort {
    * (`human_only`) and nothing is made; an agent that wants a profile of its own opens one with `create`.
    */
   addProfile(request: NewProfileRequest, caller?: ToolCaller): Promise<ProfileListing>;
-  removeProfile(profile: string): Promise<RemovedProfile>;
+  removeProfile(profile: string, caller?: ToolCaller): Promise<RemovedProfile>;
   /**
    * The person in the View takes `browserId` over (`take`) or hands it back (`return`). Only `caller` "app" may: a model is refused
    * (`human_only`). Taking over is refused while a task runs (`task_running`) or a post awaits confirmation (`publish_pending`: it

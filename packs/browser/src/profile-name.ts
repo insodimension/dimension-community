@@ -32,15 +32,6 @@ export function profileSlug(raw: string): string | null {
 	return PROFILE_NAME.test(slug) ? slug : null;
 }
 
-const ID_TOKEN = /^[A-Za-z0-9_-]{16,}$/;
-const LETTER_DIGIT_SWITCH = /[0-9](?=[A-Za-z])|[A-Za-z](?=[0-9])/g;
-const MIN_ID_LETTER_DIGIT_SWITCHES = 4;
-
-export function looksLikeId(raw: string): boolean {
-	const token = raw.trim();
-	return ID_TOKEN.test(token) && (token.match(LETTER_DIGIT_SWITCH)?.length ?? 0) >= MIN_ID_LETTER_DIGIT_SWITCHES;
-}
-
 /** A saved profile as a person sees it: the implicit one has no name of its own. */
 export function loginSetLabel(profile: string): string {
 	return profile === DEFAULT_PROFILE ? "Default" : profile;

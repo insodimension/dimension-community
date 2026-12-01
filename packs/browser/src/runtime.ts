@@ -39,7 +39,7 @@ import { existsSync, type FSWatcher, watch } from "node:fs";
 import { join } from "node:path";
 import { type ConnectionObservations, isPublicSite, siteHost } from "./connection.js";
 import { checkNewProfile, cleanAvatar, isProfileColour, matchProfiles, PROFILE_COLOURS, type ResolvedProfileMeta, resolveProfileMeta } from "./profile-meta.js";
-import { DEFAULT_PROFILE, looksLikeId, profileSlug, RELAY_PROFILE } from "./profile-name.js";
+import { DEFAULT_PROFILE, profileSlug, RELAY_PROFILE } from "./profile-name.js";
 import { buildProfileList, profileSites, signedInHosts, type HoldFact } from "./profile-list.js";
 import { probeFor, readProbe, type SiteProbe, type ProbeVerdict } from "./probes.js";
 import { PROBE_DEBOUNCE_MS, RELOOK_MS, SETTLE_MS } from "./probe-timing.js";
@@ -466,6 +466,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	private readonly viewGoneMs: number;
 	/** Why a browser the runtime closed on its own is gone, by id, so the chat that held it is told rather than sent "unknown". */
 	private readonly released = new Map<string, string>();
+	private readonly issuedIds = new Set<string>();
 	/** Watches the profile root for deletions while anyone listens for connection changes. */
 	private profileWatcher: FSWatcher | undefined;
 	/** The code host (src/code/host) hears when a browser ends, and when a View joins one. */
@@ -485,6 +486,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		this.credentialKey = new CredentialKey(this.store.rootDir);
 		// Only what a dead server abandoned: a live server's throwaway browsers are never touched.
 		this.store.sweepEphemeral();
+		this.store.sweepTombstones();
 	}
 
 	// -----------------------------------------------------------------------
@@ -579,7 +581,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		const slot = profile ?? `ephemeral:${randomBytes(8).toString("hex")}`;
 		// The chats on their way up on this slot. Joiners above add themselves to it, and it becomes the entry's own set of openers.
 		const openers = new Map<string, BrowserOpener>([[openerKey(opener), opener]]);
-		const started = this.launch(profile, engine, viewport, openers, code, attach)
+		const started = this.launch(profile, options.create === true || profile === DEFAULT_PROFILE || profile === RELAY_PROFILE, engine, viewport, openers, code, attach)
 			.then(async (entry) => {
 				try {
 					const authorize: EffectGuard = guardedBy(guard, () => {
@@ -614,7 +616,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		return (await started).state;
 	}
 
-	private async launch(profile: string | null, engine: BrowserEngine, viewport: Viewport, openers: Map<string, BrowserOpener>, code?: CodeLifetime, attach?: AttachTarget): Promise<Entry> {
+	private async launch(profile: string | null, mayCreate: boolean, engine: BrowserEngine, viewport: Viewport, openers: Map<string, BrowserOpener>, code?: CodeLifetime, attach?: AttachTarget): Promise<Entry> {
 		const opener = openerFor(openers, undefined);
 		// A saved profile is locked while its browser runs; a throwaway one gets a
 		// directory of its own that goes with the browser.
@@ -628,7 +630,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			// What the human marked on a throwaway page is as private as the page: the folder goes when the browser does.
 			annotations = new AnnotationFiles(join(ephemeral.dir, "annotations"));
 		} else {
-			const lock = this.store.acquireLock(profile);
+			const lock = this.store.acquireLock(profile, mayCreate);
 			// Native backends never reuse an incompatible engine's cookie store.
 			directory = engine === "chromium" ? this.store.userDataDir(profile) : join(this.store.profileDir(profile), engine);
 			free = () => this.store.releaseLock(lock);
@@ -658,8 +660,10 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			const launchingSeat = opener.session ?? DEFAULT_SEAT;
 			const initial = await driver.seat(launchingSeat).state();
 			if (released) fail("browser_closed", "The browser closed during initialization.");
+			const browserId = randomBytes(24).toString("base64url");
+			this.issuedIds.add(browserId.toLowerCase());
 			entry = {
-				browserId: randomBytes(24).toString("base64url"),
+				browserId,
 				profile, engine, viewport: initial.viewport, driver, seats: new Map(), continued: new Map(), watching: new Map(), wheelSeat: undefined,
 				release, frames: [], queue: Promise.resolve(), inputQueue: Promise.resolve(), closed: false,
 				task: null, worker: null, publish: null, secrets: new Set(), annotations,
@@ -1530,25 +1534,19 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		return created;
 	}
 
-	async removeProfile(raw: string): Promise<RemovedProfile> {
+	async removeProfile(raw: string, caller?: ToolCaller): Promise<RemovedProfile> {
 		if (this.disposed) fail("disposed", "runtime has been disposed");
+		if (caller !== "app") fail("human_only", "only the person in the View can remove a profile");
 		const slug = this.resolveProfile(raw, "chromium", "remove");
 		if (slug === DEFAULT_PROFILE || slug === RELAY_PROFILE) fail("profile_kept", `the ${JSON.stringify(slug)} profile is the person's own browser and is never removed`);
 		if (this.byProfile.has(slug) || this.opening.has(slug) || this.openers.has(slug) || this.store.heldElsewhere(slug)) {
 			fail("profile_in_use", `profile ${JSON.stringify(slug)} is open in a browser; it can be removed once that browser is closed`);
 		}
-		if (Object.values(this.store.connections(slug)).some((site) => site.signedIn === true)) {
-			fail("profile_signed_in", `profile ${JSON.stringify(slug)} has been seen signed in to a site, so its logins are the person's: only they remove it, by deleting its folder`);
-		}
-		const lock = this.store.acquireLock(slug);
-		try {
-			await this.store.removeProfile(slug);
-		} finally {
-			this.store.releaseLock(lock);
-		}
+		const tombstone = this.store.retireProfile(slug);
 		this.observedProfiles.delete(slug);
 		this.signedInCache.delete(slug);
 		this.connectionsChanged();
+		await this.store.removeTombstone(tombstone);
 		return { removed: slug };
 	}
 
@@ -1704,14 +1702,11 @@ export class BrowserRuntime implements BrowserRuntimePort {
 
 	private resolveProfile(raw: unknown, engine: BrowserEngine, intent: "open" | "create" | "remove" = "open"): string {
 		if (engine === "chrome-relay" || typeof raw !== "string") return validateProfile(raw);
-		if (this.isBrowserId(raw)) fail("profile_is_browser_id", `${JSON.stringify(raw)} is a browserId, not a profile: pass it as browserId to show or use that browser.`);
+		if (intent !== "remove" && this.issuedIds.has(raw.trim().toLowerCase())) fail("profile_is_browser_id", `${JSON.stringify(raw)} is a browserId, not a profile: pass it as browserId to show or use that browser.`);
 		const known = this.store.list().filter((slug) => slug !== RELAY_PROFILE).map((slug) => ({ slug, label: resolveProfileMeta(slug, this.store.meta(slug)).label }));
 		const matches = matchProfiles(raw, known);
 		if (matches.length > 1) fail("profile_ambiguous", `more than one saved profile answers to ${JSON.stringify(raw)}: ${nameProfiles(matches)}. Ask the human which one; do not guess.`);
 		const slug = matches[0]?.slug ?? profileSlug(raw);
-		if (slug !== null && intent !== "remove" && looksLikeId(raw)) {
-			fail("profile_is_id", `${JSON.stringify(raw)} looks like an id, not a profile name. A browser you hold is named by browserId, not profile; a saved profile by a name or label from browser_profiles.`);
-		}
 		if (slug !== null && (matches.length === 1 || slug === DEFAULT_PROFILE || slug === RELAY_PROFILE || this.store.exists(slug))) return slug;
 		if (slug !== null && intent === "create") {
 			this.requireRoomForProfile(this.store.list());
@@ -1722,13 +1717,6 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			"profile_unknown",
 			`no saved profile is named ${JSON.stringify(raw)}. ${choices}${intent === "remove" ? "" : " Ask the human which one, pass create: true with a short lowercase name to make a new saved profile, or leave profile out for a throwaway browser."}`,
 		);
-	}
-
-	private isBrowserId(raw: string): boolean {
-		const wanted = raw.trim().toLowerCase();
-		for (const browserId of this.byId.keys()) if (browserId.toLowerCase() === wanted) return true;
-		for (const browserId of this.released.keys()) if (browserId.toLowerCase() === wanted) return true;
-		return false;
 	}
 
 	/**
@@ -2681,7 +2669,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	 */
 	private savedProfile(entry: Entry, needing: string): string {
 		if (entry.profile === null) {
-			fail("profile_required", `${needing} needs a saved profile, and this browser is a throwaway one (opened without a profile). Close it and open it again with a profile name to keep logins.`);
+			fail("profile_required", `${needing} needs a saved profile, and this browser is a throwaway one (opened without a profile). Close it and open it again with a saved profile from browser_profiles, or a new short lowercase name with create: true, to keep logins.`);
 		}
 		return entry.profile;
 	}

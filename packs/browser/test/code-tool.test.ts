@@ -381,7 +381,7 @@ describe("the 25-second rule", () => {
 
 describe("which tools the model is shown", () => {
   const STEP_TOOLS = ["browser_open", "browser_state", "browser_snapshot", "browser_inspect", "browser_screenshot", "browser_act"];
-  const VIEW_SIDE = ["browser_view", "browser_read", "browser_profiles", "browser_profile_remove", "browser_close"];
+  const VIEW_SIDE = ["browser_view", "browser_read", "browser_profiles", "browser_close"];
   const listed = async (client: Client): Promise<Map<string, Record<string, unknown> | undefined>> =>
     new Map((await client.listTools()).tools.map(tool => [tool.name, tool._meta as Record<string, unknown> | undefined]));
   const SPACES = "ai.insodimension/spaces";
@@ -398,9 +398,9 @@ describe("which tools the model is shown", () => {
     for (const name of VIEW_SIDE) expect(tools.has(name)).toBe(true);
     const { tools: listedTools } = await client.listTools();
     const browsing = (space: string): string[] => namesOfferedToModelOf(listedTools, space).filter(name => name.startsWith("browser_") && !name.startsWith("browser_task") && !name.startsWith("browser_publish"));
-    for (const space of ["code", "build"]) expect(browsing(space), `${space} is offered browser_run and the five that stay`).toEqual(["browser_close", "browser_profile_remove", "browser_profiles", "browser_read", "browser_run", "browser_view"]);
+    for (const space of ["code", "build"]) expect(browsing(space), `${space} is offered browser_run and the four that stay`).toEqual(["browser_close", "browser_profiles", "browser_read", "browser_run", "browser_view"]);
     const stepAndViewTools = [...STEP_TOOLS, "browser_upload", ...VIEW_SIDE].sort();
-    for (const space of ["chat", "unreal", "clients"]) expect(browsing(space), `${space} is offered the step tools and the five that stay, and no browser_run`).toEqual(stepAndViewTools);
+    for (const space of ["chat", "unreal", "clients"]) expect(browsing(space), `${space} is offered the step tools and the four that stay, and no browser_run`).toEqual(stepAndViewTools);
   });
 
   test("browser_run is titled 'Use the Browser' and declares the plain-words approval summary the host shows in place of the cell's code", async () => {

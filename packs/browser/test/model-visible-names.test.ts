@@ -71,20 +71,20 @@ for (const mode of MODES) for (const taskTools of [false, true]) offers.set(`${m
 const withoutComments = (source: string): string => source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
 
 describe("the tools each space is offered are the ones the real server lists", () => {
-  test("in the default mode a code or build model has browser_run and browser_view, browser_read, browser_profiles, browser_profile_remove, browser_close - and no step tool, Traction has the step tools, browser_run and the publish set, and Video has the step tools and browser_run but no publish tool", () => {
+  test("in the default mode a code or build model has browser_run and browser_view, browser_read, browser_profiles, browser_close - and no step tool, Traction has the step tools, browser_run and the publish set, and Video has the step tools and browser_run but no publish tool", () => {
     const offer = offers.get("code/no jev")!;
-    for (const space of ["code", "build"]) expect(offer[space]!.map(tool => tool.name).sort()).toEqual(["browser_close", "browser_profile_remove", "browser_profiles", "browser_read", "browser_run", "browser_view"]);
+    for (const space of ["code", "build"]) expect(offer[space]!.map(tool => tool.name).sort()).toEqual(["browser_close", "browser_profiles", "browser_read", "browser_run", "browser_view"]);
     expect(offer.traction!.map(tool => tool.name)).toEqual(expect.arrayContaining([
       "browser_open", "browser_state", "browser_snapshot", "browser_inspect", "browser_screenshot", "browser_act", "browser_run",
       "browser_publish", "browser_publish_presets", "browser_publish_confirm", "browser_publish_cancel", "browser_publish_wait",
     ]));
     const video = offer.video!.map(tool => tool.name);
-    expect(video).toEqual(expect.arrayContaining(["browser_open", "browser_state", "browser_snapshot", "browser_inspect", "browser_screenshot", "browser_act", "browser_run", "browser_view", "browser_read", "browser_profiles", "browser_profile_remove", "browser_close"]));
+    expect(video).toEqual(expect.arrayContaining(["browser_open", "browser_state", "browser_snapshot", "browser_inspect", "browser_screenshot", "browser_act", "browser_run", "browser_view", "browser_read", "browser_profiles", "browser_close"]));
     expect(video.filter(name => name.startsWith("browser_publish") || name.startsWith("browser_task"))).toEqual([]);
   });
 
-  test("in every mode chat, unreal and clients - spaces that had no browser before - have the step tools and browser_view, browser_read, browser_profiles, browser_profile_remove, browser_close, and neither browser_run, a publish tool nor a task tool", () => {
-    const stepAndViewTools = ["browser_open", "browser_state", "browser_snapshot", "browser_inspect", "browser_screenshot", "browser_act", "browser_upload", "browser_view", "browser_read", "browser_profiles", "browser_profile_remove", "browser_close"].sort();
+  test("in every mode chat, unreal and clients - spaces that had no browser before - have the step tools and browser_view, browser_read, browser_profiles, browser_close, and neither browser_run, a publish tool nor a task tool", () => {
+    const stepAndViewTools = ["browser_open", "browser_state", "browser_snapshot", "browser_inspect", "browser_screenshot", "browser_act", "browser_upload", "browser_view", "browser_read", "browser_profiles", "browser_close"].sort();
     for (const [label, offer] of offers) {
       for (const space of ["chat", "unreal", "clients"]) expect(offer[space]!.map(tool => tool.name).sort(), `${label}, ${space}`).toEqual(stepAndViewTools);
     }
@@ -107,8 +107,8 @@ describe("a tool's own text names only tools its reader has", () => {
 const EVERY_SPACE: string[] = [...offers.values()].flatMap(offer => SPACES_UNDER_TEST.map(space => offer[space]!.map(tool => tool.name))).reduce((common, list) => common.filter(name => list.includes(name)));
 
 describe("a text every space reads names only the tools every space has", () => {
-  test("the tools every space has, in every mode, are browser_view, browser_read, browser_profiles, browser_profile_remove and browser_close", () => {
-    expect(EVERY_SPACE.sort()).toEqual(["browser_close", "browser_profile_remove", "browser_profiles", "browser_read", "browser_view"]);
+  test("the tools every space has, in every mode, are browser_view, browser_read, browser_profiles and browser_close", () => {
+    expect(EVERY_SPACE.sort()).toEqual(["browser_close", "browser_profiles", "browser_read", "browser_view"]);
   });
 
   test("the skill's own file", async () => {

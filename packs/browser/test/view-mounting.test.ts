@@ -122,9 +122,9 @@ test("publishing and task agents are offered to Traction alone; every browsing t
 	const spacesOf = (tool: { name: string; _meta?: Record<string, unknown> }) => SPACES_UNDER_TEST.filter((space) => offeredToSpace(tool, space));
 	const offeredToEverySpace = (tool: { name: string; _meta?: Record<string, unknown> }) => spacesOf(tool).length === SPACES_UNDER_TEST.length;
 
-	// A dev session is listed these twelve and nothing else; a new tool must choose a side to get past this list.
+	// A dev session is listed these eleven and nothing else; a new tool must choose a side to get past this list.
 	expect(modelTools.filter(offeredToEverySpace).map((tool) => tool.name).sort()).toEqual([
-		"browser_act", "browser_close", "browser_inspect", "browser_open", "browser_profile_remove", "browser_profiles", "browser_read",
+		"browser_act", "browser_close", "browser_inspect", "browser_open", "browser_profiles", "browser_read",
 		"browser_screenshot", "browser_snapshot", "browser_state", "browser_upload", "browser_view",
 	]);
 	const traction = modelTools.filter((tool) => !offeredToEverySpace(tool));
