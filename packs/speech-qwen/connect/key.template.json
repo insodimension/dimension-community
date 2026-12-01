@@ -1,0 +1,5 @@
+{
+	"access": "${apiKey}",
+	"workspaceId": "${workspaceId}",
+	"region": "${region}"
+}
