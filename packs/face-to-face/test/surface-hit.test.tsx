@@ -87,6 +87,8 @@ function live(over: Partial<FaceLive> = {}): FaceLive {
 		enginePhase: "off",
 		transcript: null,
 		muted: false,
+		paused: false,
+		notice: null,
 		seconds: 0,
 		error: null,
 		getInputLevel: () => 0,
