@@ -17,6 +17,8 @@ export type FaceLive = Pick<
 	| "enginePhase"
 	| "transcript"
 	| "muted"
+	| "paused"
+	| "notice"
 	| "seconds"
 	| "error"
 	| "getInputLevel"
