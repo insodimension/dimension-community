@@ -17,10 +17,10 @@
  *      profiles: no lock, no listing, no observations.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { homedir, uptime } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { parseJsonBytes, readDurableFileSync, writeFileAtomicSync } from "../../../lib/durable-file.mjs";
 import { type ConnectionObservations, keepFirst, type SiteObservation, type SiteObservations } from "./connection.js";
 import { PROFILE_NAME, profileSlug } from "./profile-name.js";
@@ -32,6 +32,7 @@ const CONNECTIONS_FILE = "connections.json";
 const PROFILE_FILE = "profile.json";
 /** Inside a throwaway directory: the pid of the server that made it. */
 const OWNER_FILE = "owner.pid";
+const TOMBSTONE_PREFIX = ".removing-";
 /** Sites remembered per profile; the oldest observation goes first. */
 const MAX_SITES_PER_PROFILE = 64;
 const MAX_ACCOUNT_CHARS = 1_024;
@@ -103,6 +104,29 @@ export class ProfileStore {
 		const dir = this.profileDir(slug);
 		mkdirSync(dir, { recursive: true, mode: 0o700 });
 		return dir;
+	}
+
+	retireProfile(slug: string): string {
+		const dir = this.profileDir(slug);
+		if (!PROFILE_NAME.test(slug) || dirname(dir) !== this.profilesRoot) throw new Error(`refusing to delete ${dir}: not a profile directory`);
+		const lock = this.acquireLock(slug, false);
+		const tombstone = join(this.profilesRoot, `${TOMBSTONE_PREFIX}${slug}-${randomBytes(6).toString("hex")}`);
+		try {
+			renameSync(dir, tombstone);
+		} catch (error) {
+			this.releaseLock(lock);
+			throw error;
+		}
+		return tombstone;
+	}
+
+	async removeTombstone(tombstone: string): Promise<void> {
+		if (dirname(tombstone) !== this.profilesRoot || !basename(tombstone).startsWith(TOMBSTONE_PREFIX)) throw new Error(`refusing to delete ${tombstone}: not a removed profile`);
+		try {
+			await rm(tombstone, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+		} catch (error) {
+			console.error(`A removed profile's data was not deleted (${tombstone}); it is retried at the next start:`, error instanceof Error ? error.message : error);
+		}
 	}
 
 	/** Profiles that have ever been materialized on disk, sorted, at most MAX_PROFILES: beyond that they are not listed (and `addProfile` refuses to make more). */
@@ -191,6 +215,26 @@ export class ProfileStore {
 		}
 	}
 
+	sweepTombstones(): void {
+		let names: string[];
+		try {
+			names = readdirSync(this.profilesRoot);
+		} catch {
+			return;
+		}
+		for (const name of names) {
+			if (!name.startsWith(TOMBSTONE_PREFIX)) continue;
+			const dir = join(this.profilesRoot, name);
+			const lock = readLock(join(dir, "runtime.lock"));
+			if (lock !== undefined && lockOwnerAlive(lock)) continue;
+			try {
+				rmSync(dir, { recursive: true, force: true });
+			} catch (error) {
+				console.error(`A removed profile's data was not deleted (${dir}); it is retried at the next start:`, error instanceof Error ? error.message : error);
+			}
+		}
+	}
+
 	/**
 	 * Acquire the per-profile lock atomically (`O_CREAT | O_EXCL`). A lock held
 	 * by a LIVE process is always honoured: we never kill its owner. A lock whose
@@ -200,8 +244,8 @@ export class ProfileStore {
 	 * still holds Chrome's own profile lock, so the launch that follows fails
 	 * rather than forking the profile.
 	 */
-	acquireLock(slug: string): LockHandle {
-		this.ensureProfile(slug);
+	acquireLock(slug: string, create = true): LockHandle {
+		if (create) this.ensureProfile(slug);
 		const path = join(this.profileDir(slug), "runtime.lock");
 		const token = randomBytes(16).toString("hex");
 		const body = `${JSON.stringify({ pid: process.pid, token, at: new Date().toISOString() })}\n`;
@@ -209,10 +253,11 @@ export class ProfileStore {
 		try {
 			fd = openSync(path, "wx", 0o600);
 		} catch (err) {
+			if (!create && (err as NodeJS.ErrnoException).code === "ENOENT") fail("profile_unknown", `profile "${slug}" no longer exists: it was removed. browser_profiles lists the saved profiles.`);
 			const existing = readLock(path);
 			if (existing?.pid !== undefined && existing.pid !== process.pid && !lockOwnerAlive(existing)) {
 				unlinkSync(path);
-				return this.acquireLock(slug);
+				return this.acquireLock(slug, create);
 			}
 			const who = existing
 				? `pid ${existing.pid} since ${existing.at}`

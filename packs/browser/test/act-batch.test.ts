@@ -116,7 +116,7 @@ describeWithChrome("actMany", () => {
 			const fixture = startFixture();
 			const { runtime } = await createRuntime();
 			// A saved profile: its reads run in the page's own world, where the page's guard can throw into them (a throwaway's cannot, see below).
-			const { browserId } = await runtime.open({ profile: "guarded", viewport: VIEWPORT });
+			const { browserId } = await runtime.open({ profile: "guarded", create: true, viewport: VIEWPORT });
 			await perform(runtime, browserId, { kind: "navigate", url: fixture.url("/guarded") });
 			await perform(runtime, browserId, { kind: "type", selector: "#pass", text: "first" });
 

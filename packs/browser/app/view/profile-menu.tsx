@@ -4,7 +4,7 @@
 //
 // It knows nothing about how the page is drawn. Everything it needs arrives as props, so the page area can be replaced by a native
 // window later and this stays as it is.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "@fraym/ui/icons";
 import type { BrowserEngine, NewProfileRequest, OpenBrowserListing, ProfileHold, ProfileListing, ProfileSiteListing } from "../../src/contracts";
 import { defaultColour, type ProfileColour, type ResolvedProfileMeta, resolveProfileMeta } from "../../src/profile-meta";
@@ -83,11 +83,18 @@ function closeTitle(hold: ProfileHold | undefined): string {
 }
 
 /** What closing a browser would lose, as the question a row asks before it does it; nothing when closing loses only a page. */
-function closeAsk(hold: ProfileHold | undefined): { readonly question: string; readonly confirm: string } | undefined {
+function closeAsk(hold: ProfileHold | undefined): RowQuestion | undefined {
 	if (hold?.post && hold.task) return { question: "Discard the waiting post and stop the task?", confirm: "Discard and stop" };
 	if (hold?.post) return { question: "Discard the post waiting for you?", confirm: "Discard post" };
 	if (hold?.task) return { question: "Stop the running task?", confirm: "Stop task" };
 	return undefined;
+}
+
+type RowQuestion = { readonly question: string; readonly confirm: string };
+
+function removeAsk(profile: ProfileListing): RowQuestion {
+	const signedIn = profile.sites.some(site => site.signedIn === true);
+	return { question: signedIn ? `${signInSummary(profile.sites)}. Remove it and its logins?` : "Remove it and any logins it keeps?", confirm: "Remove" };
 }
 
 export interface ProfileSwitcherProps {
@@ -119,6 +126,7 @@ export interface ProfileSwitcherProps {
 	readonly onSwitchBrowser: (browserId: string) => void;
 	/** Close a browser that was left open. The menu stays, so several can be closed. */
 	readonly onCloseOther: (browserId: string) => void;
+	readonly onRemove: (profile: string) => void;
 	/** Create a profile and open it here. Rejects with the sentence to show. */
 	readonly onAdd: (request: NewProfileRequest) => Promise<void>;
 	readonly onTakeOver: () => void;
@@ -129,10 +137,10 @@ export function ProfileSwitcher(props: ProfileSwitcherProps) {
 	const { profile, look, engine, profiles, signedInTo, profilesError, switching, takenOver, agentActive, canTakeOver, onMenu } = props;
 	const [open, setOpen] = useState(false);
 	const [adding, setAdding] = useState(false);
-	/** The browser whose close is waiting for the person's yes (it would discard a post or stop a task). */
+	/** The row action waiting for the person's yes: a close that would discard a post or stop a task, or a profile's removal. */
 	const [asking, setAsking] = useState<string | null>(null);
 	const wrapRef = useRef<HTMLDivElement | null>(null);
-	/** Each close button by its browser, so focus can go back to it when the question is answered no. */
+	/** Each row's action button by its key, so focus can go back to it when the question is answered no. */
 	const closers = useRef(new Map<string, HTMLButtonElement>());
 	const identity = identityOf(profile, engine, look, profiles, signedInTo);
 
@@ -170,44 +178,48 @@ export function ProfileSwitcher(props: ProfileSwitcherProps) {
 	};
 
 	const busy = switching !== null;
-	/** The close at the end of a row, and under the row the question it asks first when closing would lose a post or a task. */
-	const closeOf = (browserId: string, label: string, hold: ProfileHold | undefined) => {
-		const ask = closeAsk(hold);
-		const asked = ask !== undefined && asking === browserId;
+	/** A row's action at its end, and under the row the question it asks first when the action would lose something. */
+	const rowAction = (key: string, label: string, ask: RowQuestion | undefined, act: () => void, button: (press: () => void, asked: boolean, ref: (el: HTMLButtonElement | null) => void) => ReactNode) => {
+		const asked = ask !== undefined && asking === key;
 		return (
 			<>
-				<RowClose
-					label={label}
-					hold={hold}
-					disabled={busy}
-					asked={asked}
-					buttonRef={el => {
-						if (el === null) closers.current.delete(browserId);
-						else closers.current.set(browserId, el);
-					}}
-					onClose={() => {
-						if (ask === undefined) props.onCloseOther(browserId);
-						else setAsking(asked ? null : browserId);
-					}}
-				/>
+				{button(
+					() => {
+						if (ask === undefined) act();
+						else setAsking(asked ? null : key);
+					},
+					asked,
+					el => {
+						if (el === null) closers.current.delete(key);
+						else closers.current.set(key, el);
+					},
+				)}
 				{asked && (
-					<CloseAsk
+					<RowAsk
 						label={label}
 						ask={ask}
 						disabled={busy}
 						onKeep={() => {
 							setAsking(null);
-							closers.current.get(browserId)?.focus();
+							closers.current.get(key)?.focus();
 						}}
 						onConfirm={() => {
 							setAsking(null);
-							props.onCloseOther(browserId);
+							act();
 						}}
 					/>
 				)}
 			</>
 		);
 	};
+	const closeOf = (browserId: string, label: string, hold: ProfileHold | undefined) =>
+		rowAction(browserId, label, closeAsk(hold), () => props.onCloseOther(browserId), (press, asked, ref) => <RowClose label={label} hold={hold} disabled={busy} asked={asked} buttonRef={ref} onClose={press} />);
+	const removeOf = (candidate: ProfileListing) =>
+		rowAction(`remove:${candidate.name}`, candidate.label, removeAsk(candidate), () => props.onRemove(candidate.name), (press, asked, ref) => (
+			<button type="button" role="menuitem" ref={ref} className="bx-prow-close" aria-label={`Remove ${candidate.label}`} aria-expanded={asked} title="Remove this profile" disabled={busy} onClick={press}>
+				<Icon name="trash" size={13} strokeWidth={2.25} />
+			</button>
+		));
 
 	const others = offered(profiles ?? []).filter(candidate => identity.kind !== "profile" || candidate.name !== profile);
 	// Focus lands on a profile, or on Add profile when none can be opened: never on Take over, so Enter pressed straight after
@@ -301,6 +313,7 @@ export function ProfileSwitcher(props: ProfileSwitcherProps) {
 													{pending ? <span className="bx-tab-spinner" aria-hidden="true" /> : state.tone !== undefined && <span className="bx-prow-dot" aria-hidden="true" />}
 												</button>
 												{candidate.browserId !== undefined && closeOf(candidate.browserId, candidate.label, candidate.hold)}
+												{candidate.browserId === undefined && candidate.heldBy === null && candidate.name !== DEFAULT_PROFILE && removeOf(candidate)}
 											</div>
 										);
 									})}
@@ -368,8 +381,8 @@ function RowClose({ label, hold, disabled, asked, buttonRef, onClose }: { readon
 	);
 }
 
-/** Under a row: what its close would lose, and the two answers. Focus lands on Keep, so Enter pressed straight after asking keeps what is there. */
-function CloseAsk({ label, ask, disabled, onKeep, onConfirm }: { readonly label: string; readonly ask: { readonly question: string; readonly confirm: string }; readonly disabled: boolean; readonly onKeep: () => void; readonly onConfirm: () => void }) {
+/** Under a row: what its action would lose, and the two answers. Focus lands on Keep, so Enter pressed straight after asking keeps what is there. */
+function RowAsk({ label, ask, disabled, onKeep, onConfirm }: { readonly label: string; readonly ask: RowQuestion; readonly disabled: boolean; readonly onKeep: () => void; readonly onConfirm: () => void }) {
 	const keep = useRef<HTMLButtonElement | null>(null);
 	useEffect(() => {
 		keep.current?.focus();

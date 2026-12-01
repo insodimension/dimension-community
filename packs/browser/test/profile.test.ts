@@ -46,17 +46,17 @@ describeWithChrome("profiles", () => {
 			const fixture = startFixture();
 			const { runtime } = await createRuntime();
 
-			const first = await runtime.open({ profile: "signed-in", viewport: VIEWPORT }, { caller: "app" });
+			const first = await runtime.open({ profile: "signed-in", create: true, viewport: VIEWPORT }, { caller: "app" });
 			await perform(runtime, first.browserId, { kind: "navigate", url: fixture.url("/set-cookie") });
 			await runtime.close(first.browserId);
 
-			const reopened = await runtime.open({ profile: "signed-in", viewport: VIEWPORT }, { caller: "app" });
+			const reopened = await runtime.open({ profile: "signed-in", create: true, viewport: VIEWPORT }, { caller: "app" });
 			expect(reopened.browserId).not.toBe(first.browserId);
 			await perform(runtime, reopened.browserId, { kind: "navigate", url: fixture.url("/show-cookie") });
 			const persisted = await runtime.snapshot(reopened.browserId);
 			expect(persisted.text).toContain(`COOKIE:${fixture.cookieValue}`);
 
-			const other = await runtime.open({ profile: "other", viewport: VIEWPORT }, { caller: "app" });
+			const other = await runtime.open({ profile: "other", create: true, viewport: VIEWPORT }, { caller: "app" });
 			await perform(runtime, other.browserId, { kind: "navigate", url: fixture.url("/show-cookie") });
 			const isolated = await runtime.snapshot(other.browserId);
 			expect(isolated.text).toContain("COOKIE:none");
@@ -70,15 +70,15 @@ describeWithChrome("profiles", () => {
 		async () => {
 			const { runtime } = await createRuntime();
 			const settled = await Promise.allSettled([
-				runtime.open({ profile: "shared", viewport: VIEWPORT }, { caller: "app" }),
-				runtime.open({ profile: "shared", viewport: VIEWPORT }, { caller: "app" }),
+				runtime.open({ profile: "shared", create: true, viewport: VIEWPORT }, { caller: "app" }),
+				runtime.open({ profile: "shared", create: true, viewport: VIEWPORT }, { caller: "app" }),
 			]);
 			const opened = settled.filter((r): r is PromiseFulfilledResult<BrowserState> => r.status === "fulfilled");
 			expect(opened).toHaveLength(2);
 			const live = opened[0]?.value as BrowserState;
 			expect(opened[1]?.value.browserId).toBe(live.browserId);
 			expect((await runtime.state(live.browserId)).profile).toBe("shared");
-			expect((await runtime.open({ profile: "shared", viewport: VIEWPORT }, { caller: "app" })).browserId).toBe(live.browserId);
+			expect((await runtime.open({ profile: "shared", create: true, viewport: VIEWPORT }, { caller: "app" })).browserId).toBe(live.browserId);
 			expect((await runtime.profileList()).map((profile) => profile.name)).toEqual(["shared"]);
 		},
 		BROWSER_TEST_TIMEOUT_MS,
@@ -88,10 +88,10 @@ describeWithChrome("profiles", () => {
 		"a second runtime cannot steal a held profile, and inherits it after a clean close",
 		async () => {
 			const { runtime, rootDir } = await createRuntime();
-			const holder = await runtime.open({ profile: "exclusive", viewport: VIEWPORT }, { caller: "app" });
+			const holder = await runtime.open({ profile: "exclusive", create: true, viewport: VIEWPORT }, { caller: "app" });
 
 			const intruder = newRuntime(rootDir);
-			const stolen = await intruder.open({ profile: "exclusive", viewport: VIEWPORT }, { caller: "app" }).catch((error: unknown) => error);
+			const stolen = await intruder.open({ profile: "exclusive", create: true, viewport: VIEWPORT }, { caller: "app" }).catch((error: unknown) => error);
 			expect(stolen).toBeInstanceOf(BrowserRuntimeError);
 			expect(openFailureText(stolen)).toBe("That profile's browser is already open in another window. Close it there, or open a Private one.");
 			// The refusal must not have disturbed the holder's browser.
@@ -99,7 +99,7 @@ describeWithChrome("profiles", () => {
 
 			await runtime.close(holder.browserId);
 
-			const handedOver = await intruder.open({ profile: "exclusive", viewport: VIEWPORT }, { caller: "app" });
+			const handedOver = await intruder.open({ profile: "exclusive", create: true, viewport: VIEWPORT }, { caller: "app" });
 			expect(handedOver.profile).toBe("exclusive");
 			// A close releases the lock but never destroys what the profile stores.
 			expect(existsSync(join(rootDir, "profiles", "exclusive", "chrome"))).toBe(true);
@@ -119,7 +119,7 @@ describeWithChrome("profiles", () => {
 			const dead = Bun.spawn([process.execPath, "-e", ""]);
 			await dead.exited;
 			await writeLock(rootDir, "orphaned", dead.pid);
-			const reclaimed = await runtime.open({ profile: "orphaned", viewport: VIEWPORT }, { caller: "app" });
+			const reclaimed = await runtime.open({ profile: "orphaned", create: true, viewport: VIEWPORT }, { caller: "app" });
 			expect(reclaimed.profile).toBe("orphaned");
 			await runtime.close(reclaimed.browserId);
 
@@ -128,7 +128,7 @@ describeWithChrome("profiles", () => {
 			const live = keepAliveChild();
 			try {
 				await writeLock(rootDir, "held", live.pid);
-				expect(await failureCode(() => runtime.open({ profile: "held", viewport: VIEWPORT }, { caller: "app" }))).toBe(
+				expect(await failureCode(() => runtime.open({ profile: "held", create: true, viewport: VIEWPORT }, { caller: "app" }))).toBe(
 					"profile_locked",
 				);
 			} finally {
@@ -148,7 +148,7 @@ describeWithChrome("profiles", () => {
 				await writeLock(rootDir, "rebooted", reusedPid.pid, new Date("2000-01-01T00:00:00.000Z"));
 				const listed = (await runtime.profileList()).find((profile) => profile.name === "rebooted");
 				expect(listed?.heldBy).toBeNull();
-				const reclaimed = await runtime.open({ profile: "rebooted", viewport: VIEWPORT }, { caller: "app" });
+				const reclaimed = await runtime.open({ profile: "rebooted", create: true, viewport: VIEWPORT }, { caller: "app" });
 				expect(reclaimed.profile).toBe("rebooted");
 				await runtime.close(reclaimed.browserId);
 			} finally {
@@ -169,10 +169,10 @@ describeWithChrome("profiles", () => {
 			// profile. Holding its lock anyway would brick the profile for good:
 			// a live runtime's lock is never taken over, so only closing this
 			// runtime would ever get it back.
-			await expect(broken.open({ profile: "recovered", viewport: VIEWPORT }, { caller: "app" })).rejects.toThrow();
+			await expect(broken.open({ profile: "recovered", create: true, viewport: VIEWPORT }, { caller: "app" })).rejects.toThrow();
 
 			const survivor = newRuntime(rootDir);
-			const opened = await survivor.open({ profile: "recovered", viewport: VIEWPORT }, { caller: "app" });
+			const opened = await survivor.open({ profile: "recovered", create: true, viewport: VIEWPORT }, { caller: "app" });
 			expect(opened.profile).toBe("recovered");
 			expect((await survivor.state(opened.browserId)).browserId).toBe(opened.browserId);
 		},
@@ -186,12 +186,12 @@ describeWithChrome("profiles", () => {
 
 			// ABP's control port takes commands from any page it visits, so the
 			// driver is refused before it can start a browser holding real logins.
-			expect(await failureCode(() => runtime.open({ profile: "declined", engine: "abp", viewport: VIEWPORT }, { caller: "app" }))).toBe(
+			expect(await failureCode(() => runtime.open({ profile: "declined", create: true, engine: "abp", viewport: VIEWPORT }, { caller: "app" }))).toBe(
 				"abp_unauthenticated_control_port",
 			);
 			// The refusal took the profile lock on the way in. Keeping it would
 			// brick the name for every other engine, since a lock is never stolen.
-			const opened = await runtime.open({ profile: "declined", engine: "chromium", viewport: VIEWPORT }, { caller: "app" });
+			const opened = await runtime.open({ profile: "declined", create: true, engine: "chromium", viewport: VIEWPORT }, { caller: "app" });
 			expect((await runtime.state(opened.browserId)).engine).toBe("chromium");
 			await runtime.close(opened.browserId);
 		},

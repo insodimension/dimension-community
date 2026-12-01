@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { BrowserOpenOptions, BrowserState } from "../src/contracts";
 import { RuntimeCodeBrowsers, type CodeSeam, type CodeSeamEntry } from "../src/code/host/runtime-port";
 import { createBrowserServer } from "../src/server";
+import { ProfileStore } from "../src/store";
 import { chromePidsByProfile, chromePidsByThrowaway } from "./chrome-processes";
 import { newRig, type Rig } from "./code-host-fixture";
 import { BROWSER_TEST_TIMEOUT_MS, createRoot, describeWithChrome, type Fixture, startFixture, teardown } from "./fixture";
@@ -46,6 +47,7 @@ afterEach(async () => {
 
 async function wire(): Promise<Wired> {
   const rootDir = await createRoot();
+  new ProfileStore(rootDir).ensureProfile("work");
   const rig = newRig(rootDir);
   rigs.push(rig);
   const viewDir = join(rootDir, "view");

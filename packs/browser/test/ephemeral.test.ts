@@ -101,7 +101,7 @@ describeWithChrome("throwaway browsers", () => {
 			expect((await call("browser_profiles", {})).structuredContent).toBeUndefined();
 			expect(await call("browser_profiles", {}, "app")).toMatchObject({ structuredContent: { profiles: [] } });
 
-			const kept = await call("browser_open", { profile: "kept" });
+			const kept = await call("browser_open", { profile: "kept", create: true });
 			expect(kept.structuredContent?.profile).toBe("kept");
 			expect((await call("browser_profiles", {}, "app")).structuredContent).toMatchObject({ profiles: [{ name: "kept", label: "kept", heldBy: "this chat", sites: [] }] });
 			expect((await runtime.profileList()).map((profile) => profile.name)).toEqual(["kept"]);
@@ -120,8 +120,8 @@ describeWithChrome("throwaway browsers", () => {
 			expect(a.browserId).not.toBe(b.browserId);
 			expect(await entries(ephemeral)).toHaveLength(2);
 
-			const shared = await runtime.open({ profile: "shared", viewport: VIEWPORT }, { caller: "app" });
-			expect((await runtime.open({ profile: "shared", viewport: VIEWPORT }, { caller: "app" })).browserId).toBe(shared.browserId);
+			const shared = await runtime.open({ profile: "shared", create: true, viewport: VIEWPORT }, { caller: "app" });
+			expect((await runtime.open({ profile: "shared", create: true, viewport: VIEWPORT }, { caller: "app" })).browserId).toBe(shared.browserId);
 			expect(await entries(join(rootDir, "profiles"))).toEqual(["shared"]);
 
 			await runtime.close(a.browserId);

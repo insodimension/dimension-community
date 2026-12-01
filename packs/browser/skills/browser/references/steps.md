@@ -6,7 +6,7 @@ For a session whose tool list has `browser_open`, `browser_state`, `browser_snap
 
 ## Open
 
-`browser_open({ profile?, engine?, url? })` returns a `browserId`; every other
+`browser_open({ profile?, create?, engine?, url? })` returns a `browserId`; every other
 tool needs it. **If you were not given one, call `browser_state` with no
 `browserId`:** it answers with the browser the user opened in this session (from the
 Browser View's start page or the dock), or says none is open — then `browser_view`
@@ -27,11 +27,13 @@ hold; give it `url` (and `profile`) instead to open one for them to watch.
   refused with the choices: ask the user which, never guess. A profile is one
   Chrome that chats share, each on its own tabs: one another chat or the user
   already has open is joined, and you open tabs of your own on it (`browser_open`
-  with a `url` gives you the first). Name a new
-  one (`personal`, `work`, `jobs`…) only to keep logins and cookies across
-  sessions. Profiles never share cookies. Saved passwords
+  with a `url` gives you the first). Make a new
+  one (`personal`, `work`, `jobs`…, with `create: true`) only to keep logins and
+  cookies across sessions; a name that is no saved profile is refused without
+  `create`. Profiles never share cookies. Saved passwords
   (`generatePassword`, `useSavedPassword`) need a profile: on a throwaway
-  browser they fail `profile_required` — close it and open again with a name.
+  browser they fail `profile_required` — close it and open again with a saved
+  profile, or a new name with `create: true`.
 - `engine`: `chromium` (default, a Chrome this pack manages) or `chrome-relay`
   (the user's own running Chrome; its profile is always `relay`, which you may
   omit). `abp` and `browser4` are refused with the reason.

@@ -62,7 +62,7 @@ describeWithChrome("browser_upload", () => {
 				const second = join(files, "second.txt");
 				await writeFile(first, "one");
 				await writeFile(second, "two");
-				const { browserId } = await runtime.open({ profile: "upload", viewport: { width: 800, height: 600 } }, { caller: "app" });
+				const { browserId } = await runtime.open({ profile: "upload", create: true, viewport: { width: 800, height: 600 } }, { caller: "app" });
 				await perform(runtime, browserId, { kind: "navigate", url: page.url });
 				const upload = (selector: string, paths: string[], origins: Partial<UploadRequest> = {}) => runtime.upload(browserId, { selector, paths, origin: page.origin, ...origins });
 
@@ -104,7 +104,7 @@ describeWithChrome("browser_upload", () => {
 				const files = await realpath(await createRoot());
 				const first = join(files, "first.txt");
 				await writeFile(first, "one");
-				const { browserId } = await runtime.open({ profile: "upload-refusals", viewport: { width: 800, height: 600 } }, { caller: "app" });
+				const { browserId } = await runtime.open({ profile: "upload-refusals", create: true, viewport: { width: 800, height: 600 } }, { caller: "app" });
 				await perform(runtime, browserId, { kind: "navigate", url: page.url });
 				const refused = (paths: string[], origins: Partial<UploadRequest> = {}, caller?: "app") =>
 					refusal(() => runtime.upload(browserId, { selector: "#single", paths, origin: page.origin, ...origins }, caller));

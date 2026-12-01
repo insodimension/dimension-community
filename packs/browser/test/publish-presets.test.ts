@@ -78,7 +78,7 @@ async function session(profile: string, fixtureName: string): Promise<Session> {
 			[CALLER]: caller ?? "model",
 			"ai.insodimension/session": { sessionId },
 		} })) as ToolResult;
-	const opened = await call("browser_open", { profile });
+	const opened = await call("browser_open", { profile, create: true });
 	expect(opened.isError).toBeFalsy();
 	const browserId = opened.structuredContent?.browserId as string;
 	await perform(runtime, browserId, { kind: "navigate", url: fixture.url("/__fixture/login") });

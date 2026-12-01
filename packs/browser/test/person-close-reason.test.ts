@@ -101,8 +101,8 @@ describeWithChrome("what a chat is told when the person closes its browser in th
 		"both chats on one saved-profile browser are told the person closed it and how to open it again, on state and on act",
 		async () => {
 			const r = await rig();
-			const browserId = openedId(await r.call("browser_open", { profile: "shared-a" }, CHAT_A));
-			expect(openedId(await r.call("browser_open", { profile: "shared-a" }, CHAT_B))).toBe(browserId);
+			const browserId = openedId(await r.call("browser_open", { profile: "shared-a", create: true }, CHAT_A));
+			expect(openedId(await r.call("browser_open", { profile: "shared-a", create: true }, CHAT_B))).toBe(browserId);
 
 			expect(closeAnswer(await r.call("browser_close", { browserId }, PERSON_IN_A))).toEqual({ closed: true });
 

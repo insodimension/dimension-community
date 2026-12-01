@@ -303,6 +303,14 @@ export function BrowserApp({ app, toolState }: BrowserAppProps) {
 		}
 		if (mountedRef.current) loadProfiles();
 	};
+	const removeProfile = async (target: string) => {
+		try {
+			await client.removeProfile(target);
+		} catch (cause) {
+			if (mountedRef.current) say("error", failureText(cause));
+		}
+		if (mountedRef.current) loadProfiles();
+	};
 	// Add profile in the menu makes it and opens it, as Chrome does. A name the runtime refuses is the form's to show (this rejects).
 	const addProfile = async (request: NewProfileRequest) => {
 		const created = await client.addProfile(request);
@@ -653,6 +661,7 @@ export function BrowserApp({ app, toolState }: BrowserAppProps) {
 					onSwitch: target => void switchProfile(target),
 					onSwitchBrowser: target => void switchBrowser(target),
 					onCloseOther: target => void closeOther(target),
+					onRemove: target => void removeProfile(target),
 					onAdd: addProfile,
 					onTakeOver: () => void control("take"),
 					onHandBack: () => void control("return"),

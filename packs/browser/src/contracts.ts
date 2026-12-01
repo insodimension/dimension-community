@@ -391,6 +391,7 @@ export interface BrowserOpenOptions {
   profile?: string;
   engine?: BrowserEngine;
   viewport?: Viewport;
+  create?: boolean;
   /** The View's profile switch only: the browser the person is leaving. With the pool full, it is closed first when leaving it would close it, so the open takes its slot and not an agent's throwaway. */
   leaving?: string;
 }
@@ -428,6 +429,7 @@ export interface OpenBrowserListing { browserId: string; kind: "private" | "chro
 export interface LeaveOutcome { closed: boolean }
 /** A new profile as a person typed it in the View: a name to show (the folder is derived from it), and optionally a colour and an avatar emoji. */
 export interface NewProfileRequest { name: string; colour?: ProfileColour; avatar?: string }
+export interface RemovedProfile { removed: string }
 /**
  * browser_read: one logged-out read of a public page (see read.ts). There is
  * no profile: every read runs in a fresh incognito context.
@@ -526,9 +528,10 @@ export interface BrowserRuntimePort {
    * Create a saved profile from a name a person typed (profile-meta.ts `checkNewProfile`): its label, a folder derived from it, the
    * colour and avatar they chose. Refused (`bad_profile_name`) with the sentence the View shows when the name is empty, taken,
    * reserved or could be a path. Nothing is opened. Only `caller` "app" may: a model (or an unstamped call) is refused
-   * (`human_only`) and nothing is made; an agent that wants a profile of its own names a new one in `open`.
+   * (`human_only`) and nothing is made; an agent that wants a profile of its own opens one with `create`.
    */
   addProfile(request: NewProfileRequest, caller?: ToolCaller): Promise<ProfileListing>;
+  removeProfile(profile: string, caller?: ToolCaller): Promise<RemovedProfile>;
   /**
    * The person in the View takes `browserId` over (`take`) or hands it back (`return`). Only `caller` "app" may: a model is refused
    * (`human_only`). Taking over is refused while a task runs (`task_running`) or a post awaits confirmation (`publish_pending`: it

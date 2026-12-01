@@ -360,7 +360,7 @@ async function session(profile: string, seed?: (store: ProfileStore) => void): P
 			await promise;
 		}
 	};
-	const opened = await call("browser_open", { profile });
+	const opened = await call("browser_open", { profile, create: true });
 	expect(opened.isError).toBeFalsy();
 	const browserId = opened.structuredContent?.browserId as string;
 	await perform(runtime, browserId, { kind: "navigate", url: fixture.url("/login") });

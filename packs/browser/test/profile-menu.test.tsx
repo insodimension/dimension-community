@@ -803,6 +803,75 @@ describe("Add profile in the menu", () => {
 	});
 });
 
+describe("removing a profile from the menu", () => {
+	const removeButtons = (dom: Dom) => dom.find('[role="menu"] button[aria-label^="Remove "]');
+	const removeFor = (dom: Dom, label: string): Element => {
+		const found = removeButtons(dom).find(el => el.getAttribute("aria-label") === `Remove ${label}`);
+		if (!found) throw new Error(`no "Remove ${label}" button`);
+		return found;
+	};
+	const asks = (dom: Dom) => dom.find(".bx-prow-ask");
+	const askButton = (dom: Dom, label: string): Element => {
+		const found = asks(dom).flatMap(el => [...el.querySelectorAll("button")]).find(el => el.textContent?.trim() === label);
+		if (!found) throw new Error(`no "${label}" answer`);
+		return found;
+	};
+	const SPARE = listing("spare", "Spare");
+
+	test("only a profile no browser has open, and never Default, has a Remove at the end of its row", async () => {
+		const host = fakeHost([...SHELF, SPARE]);
+		const dom = await mountView(host, WORK_BROWSER);
+		await openMenu(dom);
+
+		expect(removeButtons(dom).map(el => el.getAttribute("aria-label"))).toEqual(["Remove Bank", "Remove Spare"]);
+	});
+
+	for (const { name, label, profile, question } of [
+		{ name: "one seen signed in names where", label: "Bank", profile: "z-bank", question: "Signed in to chase.com. Remove it and its logins?" },
+		{ name: "one never seen signed in still asks", label: "Spare", profile: "spare", question: "Remove it and any logins it keeps?" },
+	]) {
+		test(`Remove asks first (${name}); Keep removes nothing, and only the answer removes that profile and reads the list again`, async () => {
+			const host: Host = fakeHost([...SHELF, SPARE], call => {
+				if (call.name !== "browser_profile_remove") return failure(`unexpected ${call.name}`);
+				host.profiles = host.profiles.filter(listed => listed.name !== call.args.profile);
+				return answer({ removed: call.args.profile as string });
+			});
+			const dom = await mountView(host, WORK_BROWSER);
+			await openMenu(dom);
+
+			await dom.click(removeFor(dom, label));
+			await dom.settle();
+			expect(asks(dom).map(el => el.querySelector(".bx-prow-ask-text")?.textContent)).toEqual([question]);
+			expect(removeFor(dom, label).getAttribute("aria-expanded")).toBe("true");
+			await dom.click(askButton(dom, "Keep"));
+			expect(asks(dom)).toHaveLength(0);
+			expect(callsTo(host, "browser_profile_remove")).toEqual([]);
+
+			const reads = callsTo(host, "browser_profiles").length;
+			await dom.click(removeFor(dom, label));
+			await dom.click(askButton(dom, "Remove"));
+			await dom.settle();
+			expect(callsTo(host, "browser_profile_remove")).toStrictEqual([{ profile }]);
+			expect(callsTo(host, "browser_profiles")).toHaveLength(reads + 1);
+			expect(menuIsOpen(dom)).toBe(true);
+			expect(rowsOf(dom).some(el => el.textContent?.includes(label))).toBe(false);
+		});
+	}
+
+	test("a removal the runtime refuses is said, and the row stays", async () => {
+		const host = fakeHost([...SHELF, SPARE], call => (call.name === "browser_profile_remove" ? failure('profile "spare" is open in a browser; it can be removed once that browser is closed') : failure(`unexpected ${call.name}`)));
+		const dom = await mountView(host, WORK_BROWSER);
+		await openMenu(dom);
+
+		await dom.click(removeFor(dom, "Spare"));
+		await dom.click(askButton(dom, "Remove"));
+		await dom.settle();
+
+		expect(alerts(dom)).toEqual(['profile "spare" is open in a browser; it can be removed once that browser is closed']);
+		expect(rowFor(dom, "Spare")).toBeDefined();
+	});
+});
+
 // ---------------------------------------------------------------------------
 // Taking over
 // ---------------------------------------------------------------------------

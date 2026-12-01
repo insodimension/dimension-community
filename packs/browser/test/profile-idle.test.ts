@@ -35,7 +35,7 @@ async function chromeOfProfile(rootDir: string, profile: string): Promise<Runnin
 }
 
 async function openProfile(runtime: BrowserRuntime, rootDir: string, profile: string, opener: BrowserOpener, code?: CodeLifetime): Promise<{ browserId: string; chrome: RunningChrome }> {
-	const { browserId } = await runtime.open({ profile, viewport: VIEWPORT }, opener, code);
+	const { browserId } = await runtime.open({ profile, create: true, viewport: VIEWPORT }, opener, code);
 	return { browserId, chrome: await chromeOfProfile(rootDir, profile) };
 }
 
@@ -65,7 +65,7 @@ describeWithChrome("a saved profile's browser nobody calls", () => {
 			const byPerson = await openProfile(runtime, rootDir, "by-person", asSession("person", "app"));
 			const byStepTool = await openProfile(runtime, rootDir, "by-step-tool", { ...asSession("chat-a"), tool: "browser_open" });
 			const joined = await openProfile(runtime, rootDir, "joined", asSession("person", "app"));
-			await runtime.open({ profile: "joined", viewport: VIEWPORT }, asSession("chat-a"));
+			await runtime.open({ profile: "joined", create: true, viewport: VIEWPORT }, asSession("chat-a"));
 			await runtime.close(joined.browserId, "model", undefined, asSession("chat-a"));
 			expect(isAlive(joined.chrome.main)).toBe(true);
 
@@ -80,7 +80,7 @@ describeWithChrome("a saved profile's browser nobody calls", () => {
 				expect(told.message).toContain("its sign-ins are kept");
 				expect(existsSync(join(rootDir, "profiles", profile, "chrome"))).toBe(true);
 			}
-			const reopened = await runtime.open({ profile: "by-person", viewport: VIEWPORT }, asSession("person", "app"));
+			const reopened = await runtime.open({ profile: "by-person", create: true, viewport: VIEWPORT }, asSession("person", "app"));
 			expect(reopened.browserId).not.toBe(byPerson.browserId);
 			expect(isAlive((await chromeOfProfile(rootDir, "by-person")).main)).toBe(true);
 		},
@@ -135,7 +135,7 @@ describeWithChrome("a saved profile's browser nobody calls", () => {
 
 			expect(await waitUntilGone(stuck.chrome.all, CLOSES_WITHIN_MS)).toEqual([]);
 			expect(attempts).toBeGreaterThan(1);
-			const reopened = await runtime.open({ profile: "stuck", viewport: VIEWPORT }, asSession("chat-a"));
+			const reopened = await runtime.open({ profile: "stuck", create: true, viewport: VIEWPORT }, asSession("chat-a"));
 			expect(reopened.browserId).not.toBe(stuck.browserId);
 		},
 		BROWSER_TEST_TIMEOUT_MS,
@@ -150,7 +150,7 @@ describeWithChrome("a browser nobody holds any more", () => {
 			const runtime = newRuntime(rootDir, { unheldIdleMs: UNHELD_MS });
 			const sole = await openProfile(runtime, rootDir, "sole", asSession("chat-a"));
 			const shared = await openProfile(runtime, rootDir, "shared", asSession("chat-a"));
-			await runtime.open({ profile: "shared", viewport: VIEWPORT }, asSession("chat-b"));
+			await runtime.open({ profile: "shared", create: true, viewport: VIEWPORT }, asSession("chat-b"));
 			const persisted = await openProfile(runtime, rootDir, "persisted", asSession("chat-d"), { idleMs: 600_000, persist: true });
 			const throwawaysBefore = new Set((await chromePidsByThrowaway(rootDir)).keys());
 			const throwaway = await runtime.open({ viewport: VIEWPORT }, asSession("chat-a"));

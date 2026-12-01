@@ -217,13 +217,13 @@ describeWithChrome("opening a profile by the name an agent was given", () => {
 		"a label opens its profile with no approval step, every chat joins the one browser, and each is told it is its own",
 		async () => {
 			const { call } = await connect((store) => store.saveMeta("acme-work", { label: "Work Account" }));
-			const first = await call("browser_open", { profile: "work account" }, MODEL);
+			const first = await call("browser_open", { profile: "work account", create: true }, MODEL);
 			expect(first.structuredContent).toMatchObject({ profile: "acme-work" });
-			const again = await call("browser_open", { profile: "ACME-WORK" }, MODEL);
+			const again = await call("browser_open", { profile: "ACME-WORK", create: true }, MODEL);
 			expect(again.structuredContent?.browserId).toBe(first.structuredContent?.browserId);
 
 			// A second chat joins the same browser: a profile is one cookie jar, so there is no second Chrome and no refusal.
-			const stranger = await call("browser_open", { profile: "Work Account" }, { caller: "model", session: "s-2" });
+			const stranger = await call("browser_open", { profile: "Work Account", create: true }, { caller: "model", session: "s-2" });
 			expect(stranger.isError).toBeFalsy();
 			expect(stranger.structuredContent?.browserId).toBe(first.structuredContent?.browserId);
 
@@ -240,7 +240,7 @@ describeWithChrome("opening a profile by the name an agent was given", () => {
 				store.saveMeta("a", { label: "Shared" });
 				store.saveMeta("b", { label: "shared" });
 			});
-			const refused = await call("browser_open", { profile: "SHARED" }, MODEL);
+			const refused = await call("browser_open", { profile: "SHARED", create: true }, MODEL);
 			expect(refused.isError).toBe(true);
 			expect(textOf(refused)).toContain("Shared (a)");
 			expect(textOf(refused)).toContain("shared (b)");
@@ -253,7 +253,7 @@ describeWithChrome("opening a profile by the name an agent was given", () => {
 		"opening a profile after the browser build under it changed tells the person once, in the open result alone",
 		async () => {
 			const { call, store } = await connect((s) => s.saveMeta("work", { app: "msedge" }));
-			const opened = await call("browser_open", { profile: "work" }, MODEL);
+			const opened = await call("browser_open", { profile: "work", create: true }, MODEL);
 			// The test browser is a `custom` build; the profile was last run in Edge.
 			expect(String(opened.structuredContent?.notice)).toMatch(/last opened in Edge; this browser is a custom browser/);
 			expect(store.meta("work").app).toBe("custom");

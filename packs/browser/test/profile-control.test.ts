@@ -32,6 +32,7 @@ import type { PublishRecipe } from "../src/contracts";
 import type { EngineDriver, EngineSeat } from "../src/engines/types";
 import type { BrowserRuntime, BrowserRuntimeOptions } from "../src/runtime";
 import { createBrowserServer } from "../src/server";
+import { ProfileStore } from "../src/store";
 import { chromePidsByThrowaway, waitUntilGone } from "./chrome-processes";
 import { BROWSER_TEST_TIMEOUT_MS, chromePath, createRoot, describeWithChrome, failureCode, type Fixture, newRuntime, startFixture, teardown, waitUntil } from "./fixture";
 import { withJevKey } from "./jev-key";
@@ -132,7 +133,7 @@ function stateOf(result: ToolResult): PageState {
 	return PageState.parse(result.structuredContent);
 }
 
-const open = async (r: Rig, who: Who, args: Record<string, unknown>): Promise<PageState> => stateOf(await r.call("browser_open", args, who));
+const open = async (r: Rig, who: Who, args: Record<string, unknown>): Promise<PageState> => stateOf(await r.call("browser_open", args.profile === undefined ? args : { ...args, create: true }, who));
 const stateAs = async (r: Rig, who: Who, browserId?: string): Promise<PageState> => stateOf(await r.call("browser_state", browserId === undefined ? {} : { browserId }, who));
 
 async function navigate(r: Rig, who: Who, browserId: string, path: string): Promise<void> {
@@ -386,7 +387,7 @@ describeWithChrome("taking a browser over in the View", () => {
 		"opening a page in the View is not the agent working: the page a chat's browser_view opened carries no agent activity until the agent acts in it",
 		async () => {
 			const r = await rig();
-			const opened = stateOf(await r.call("browser_view", { profile: "w", url: r.fixture.url("/nav") }, CHAT));
+			const opened = stateOf(await r.call("browser_view", { profile: "w", create: true, url: r.fixture.url("/nav") }, CHAT));
 			expect(opened.url).toBe(r.fixture.url("/nav"));
 			expect(opened.agentActionAt).toBeNull();
 
@@ -434,7 +435,7 @@ describeWithChrome("taking a browser over in the View", () => {
 			expect(again).toMatchObject({ browserId: theirs.browserId, url: r.fixture.url("/show-cookie"), takenOver: true, agentActionAt: null });
 
 			// The agent doing the same is an agent's page action.
-			expect(refusal(await r.call("browser_open", { profile: "w", url: r.fixture.url("/late") }, CHAT))).toContain(TOOK_OVER);
+			expect(refusal(await r.call("browser_open", { profile: "w", create: true, url: r.fixture.url("/late") }, CHAT))).toContain(TOOK_OVER);
 			expect(r.fixture.hits("/late")).toBe(0);
 			expect((await stateAs(r, VIEW_OF_CHAT, theirs.browserId)).url).toBe(r.fixture.url("/show-cookie"));
 		},
@@ -499,7 +500,7 @@ describeWithChrome("taking a browser over in the View", () => {
 			// before anything is requested; an open without one is only the same browser handed back.
 			const wanted = site.url("/page2");
 			for (const who of [VIEW_OF_CHAT, CHAT]) {
-				const opening = refusal(await r.call("browser_open", { profile: "pub", url: wanted }, who));
+				const opening = refusal(await r.call("browser_open", { profile: "pub", create: true, url: wanted }, who));
 				expect({ who: who.caller, text: opening.includes("awaits confirmation") }).toEqual({ who: who.caller, text: true });
 			}
 			expect(site.hits("/page2")).toBe(0);
@@ -906,7 +907,10 @@ describeWithChrome("leaving a browser for another profile in the View", () => {
 		BROWSER_TEST_TIMEOUT_MS,
 	);
 
-	const switchTo = (r: Rig, leaving: string, profile: string | undefined, who: Who = VIEW) => r.call("browser_switch", { leaving, ...(profile === undefined ? {} : { profile }) }, who);
+	const switchTo = (r: Rig, leaving: string, profile: string | undefined, who: Who = VIEW) => {
+		if (profile !== undefined) new ProfileStore(r.rootDir).ensureProfile(profile);
+		return r.call("browser_switch", { leaving, ...(profile === undefined ? {} : { profile }) }, who);
+	};
 	/** The browser's page state as its own seat reads it: a refusal throws, which is how a test says "it is gone". */
 	const alive = (r: Rig, who: Who, browserId: string): Promise<PageState> => stateAs(r, who, browserId);
 
@@ -996,7 +1000,7 @@ describeWithChrome("leaving a browser for another profile in the View", () => {
 
 			for (const who of [CHAT, OTHER_CHAT, undefined]) {
 				refusal(await r.call("browser_switch", { leaving: mine.browserId, profile: "b" }, who));
-				expect(await failureCode(() => r.runtime.open({ profile: "b", leaving: mine.browserId }, who ?? {}))).toBe("human_only");
+				expect(await failureCode(() => r.runtime.open({ profile: "b", create: true, leaving: mine.browserId }, who ?? {}))).toBe("human_only");
 			}
 			expect((await alive(r, VIEW, mine.browserId)).browserId).toBe(mine.browserId);
 			expect(entry(await listAs(r, VIEW), "b")?.heldBy ?? null).toBeNull();

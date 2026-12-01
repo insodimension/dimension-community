@@ -110,7 +110,7 @@ test("whatever gets through the door becomes a folder only by the slug rule: uns
 		} catch {
 			filesystem = null;
 		}
-		const refused = await runtime.open({ profile: raw }, { caller: "app" }).then(
+		const refused = await runtime.open({ profile: raw, create: true }, { caller: "app" }).then(
 			() => undefined,
 			(error: unknown) => (error instanceof BrowserRuntimeError ? error.code : "other"),
 		);

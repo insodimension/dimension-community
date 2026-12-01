@@ -9,6 +9,7 @@ import { RuntimeCodeBrowsers, type CodeSeam, type CodeSeamEntry } from "../src/c
 import type { CmuxBrowsers } from "../src/code/kinds/cmux/cmux-browsers";
 import type { BrowserEngine } from "../src/contracts";
 import { createBrowserServer } from "../src/server";
+import { ProfileStore } from "../src/store";
 import { newRig, type Rig } from "./code-host-fixture";
 import { BROWSER_TEST_TIMEOUT_MS, createRoot, describeWithChrome, type Fixture, startFixture, teardown } from "./fixture";
 
@@ -47,6 +48,7 @@ afterEach(async () => {
 
 async function wire(o: Parameters<typeof newRig>[1] = {}): Promise<Wired> {
   const rootDir = await createRoot();
+  new ProfileStore(rootDir).ensureProfile("work");
   const rig = newRig(rootDir, o);
   rigs.push(rig);
   const viewDir = join(rootDir, "view");

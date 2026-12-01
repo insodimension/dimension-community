@@ -425,6 +425,10 @@ export class BrowserClient {
 		return profile;
 	}
 
+	async removeProfile(profile: string): Promise<void> {
+		await this.call("browser_profile_remove", { profile });
+	}
+
 	/** The person takes the browser over (`take`) or hands it back (`return`); answers the state after it. */
 	async control(browserId: string, mode: ControlMode): Promise<BrowserState> {
 		const tool = "browser_control";

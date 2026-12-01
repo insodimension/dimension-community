@@ -115,7 +115,7 @@ async function session(profile: string, { signIn = true, relay = false } = {}): 
 			...(caller === null ? {} : { [CALLER]: caller ?? "model" }),
 			"ai.insodimension/session": { sessionId },
 		} })) as ToolResult;
-	const opened = await call("browser_open", { profile, ...(relay ? { engine: "chrome-relay" } : {}) });
+	const opened = await call("browser_open", { profile, create: true, ...(relay ? { engine: "chrome-relay" } : {}) });
 	expect(opened.isError).toBeFalsy();
 	const browserId = opened.structuredContent?.browserId as string;
 	if (signIn) await perform(runtime, browserId, { kind: "navigate", url: fixture.url("/login") }, CHAT);

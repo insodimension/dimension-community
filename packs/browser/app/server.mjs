@@ -2842,10 +2842,10 @@ import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/store.ts
 import { randomBytes as randomBytes2 } from "node:crypto";
-import { closeSync as closeSync2, existsSync, fstatSync as fstatSync2, fsyncSync as fsyncSync2, lstatSync as lstatSync2, mkdirSync as mkdirSync2, openSync as openSync2, readdirSync, readFileSync as readFileSync2, readlinkSync, rmSync as rmSync2, statSync as statSync2, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync as closeSync2, existsSync, fstatSync as fstatSync2, fsyncSync as fsyncSync2, lstatSync as lstatSync2, mkdirSync as mkdirSync2, openSync as openSync2, readdirSync, readFileSync as readFileSync2, readlinkSync, renameSync as renameSync2, rmSync as rmSync2, statSync as statSync2, unlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { homedir, uptime } from "node:os";
-import { dirname as dirname2, join as join2, resolve } from "node:path";
+import { basename as basename2, dirname as dirname2, join as join2, resolve } from "node:path";
 
 // ../../lib/durable-file.mjs
 import { randomBytes } from "node:crypto";
@@ -3187,6 +3187,7 @@ var MAX_PROFILES = 256;
 var CONNECTIONS_FILE = "connections.json";
 var PROFILE_FILE = "profile.json";
 var OWNER_FILE = "owner.pid";
+var TOMBSTONE_PREFIX = ".removing-";
 var MAX_SITES_PER_PROFILE = 64;
 var MAX_ACCOUNT_CHARS = 1024;
 var BrowserRuntimeError = class extends Error {
@@ -3237,6 +3238,27 @@ var ProfileStore = class {
     const dir = this.profileDir(slug);
     mkdirSync2(dir, { recursive: true, mode: 448 });
     return dir;
+  }
+  retireProfile(slug) {
+    const dir = this.profileDir(slug);
+    if (!PROFILE_NAME.test(slug) || dirname2(dir) !== this.profilesRoot) throw new Error(`refusing to delete ${dir}: not a profile directory`);
+    const lock = this.acquireLock(slug, false);
+    const tombstone = join2(this.profilesRoot, `${TOMBSTONE_PREFIX}${slug}-${randomBytes2(6).toString("hex")}`);
+    try {
+      renameSync2(dir, tombstone);
+    } catch (error) {
+      this.releaseLock(lock);
+      throw error;
+    }
+    return tombstone;
+  }
+  async removeTombstone(tombstone) {
+    if (dirname2(tombstone) !== this.profilesRoot || !basename2(tombstone).startsWith(TOMBSTONE_PREFIX)) throw new Error(`refusing to delete ${tombstone}: not a removed profile`);
+    try {
+      await rm(tombstone, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    } catch (error) {
+      console.error(`A removed profile's data was not deleted (${tombstone}); it is retried at the next start:`, error instanceof Error ? error.message : error);
+    }
   }
   /** Profiles that have ever been materialized on disk, sorted, at most MAX_PROFILES: beyond that they are not listed (and `addProfile` refuses to make more). */
   list() {
@@ -3315,6 +3337,25 @@ var ProfileStore = class {
       }
     }
   }
+  sweepTombstones() {
+    let names;
+    try {
+      names = readdirSync(this.profilesRoot);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      if (!name.startsWith(TOMBSTONE_PREFIX)) continue;
+      const dir = join2(this.profilesRoot, name);
+      const lock = readLock(join2(dir, "runtime.lock"));
+      if (lock !== void 0 && lockOwnerAlive(lock)) continue;
+      try {
+        rmSync2(dir, { recursive: true, force: true });
+      } catch (error) {
+        console.error(`A removed profile's data was not deleted (${dir}); it is retried at the next start:`, error instanceof Error ? error.message : error);
+      }
+    }
+  }
   /**
    * Acquire the per-profile lock atomically (`O_CREAT | O_EXCL`). A lock held
    * by a LIVE process is always honoured: we never kill its owner. A lock whose
@@ -3324,8 +3365,8 @@ var ProfileStore = class {
    * still holds Chrome's own profile lock, so the launch that follows fails
    * rather than forking the profile.
    */
-  acquireLock(slug) {
-    this.ensureProfile(slug);
+  acquireLock(slug, create = true) {
+    if (create) this.ensureProfile(slug);
     const path5 = join2(this.profileDir(slug), "runtime.lock");
     const token = randomBytes2(16).toString("hex");
     const body = `${JSON.stringify({ pid: process.pid, token, at: (/* @__PURE__ */ new Date()).toISOString() })}
@@ -3334,10 +3375,11 @@ var ProfileStore = class {
     try {
       fd = openSync2(path5, "wx", 384);
     } catch (err) {
+      if (!create && err.code === "ENOENT") fail("profile_unknown", `profile "${slug}" no longer exists: it was removed. browser_profiles lists the saved profiles.`);
       const existing = readLock(path5);
       if (existing?.pid !== void 0 && existing.pid !== process.pid && !lockOwnerAlive(existing)) {
         unlinkSync(path5);
-        return this.acquireLock(slug);
+        return this.acquireLock(slug, create);
       }
       const who = existing ? `pid ${existing.pid} since ${existing.at}` : `code ${err.code ?? "unknown"}`;
       fail(
@@ -4562,7 +4604,7 @@ function graphicsMaskExpression(graphics) {
 
 // src/engines/agent-puppeteer.ts
 import { createHash as createHash2 } from "node:crypto";
-import { existsSync as existsSync2, mkdirSync as mkdirSync3, readFileSync as readFileSync3, renameSync as renameSync2 } from "node:fs";
+import { existsSync as existsSync2, mkdirSync as mkdirSync3, readFileSync as readFileSync3, renameSync as renameSync3 } from "node:fs";
 import { dirname as dirname3, join as join3 } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 function packRootOf(folder) {
@@ -4600,7 +4642,7 @@ async function bundleFromSource(pack) {
   mkdirSync3(dirname3(outfile), { recursive: true });
   const partial = `${outfile}.${process.pid}.tmp`;
   await builder.buildAgentPuppeteer({ outfile: partial });
-  renameSync2(partial, outfile);
+  renameSync3(partial, outfile);
   return outfile;
 }
 
@@ -9521,7 +9563,7 @@ version=${challenge.version}`;
 // src/code/kinds/spawned.ts
 import { execFile as execFile3, spawn as spawn2 } from "node:child_process";
 import { readdirSync as readdirSync2, readFileSync as readFileSync5, readlinkSync as readlinkSync2 } from "node:fs";
-import { basename as basename2, isAbsolute as isAbsolute2, resolve as resolve5 } from "node:path";
+import { basename as basename3, isAbsolute as isAbsolute2, resolve as resolve5 } from "node:path";
 import { promisify as promisify3 } from "node:util";
 var execFileAsync3 = promisify3(execFile3);
 function findCdpPortInArgs(args) {
@@ -9579,7 +9621,7 @@ async function findReusableCdp(exe, options = {}) {
     return existing === null || isAbsolute2(existing) && normalizeUserDataDir(existing) !== normalizedRequested;
   });
   if (!canLaunchIsolatedProfile && processes.length > 0) {
-    const name = basename2(exe);
+    const name = basename3(exe);
     throw new ToolError(
       `Cannot launch ${name} because it is already running without a reusable CDP endpoint. Close ${name}, relaunch it with --remote-debugging-port, or pass app.cdp_url for an existing endpoint.`
     );
@@ -9630,7 +9672,7 @@ var sameExe = (a, b) => {
 async function scanWindows(exe) {
   const script = "Get-CimInstance Win32_Process | Where-Object { $_.Name -eq $env:DIMENSION_SCAN_NAME } | Select-Object ProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress";
   const { stdout } = await execFileAsync3("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], {
-    env: { ...process.env, DIMENSION_SCAN_NAME: basename2(exe.replaceAll("\\", "/")) },
+    env: { ...process.env, DIMENSION_SCAN_NAME: basename3(exe.replaceAll("\\", "/")) },
     windowsHide: true,
     timeout: 15e3,
     maxBuffer: 16 * 1024 * 1024
@@ -9692,7 +9734,7 @@ var systemScanner = {
       if (process.platform === "linux") return scanProc(exe);
       return await scanPs(exe);
     } catch (error) {
-      console.error(`[browser] could not list running ${basename2(exe)} processes: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`[browser] could not list running ${basename3(exe)} processes: ${error instanceof Error ? error.message : String(error)}`);
       return { processes: [], unreadable: false };
     }
   }
@@ -9715,7 +9757,7 @@ async function establishSpawned(kind, opts = {}) {
   if (reused) return { cdpUrl: reused.cdpUrl, pid: reused.pid, reused: true };
   const port = await findFreeCdpPort();
   const child = (opts.spawner ?? systemSpawner)(exe, [...kind.args ?? [], `--remote-debugging-port=${port}`]);
-  if (child.pid === void 0) throw new ToolError(`Failed to start ${basename2(exe)}: the process did not start.`);
+  if (child.pid === void 0) throw new ToolError(`Failed to start ${basename3(exe)}: the process did not start.`);
   const pid = child.pid;
   const cdpUrl = `http://127.0.0.1:${port}`;
   const early = new AbortController();
@@ -9735,9 +9777,9 @@ async function establishSpawned(kind, opts = {}) {
     await terminate().catch(() => void 0);
     if (opts.signal?.aborted) throw error instanceof ToolAbortError ? error : new ToolAbortError();
     if (exitedWith !== void 0) {
-      throw new ToolError(`Failed to attach to ${basename2(exe)} on ${cdpUrl}: the process exited${exitedWith === null ? "" : ` (code ${exitedWith})`} before opening its CDP endpoint`);
+      throw new ToolError(`Failed to attach to ${basename3(exe)} on ${cdpUrl}: the process exited${exitedWith === null ? "" : ` (code ${exitedWith})`} before opening its CDP endpoint`);
     }
-    throw new ToolError(`Failed to attach to ${basename2(exe)} on ${cdpUrl}: ${error instanceof Error ? error.message : String(error)}`);
+    throw new ToolError(`Failed to attach to ${basename3(exe)} on ${cdpUrl}: ${error instanceof Error ? error.message : String(error)}`);
   }
   return { cdpUrl, pid, reused: false, terminate };
 }
@@ -13219,7 +13261,7 @@ function linkOffMachine(path5) {
 
 // src/presets.ts
 import { readdir as readdir2, readFile as readFile2 } from "node:fs/promises";
-import { basename as basename4, extname as extname2, join as join12 } from "node:path";
+import { basename as basename5, extname as extname2, join as join12 } from "node:path";
 import { fileURLToPath as fileURLToPath4 } from "node:url";
 
 // src/publish.ts
@@ -13581,7 +13623,7 @@ async function loadPresets(dir = PRESETS_DIR) {
       throw new Error(`publish preset ${where} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
     }
     const preset = parsePreset(raw, where);
-    if (preset.name !== basename4(file, ".json")) throw new Error(`publish preset ${where} is named ${JSON.stringify(preset.name)}; the file must be ${preset.name}.json`);
+    if (preset.name !== basename5(file, ".json")) throw new Error(`publish preset ${where} is named ${JSON.stringify(preset.name)}; the file must be ${preset.name}.json`);
     presets.push(preset);
   }
   return presets;
@@ -13857,7 +13899,7 @@ async function readAccount(reader, read2) {
 // src/credentials.ts
 import { spawnSync } from "node:child_process";
 import { createCipheriv, createDecipheriv, randomBytes as randomBytes8, randomInt } from "node:crypto";
-import { closeSync as closeSync4, fsyncSync as fsyncSync3, linkSync, mkdirSync as mkdirSync8, openSync as openSync4, readdirSync as readdirSync5, readFileSync as readFileSync6, renameSync as renameSync3, rmSync as rmSync5, writeSync as writeSync3 } from "node:fs";
+import { closeSync as closeSync4, fsyncSync as fsyncSync3, linkSync, mkdirSync as mkdirSync8, openSync as openSync4, readdirSync as readdirSync5, readFileSync as readFileSync6, renameSync as renameSync4, rmSync as rmSync5, writeSync as writeSync3 } from "node:fs";
 import { join as join13 } from "node:path";
 var FILE = "credentials.json";
 var KEY_FILE = "credentials.key";
@@ -13949,7 +13991,7 @@ var CredentialKey = class {
       } catch (error) {
         if (error.code === "EEXIST") return this.#raced();
         if (this.#load() !== void 0) return this.#raced();
-        renameSync3(staging, this.#file);
+        renameSync4(staging, this.#file);
       }
     } catch (error) {
       if (error instanceof Error && "code" in error && error.code === "credentials_unreadable") throw error;
@@ -14663,6 +14705,7 @@ var MAX_TIMER_MS2 = 2147483647;
 var GRACEFUL_CLOSE_MS = 2e4;
 var CLOSE_RETRY_MS = 3e4;
 var MAX_RELEASED = 64;
+var MAX_ISSUED_IDS = 4096;
 var VIEW_GONE_MS = 30 * 6e4;
 var MAX_FRAMES_RETAINED = 8;
 var MAX_CONTINUATION_HOPS = 16;
@@ -14783,6 +14826,7 @@ var BrowserRuntime = class {
   viewGoneMs;
   /** Why a browser the runtime closed on its own is gone, by id, so the chat that held it is told rather than sent "unknown". */
   released = /* @__PURE__ */ new Map();
+  issuedIds = /* @__PURE__ */ new Set();
   /** Watches the profile root for deletions while anyone listens for connection changes. */
   profileWatcher;
   /** The code host (src/code/host) hears when a browser ends, and when a View joins one. */
@@ -14800,6 +14844,7 @@ var BrowserRuntime = class {
     this.annotationFiles = new AnnotationFiles(join15(this.store.rootDir, "annotations"));
     this.credentialKey = new CredentialKey(this.store.rootDir);
     this.store.sweepEphemeral();
+    this.store.sweepTombstones();
   }
   // -----------------------------------------------------------------------
   // Lifecycle
@@ -14815,9 +14860,8 @@ var BrowserRuntime = class {
    *
    * `profile` is a slug or a label, in any case. An exact slug is always that
    * profile; a label that two profiles share is refused (`profile_ambiguous`),
-   * never resolved to the closest. A name that matches none is a new profile
-   * when it is a valid slug (a person's first sign-in, an account profile), and
-   * refused (`profile_unknown`) when it is not one.
+   * never resolved to the closest. A name that matches none is refused
+   * (`profile_unknown`, naming the saved ones) unless `create` asks for a new one.
    *
    * Without a `profile` it is a throwaway browser: a directory of its own that
    * is deleted when it closes, so it can never collide with another browser.
@@ -14832,7 +14876,8 @@ var BrowserRuntime = class {
     if (this.disposed) fail("disposed", "runtime has been disposed");
     if (options.leaving !== void 0 && opener.caller !== "app") fail("human_only", "only the person in the View can switch to another browser");
     const engine = normalizeEngine(options.engine);
-    const named = options.profile === void 0 ? void 0 : this.resolveProfile(options.profile, engine);
+    if (options.create === true && options.profile === void 0) fail("bad_profile", "create makes a new saved profile: pass the profile's name with it");
+    const named = options.profile === void 0 ? void 0 : this.resolveProfile(options.profile, engine, options.create === true ? "create" : "open");
     const viewport = normalizeViewport(options.viewport);
     const attachedElsewhere = attach !== void 0 && attach.kind !== "relay";
     const profile2 = named ?? (engine === "chrome-relay" && !attachedElsewhere ? RELAY_PROFILE : null);
@@ -14870,7 +14915,7 @@ var BrowserRuntime = class {
     assertEngineAvailable(engine);
     const slot = profile2 ?? `ephemeral:${randomBytes10(8).toString("hex")}`;
     const openers = /* @__PURE__ */ new Map([[openerKey(opener), opener]]);
-    const started2 = this.launch(profile2, engine, viewport, openers, code, attach).then(async (entry) => {
+    const started2 = this.launch(profile2, options.create === true || profile2 === DEFAULT_PROFILE || profile2 === RELAY_PROFILE, engine, viewport, openers, code, attach).then(async (entry) => {
       try {
         const authorize = guardedBy(guard, () => {
           if (this.disposed) fail("disposed", "runtime has been disposed");
@@ -14900,7 +14945,7 @@ var BrowserRuntime = class {
     this.openers.set(slot, openers);
     return (await started2).state;
   }
-  async launch(profile2, engine, viewport, openers, code, attach) {
+  async launch(profile2, mayCreate, engine, viewport, openers, code, attach) {
     const opener = openerFor(openers, void 0);
     let directory;
     let free;
@@ -14911,7 +14956,7 @@ var BrowserRuntime = class {
       free = () => this.discard(ephemeral.dir);
       annotations = new AnnotationFiles(join15(ephemeral.dir, "annotations"));
     } else {
-      const lock = this.store.acquireLock(profile2);
+      const lock = this.store.acquireLock(profile2, mayCreate);
       directory = engine === "chromium" ? this.store.userDataDir(profile2) : join15(this.store.profileDir(profile2), engine);
       free = () => this.store.releaseLock(lock);
     }
@@ -14944,8 +14989,11 @@ var BrowserRuntime = class {
       const launchingSeat = opener.session ?? DEFAULT_SEAT;
       const initial = await driver.seat(launchingSeat).state();
       if (released) fail("browser_closed", "The browser closed during initialization.");
+      const browserId = randomBytes10(24).toString("base64url");
+      this.issuedIds.add(browserId.toLowerCase());
+      if (this.issuedIds.size > MAX_ISSUED_IDS) this.issuedIds.delete(this.issuedIds.values().next().value);
       entry = {
-        browserId: randomBytes10(24).toString("base64url"),
+        browserId,
         profile: profile2,
         engine,
         viewport: initial.viewport,
@@ -15729,7 +15777,7 @@ var BrowserRuntime = class {
   }
   async addProfile(request, caller) {
     if (this.disposed) fail("disposed", "runtime has been disposed");
-    if (caller !== "app") fail("human_only", "only the person in the View can add a profile; to have a profile of your own, name a new short lowercase one when you open a browser");
+    if (caller !== "app") fail("human_only", "only the person in the View can add a profile; to have a profile of your own, open a browser with a new short lowercase profile name and create: true");
     if (typeof request?.name !== "string") fail("bad_profile_name", "Give the profile a name.");
     if (request.colour !== void 0 && !isProfileColour(request.colour)) fail("bad_profile", `colour must be one of: ${PROFILE_COLOURS.join(", ")}`);
     if (request.avatar !== void 0 && cleanAvatar(request.avatar) === void 0) fail("bad_profile", "avatar must be a single emoji");
@@ -15744,6 +15792,21 @@ var BrowserRuntime = class {
     this.observedProfiles.add(check.slug);
     this.connectionsChanged();
     return created;
+  }
+  async removeProfile(raw, caller) {
+    if (this.disposed) fail("disposed", "runtime has been disposed");
+    if (caller !== "app") fail("human_only", "only the person in the View can remove a profile");
+    const slug = this.resolveProfile(raw, "chromium", "remove");
+    if (slug === DEFAULT_PROFILE || slug === RELAY_PROFILE) fail("profile_kept", `the ${JSON.stringify(slug)} profile is the person's own browser and is never removed`);
+    if (this.byProfile.has(slug) || this.opening.has(slug) || this.openers.has(slug) || this.store.heldElsewhere(slug)) {
+      fail("profile_in_use", `profile ${JSON.stringify(slug)} is open in a browser; it can be removed once that browser is closed`);
+    }
+    const tombstone = this.store.retireProfile(slug);
+    this.observedProfiles.delete(slug);
+    this.signedInCache.delete(slug);
+    this.connectionsChanged();
+    await this.store.removeTombstone(tombstone);
+    return { removed: slug };
   }
   async control(browserId, mode, caller, session) {
     if (caller !== "app") fail("human_only", "only the person in the View can take a browser over or hand it back");
@@ -15875,19 +15938,23 @@ var BrowserRuntime = class {
   requireRoomForProfile(listed) {
     if (listed.length >= MAX_PROFILES) fail("too_many_profiles", `at most ${MAX_PROFILES} profiles can be kept; delete a profile folder you no longer use before making another`);
   }
-  /** The profile `raw` means: a saved one by its slug or label, else a new one by its slug. */
-  resolveProfile(raw, engine) {
+  resolveProfile(raw, engine, intent = "open") {
     if (engine === "chrome-relay" || typeof raw !== "string") return validateProfile(raw);
+    if (intent !== "remove" && this.issuedIds.has(raw.trim().toLowerCase())) fail("profile_is_browser_id", `${JSON.stringify(raw)} is a browserId, not a profile: pass it as browserId to show or use that browser.`);
     const known = this.store.list().filter((slug2) => slug2 !== RELAY_PROFILE).map((slug2) => ({ slug: slug2, label: resolveProfileMeta(slug2, this.store.meta(slug2)).label }));
     const matches = matchProfiles(raw, known);
-    if (matches.length === 1) return matches[0].slug;
     if (matches.length > 1) fail("profile_ambiguous", `more than one saved profile answers to ${JSON.stringify(raw)}: ${nameProfiles(matches)}. Ask the human which one; do not guess.`);
-    const slug = profileSlug(raw);
-    if (slug !== null) {
-      if (!this.store.exists(slug)) this.requireRoomForProfile(this.store.list());
+    const slug = matches[0]?.slug ?? profileSlug(raw);
+    if (slug !== null && (matches.length === 1 || slug === DEFAULT_PROFILE || slug === RELAY_PROFILE || this.store.exists(slug))) return slug;
+    if (slug !== null && intent === "create") {
+      this.requireRoomForProfile(this.store.list());
       return slug;
     }
-    fail("profile_unknown", `no saved profile is named ${JSON.stringify(raw)}. Saved profiles: ${known.length === 0 ? "none" : nameProfiles(known)}. Ask the human which one, or leave profile out for a throwaway browser.`);
+    const choices = `Saved profiles: ${known.length === 0 ? "none" : nameProfiles(known)}.`;
+    fail(
+      "profile_unknown",
+      `no saved profile is named ${JSON.stringify(raw)}. ${choices}${intent === "remove" ? "" : " Ask the human which one, pass create: true with a short lowercase name to make a new saved profile, or leave profile out for a throwaway browser."}`
+    );
   }
   /**
    * Record that a saved profile is being opened (its last use, and the browser
@@ -16777,7 +16844,7 @@ ${host}`;
    */
   savedProfile(entry, needing) {
     if (entry.profile === null) {
-      fail("profile_required", `${needing} needs a saved profile, and this browser is a throwaway one (opened without a profile). Close it and open it again with a profile name to keep logins.`);
+      fail("profile_required", `${needing} needs a saved profile, and this browser is a throwaway one (opened without a profile). Close it and open it again with a saved profile from browser_profiles, or a new short lowercase name with create: true, to keep logins.`);
     }
     return entry.profile;
   }
@@ -17581,6 +17648,7 @@ var BROWSER_VIEW_URI = "ui://browser/index.html";
 var VIEW_CSP = { connectDomains: ["http://127.0.0.1:*"] };
 var capability = z3.string();
 var profile = z3.string().min(1).max(MAX_LABEL_CHARS);
+var createProfile = z3.boolean().optional().describe("Make it a new saved profile: one the user asked for, or an account they asked you to connect.");
 var coordinate = z3.number();
 var selector2 = z3.string();
 var point = { x: coordinate, y: coordinate };
@@ -17841,10 +17909,10 @@ async function createBrowserServer(options = {}) {
     if (navigated.status !== "completed") throw new Error(`Opened, but navigating to ${url} ${navigated.status}: ${navigated.error}`);
     return navigated.state;
   };
-  const openAt = async (profile2, engine, url, opener, extra, leaving, activity) => {
+  const openAt = async (profile2, create, engine, url, opener, extra, leaving, activity) => {
     if (url !== void 0) navigateStep.parse({ kind: "navigate", url });
     activity?.signal.throwIfAborted();
-    const state = await runtime.open({ ...profile2 === void 0 ? {} : { profile: profile2 }, ...engine ? { engine } : {}, ...leaving === void 0 ? {} : { leaving } }, opener);
+    const state = await runtime.open({ ...profile2 === void 0 ? {} : { profile: profile2 }, ...create === true ? { create } : {}, ...engine ? { engine } : {}, ...leaving === void 0 ? {} : { leaving } }, opener);
     activity?.opened(state.browserId);
     activity?.signal.throwIfAborted();
     return url === void 0 ? state : await navigateOpened(state, url, opener, extra);
@@ -17856,12 +17924,12 @@ async function createBrowserServer(options = {}) {
   };
   server2.registerTool("browser_open", {
     title: "Open Browser",
-    description: `Open a headless browser: no window, nothing shown to the human. No profile = throwaway: nothing saved, data deleted on close; name one (a saved profile from browser_profiles, or a new short lowercase name) only to keep logins, never for a throwaway. Saved passwords, publishing and task credentials need a profile. Engines: chromium (default) or chrome-relay (the user's running Chrome; profile always "relay", may be omitted); abp and browser4 are refused with the reason. url navigates at once. Returns the browserId every other tool needs.`,
-    inputSchema: { profile: profile.optional().describe("Saved profile, by name or label (see browser_profiles). Leave out for a throwaway browser."), engine: z3.enum(BROWSER_ENGINES).optional(), url: z3.string().max(2048).optional() },
+    description: `Open a headless browser: no window, nothing shown to the human. No profile = throwaway: nothing saved, data deleted on close; name one only to keep logins, never for a throwaway: a saved profile from browser_profiles, or a new short lowercase name with create: true. A name that is no saved profile is refused without create. Saved passwords, publishing and task credentials need a profile. Engines: chromium (default) or chrome-relay (the user's running Chrome; profile always "relay", may be omitted); abp and browser4 are refused with the reason. url navigates at once. Returns the browserId every other tool needs.`,
+    inputSchema: { profile: profile.optional().describe("Saved profile, by name or label (see browser_profiles). Leave out for a throwaway browser. Never a browserId."), create: createProfile, engine: z3.enum(BROWSER_ENGINES).optional(), url: z3.string().max(2048).optional() },
     _meta: stepMeta
-  }, async ({ profile: profile2, engine, url }, extra) => {
+  }, async ({ profile: profile2, create, engine, url }, extra) => {
     const answer = await result(async () => {
-      const state = await openAt(profile2, engine, url, openerOf(extra, "browser_open"), extra);
+      const state = await openAt(profile2, create, engine, url, openerOf(extra, "browser_open"), extra);
       if (callerOf(extra) === "app") showing(extra, state.browserId);
       return stateFor(callerOf(extra), state);
     });
@@ -17872,17 +17940,17 @@ async function createBrowserServer(options = {}) {
     // The View's tab is named by this title (the artifact column prefers a tool's title to the pack's label), so it names the thing, not the verb.
     title: "Browser",
     description: "Show the human a browser you hold (browserId), or open one (profile, engine, url). With none of browserId, profile or engine it shows the browser already open here, going to url when given. Mounts the Browser View.",
-    inputSchema: { browserId: capability.optional(), profile: profile.optional(), engine: z3.enum(BROWSER_ENGINES).optional(), url: z3.string().max(2048).optional() },
+    inputSchema: { browserId: capability.optional(), profile: profile.optional(), create: createProfile, engine: z3.enum(BROWSER_ENGINES).optional(), url: z3.string().max(2048).optional() },
     _meta: { ui: { resourceUri: BROWSER_VIEW_URI }, [APPROVAL_SUMMARY_META_KEY]: ["Open the browser with your {profile} profile", "Go to {url}"] }
     // The result is a BrowserState: the View binds to whichever browser it names (a tool result is its only source of a browserId).
-  }, ({ browserId, profile: profile2, engine, url }, extra) => result(async () => {
-    if (browserId !== void 0 && (profile2 !== void 0 || engine !== void 0 || url !== void 0)) {
-      fail("bad_view", "browserId shows the browser you hold: pass it alone, without profile, engine or url");
+  }, ({ browserId, profile: profile2, create, engine, url }, extra) => result(async () => {
+    if (browserId !== void 0 && (profile2 !== void 0 || create === true || engine !== void 0 || url !== void 0)) {
+      fail("bad_view", "browserId shows the browser you hold: pass it alone, without profile, create, engine or url");
     }
     if (browserId !== void 0) await access(extra, browserId);
-    const shownId = browserId === void 0 && profile2 === void 0 && engine === void 0 ? heldId(extra) : void 0;
+    const shownId = browserId === void 0 && profile2 === void 0 && create !== true && engine === void 0 ? heldId(extra) : void 0;
     const opener = openerOf(extra, "browser_view");
-    const state = browserId !== void 0 ? await runtime.state(browserId, accessGuard(extra, browserId), sessionOf(extra)) : shownId !== void 0 ? await showHeld(shownId, url, opener, extra) : await openAt(profile2, engine, url, opener, extra);
+    const state = browserId !== void 0 ? await runtime.state(browserId, accessGuard(extra, browserId), sessionOf(extra)) : shownId !== void 0 ? await showHeld(shownId, url, opener, extra) : await openAt(profile2, create, engine, url, opener, extra);
     assertAccess(extra, state.browserId);
     showing(extra, state.browserId);
     return stateFor(callerOf(extra), state);
@@ -18207,6 +18275,13 @@ async function createBrowserServer(options = {}) {
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     _meta: APP_ONLY
   }, ({ name, colour, avatar }, extra) => result(async () => ({ profile: await runtime.addProfile({ name, ...colour === void 0 ? {} : { colour }, ...avatar === void 0 ? {} : { avatar } }, callerOf(extra)) })));
+  registerAppTool(server2, "browser_profile_remove", {
+    title: "Remove Profile",
+    description: "The profile menu's Remove: delete a saved profile and its logins after the person confirmed. Refused for Default and while it is open. Answers {removed}.",
+    inputSchema: { profile },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    _meta: APP_ONLY
+  }, ({ profile: profile2 }, extra) => result(() => runtime.removeProfile(profile2, callerOf(extra))));
   registerAppTool(server2, "browser_control", {
     title: "Take Over Browser",
     description: "The person in the View takes this browser over (mode take: an agent's page actions on it are refused as human_driving until handed back; reads still work) or hands it back (mode return). Refused while " + (jev ? "a task runs or " : "") + "a post awaits confirmation. Answers the state.",
@@ -18228,7 +18303,7 @@ async function createBrowserServer(options = {}) {
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     _meta: APP_ONLY
   }, ({ leaving, profile: profile2, engine }, extra) => result(async () => {
-    const state = await openAt(profile2, engine, void 0, openerOf(extra), extra, leaving);
+    const state = await openAt(profile2, void 0, engine, void 0, openerOf(extra), extra, leaving);
     showing(extra, state.browserId);
     return stateFor(callerOf(extra), state);
   }));

@@ -113,7 +113,7 @@ describeTasks("tasks", () => {
 		"steps stream to onStep and into state while the task runs, then the final result is recorded",
 		async () => {
 			const { runtime, rootDir } = await createRuntime();
-			const { browserId } = await runtime.open({ profile: "task-steps", viewport: VIEWPORT }, { caller: "app" });
+			const { browserId } = await runtime.open({ profile: "task-steps", create: true, viewport: VIEWPORT }, { caller: "app" });
 			const gate = join(rootDir, "finish-task");
 			const steps = [
 				{ action: "open careers page", url: "https://a.example/", modelCalls: 1, inputTokens: 100, outputTokens: 10 },
@@ -159,7 +159,7 @@ describeTasks("tasks", () => {
 		async () => {
 			const fixture = startFixture();
 			const { runtime } = await createRuntime();
-			const { browserId } = await runtime.open({ profile: "task-cancel", viewport: VIEWPORT }, { caller: "app" });
+			const { browserId } = await runtime.open({ profile: "task-cancel", create: true, viewport: VIEWPORT }, { caller: "app" });
 			const progress = stepsSeen(1);
 
 			const running = runtime.runTask(
@@ -196,7 +196,7 @@ describeTasks("tasks", () => {
 		"a worker that exits without a result fails the task with its stderr, and a new task can start",
 		async () => {
 			const { runtime } = await createRuntime();
-			const { browserId } = await runtime.open({ profile: "task-crash", viewport: VIEWPORT }, { caller: "app" });
+			const { browserId } = await runtime.open({ profile: "task-crash", create: true, viewport: VIEWPORT }, { caller: "app" });
 			const crash = JSON.stringify({ crash: { stderr: "fake worker exploded: TYPESAFE_API_KEY is not set", exit: 3 } });
 
 			const run = await runtime.runTask(browserId, { task: crash });
@@ -217,7 +217,7 @@ describeTasks("tasks", () => {
 			const fixture = startFixture();
 			const { runtime, rootDir } = await createRuntime();
 			const call = await connect(runtime, rootDir);
-			const opened = await call("browser_open", { profile: "task-402", viewport: VIEWPORT });
+			const opened = await call("browser_open", { profile: "task-402", create: true, viewport: VIEWPORT });
 			expect(opened.isError).toBeFalsy();
 			const browserId = opened.structuredContent?.browserId as string;
 			const failures = [
@@ -253,7 +253,7 @@ describeTasks("tasks", () => {
 		async () => {
 			const fixture = startFixture();
 			const { runtime } = await createRuntime();
-			const { browserId } = await runtime.open({ profile: "task-tab", viewport: VIEWPORT }, { caller: "app" });
+			const { browserId } = await runtime.open({ profile: "task-tab", create: true, viewport: VIEWPORT }, { caller: "app" });
 			const progress = stepsSeen(1);
 
 			const running = runtime.runTask(
@@ -283,7 +283,7 @@ describeTasks("tasks", () => {
 		async () => {
 			const fixture = startFixture();
 			const { runtime, rootDir } = await createRuntime();
-			const { browserId } = await runtime.open({ profile: "task-bg-tab", viewport: VIEWPORT }, { caller: "app" });
+			const { browserId } = await runtime.open({ profile: "task-bg-tab", create: true, viewport: VIEWPORT }, { caller: "app" });
 			const gate = join(rootDir, "finish-task");
 			const progress = stepsSeen(1);
 
@@ -325,7 +325,7 @@ describeTasks("tasks", () => {
 			const fixture = startFixture();
 			const { runtime, rootDir } = await createRuntime();
 			const call = await connect(runtime, rootDir);
-			const opened = await call("browser_open", { profile: "task-redact", viewport: VIEWPORT });
+			const opened = await call("browser_open", { profile: "task-redact", create: true, viewport: VIEWPORT });
 			expect(opened.isError).toBeFalsy();
 			const browserId = opened.structuredContent?.browserId as string;
 			const store = join(rootDir, "profiles", "task-redact", "credentials.json");

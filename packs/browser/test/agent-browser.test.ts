@@ -219,7 +219,7 @@ describeWithChrome("a saved profile's browser (the View) stays the real browser"
 	test("is honest about automation and shows the host's own GPU, unlike a throwaway", async () => {
 		const server = await detector();
 		const runtime = newRuntime(await createRoot(), { launchArgs: NO_GPU });
-		const { browserId } = await runtime.open({ profile: "person" });
+		const { browserId } = await runtime.open({ profile: "person", create: true });
 		const rows = await look(runtime, server, browserId);
 		expect(row(rows, "webdriver")).toMatchObject({ tell: false, value: "false" });
 		expect(row(rows, "iframe-webdriver").tell).toBe(false);
@@ -236,7 +236,7 @@ describeWithChrome("a saved profile's browser (the View) stays the real browser"
 	test("has a window and a screen that agree with its page, as any browser with a window does: headless Chrome has neither, and X refused a sign-in from a page larger than its own screen", async () => {
 		const server = await detector();
 		const runtime = newRuntime(await createRoot());
-		const { browserId } = await runtime.open({ profile: "person" });
+		const { browserId } = await runtime.open({ profile: "person", create: true });
 		const geometry = (rows: readonly DetectRow[]) => rows.filter((candidate) => candidate.tell && GEOMETRY.includes(candidate.id)).map((candidate) => candidate.id);
 		expect(geometry(await look(runtime, server, browserId))).toEqual([]);
 
@@ -294,7 +294,7 @@ describeWithChrome("Chrome's popup blocker", () => {
 
 		// Control: the same page in a saved profile's browser (stock launch arguments) does get its window, so "null" above is the blocker and not the page.
 		site.reported.length = 0;
-		const saved = await runtime.open({ profile: "person" });
+		const saved = await runtime.open({ profile: "person", create: true });
 		await perform(runtime, saved.browserId, { kind: "navigate", url: site.url });
 		await waitUntil("the saved profile's page to report", () => site.reported.length, (count) => count >= 1);
 		expect(site.reported).toEqual(["window"]);

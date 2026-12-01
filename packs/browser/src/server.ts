@@ -35,6 +35,7 @@ const VIEW_CSP = { connectDomains: ["http://127.0.0.1:*"] };
 const capability = z.string();
 /** A saved profile by its name (slug) or its label, in any case: the runtime says which one it means, or that it cannot tell. */
 const profile = z.string().min(1).max(MAX_LABEL_CHARS);
+const createProfile = z.boolean().optional().describe("Make it a new saved profile: one the user asked for, or an account they asked you to connect.");
 const coordinate = z.number();
 const selector = z.string();
 const point = { x: coordinate, y: coordinate };
@@ -371,10 +372,10 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
     if (navigated.status !== "completed") throw new Error(`Opened, but navigating to ${url} ${navigated.status}: ${navigated.error}`);
     return navigated.state;
   };
-  const openAt = async (profile: string | undefined, engine: BrowserEngine | undefined, url: string | undefined, opener: BrowserOpener, extra: CallExtra, leaving?: string, activity?: { signal: AbortSignal; opened: (browserId: string) => void }): Promise<BrowserState> => {
+  const openAt = async (profile: string | undefined, create: boolean | undefined, engine: BrowserEngine | undefined, url: string | undefined, opener: BrowserOpener, extra: CallExtra, leaving?: string, activity?: { signal: AbortSignal; opened: (browserId: string) => void }): Promise<BrowserState> => {
     if (url !== undefined) navigateStep.parse({ kind: "navigate", url });
     activity?.signal.throwIfAborted();
-    const state = await runtime.open({ ...(profile === undefined ? {} : { profile }), ...(engine ? { engine } : {}), ...(leaving === undefined ? {} : { leaving }) }, opener);
+    const state = await runtime.open({ ...(profile === undefined ? {} : { profile }), ...(create === true ? { create } : {}), ...(engine ? { engine } : {}), ...(leaving === undefined ? {} : { leaving }) }, opener);
     activity?.opened(state.browserId);
     activity?.signal.throwIfAborted();
     return url === undefined ? state : await navigateOpened(state, url, opener, extra);
@@ -388,12 +389,12 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
   // one whose opener has none. `browser_view` and `browser_publish` are the mounting tools.
   server.registerTool("browser_open", {
     title: "Open Browser",
-    description: "Open a headless browser: no window, nothing shown to the human. No profile = throwaway: nothing saved, data deleted on close; name one (a saved profile from browser_profiles, or a new short lowercase name) only to keep logins, never for a throwaway. Saved passwords, publishing and task credentials need a profile. Engines: chromium (default) or chrome-relay (the user's running Chrome; profile always \"relay\", may be omitted); abp and browser4 are refused with the reason. url navigates at once. Returns the browserId every other tool needs.",
-    inputSchema: { profile: profile.optional().describe("Saved profile, by name or label (see browser_profiles). Leave out for a throwaway browser."), engine: z.enum(BROWSER_ENGINES).optional(), url: z.string().max(2048).optional() },
+    description: "Open a headless browser: no window, nothing shown to the human. No profile = throwaway: nothing saved, data deleted on close; name one only to keep logins, never for a throwaway: a saved profile from browser_profiles, or a new short lowercase name with create: true. A name that is no saved profile is refused without create. Saved passwords, publishing and task credentials need a profile. Engines: chromium (default) or chrome-relay (the user's running Chrome; profile always \"relay\", may be omitted); abp and browser4 are refused with the reason. url navigates at once. Returns the browserId every other tool needs.",
+    inputSchema: { profile: profile.optional().describe("Saved profile, by name or label (see browser_profiles). Leave out for a throwaway browser. Never a browserId."), create: createProfile, engine: z.enum(BROWSER_ENGINES).optional(), url: z.string().max(2048).optional() },
     _meta: stepMeta,
-  }, async ({ profile, engine, url }, extra) => {
+  }, async ({ profile, create, engine, url }, extra) => {
     const answer = await result(async () => {
-      const state = await openAt(profile, engine, url, openerOf(extra, "browser_open"), extra);
+      const state = await openAt(profile, create, engine, url, openerOf(extra, "browser_open"), extra);
       if (callerOf(extra) === "app") showing(extra, state.browserId);
       return stateFor(callerOf(extra), state);
     });
@@ -404,17 +405,17 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
     // The View's tab is named by this title (the artifact column prefers a tool's title to the pack's label), so it names the thing, not the verb.
     title: "Browser",
     description: "Show the human a browser you hold (browserId), or open one (profile, engine, url). With none of browserId, profile or engine it shows the browser already open here, going to url when given. Mounts the Browser View.",
-    inputSchema: { browserId: capability.optional(), profile: profile.optional(), engine: z.enum(BROWSER_ENGINES).optional(), url: z.string().max(2048).optional() },
+    inputSchema: { browserId: capability.optional(), profile: profile.optional(), create: createProfile, engine: z.enum(BROWSER_ENGINES).optional(), url: z.string().max(2048).optional() },
     _meta: { ui: { resourceUri: BROWSER_VIEW_URI }, [APPROVAL_SUMMARY_META_KEY]: ["Open the browser with your {profile} profile", "Go to {url}"] },
   // The result is a BrowserState: the View binds to whichever browser it names (a tool result is its only source of a browserId).
-  }, ({ browserId, profile, engine, url }, extra) => result(async () => {
-    if (browserId !== undefined && (profile !== undefined || engine !== undefined || url !== undefined)) {
-      fail("bad_view", "browserId shows the browser you hold: pass it alone, without profile, engine or url");
+  }, ({ browserId, profile, create, engine, url }, extra) => result(async () => {
+    if (browserId !== undefined && (profile !== undefined || create === true || engine !== undefined || url !== undefined)) {
+      fail("bad_view", "browserId shows the browser you hold: pass it alone, without profile, create, engine or url");
     }
     if (browserId !== undefined) await access(extra, browserId);
-    const shownId = browserId === undefined && profile === undefined && engine === undefined ? heldId(extra) : undefined;
+    const shownId = browserId === undefined && profile === undefined && create !== true && engine === undefined ? heldId(extra) : undefined;
     const opener = openerOf(extra, "browser_view");
-    const state = browserId !== undefined ? await runtime.state(browserId, accessGuard(extra, browserId), sessionOf(extra)) : shownId !== undefined ? await showHeld(shownId, url, opener, extra) : await openAt(profile, engine, url, opener, extra);
+    const state = browserId !== undefined ? await runtime.state(browserId, accessGuard(extra, browserId), sessionOf(extra)) : shownId !== undefined ? await showHeld(shownId, url, opener, extra) : await openAt(profile, create, engine, url, opener, extra);
     assertAccess(extra, state.browserId);
     // The View is mounted on this browser now, for whoever is in this session.
     showing(extra, state.browserId);
@@ -712,13 +713,18 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
     const forModel = profilesForModel(list);
     return { text: JSON.stringify(forModel), structured: { profiles: callerOf(extra) === "app" ? list : forModel, browsers } };
   }));
-  // The View's Add profile. App-only: an agent that wants a profile of its own names a new short lowercase one in browser_open.
   registerAppTool(server, "browser_profile_add", {
     title: "Add Profile",
     description: "Create a saved profile from a name the person typed (any script, up to 48 characters, shown as typed; the folder is derived and never renamed), with an optional colour and one emoji avatar. Refused with a plain sentence when the name is empty, already taken (in any case), reserved or could be a path. Opens nothing. Answers {profile}.",
     inputSchema: { name: z.string().max(200), colour: z.enum(PROFILE_COLOURS).optional(), avatar: z.string().max(16).optional() },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }, _meta: APP_ONLY,
   }, ({ name, colour, avatar }, extra) => result(async () => ({ profile: await runtime.addProfile({ name, ...(colour === undefined ? {} : { colour }), ...(avatar === undefined ? {} : { avatar }) }, callerOf(extra)) })));
+  registerAppTool(server, "browser_profile_remove", {
+    title: "Remove Profile",
+    description: "The profile menu's Remove: delete a saved profile and its logins after the person confirmed. Refused for Default and while it is open. Answers {removed}.",
+    inputSchema: { profile },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false }, _meta: APP_ONLY,
+  }, ({ profile }, extra) => result(() => runtime.removeProfile(profile, callerOf(extra))));
   // The View's Take over / Hand back. App-only, and the runtime refuses any caller but the View on its own.
   registerAppTool(server, "browser_control", {
     title: "Take Over Browser",
@@ -741,7 +747,7 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
     inputSchema: { leaving: capability, profile: profile.optional(), engine: z.enum(BROWSER_ENGINES).optional() },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }, _meta: APP_ONLY,
   }, ({ leaving, profile, engine }, extra) => result(async () => {
-    const state = await openAt(profile, engine, undefined, openerOf(extra), extra, leaving);
+    const state = await openAt(profile, undefined, engine, undefined, openerOf(extra), extra, leaving);
     showing(extra, state.browserId);
     return stateFor(callerOf(extra), state);
   }));
