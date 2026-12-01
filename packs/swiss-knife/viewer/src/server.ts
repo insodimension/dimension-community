@@ -128,11 +128,12 @@ async function registerViewer(server: McpServer, { fence, html, viewDir, media, 
 				path: z.string().min(1).max(4096).describe("Absolute path of the file to open"),
 				filename: z.string().min(1).max(255).optional().describe("Name to show in the tab; defaults to the file's own name"),
 				annotate: z.boolean().optional().describe("Open in annotate mode, so the user can mark the file up"),
+				origin: z.string().min(1).max(4096).optional().describe("For a presented copy: the absolute path of the file it was copied from. The host sends it; a page plays the recordings beside that file"),
 			},
 			annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 			_meta: { ui: { resourceUri: VIEWER_VIEW_URI } },
 		},
-		({ path, filename, annotate }, extra) => openViewedFile(fence, { path, filename, annotate }, extra._meta),
+		({ path, filename, annotate, origin }, extra) => openViewedFile(fence, { path, filename, annotate, origin }, extra._meta),
 	);
 
 	registerAppTool(
@@ -172,6 +173,19 @@ async function registerViewer(server: McpServer, { fence, html, viewDir, media, 
 		try {
 			const source = await media.acquire(path, size, mtimeMs, extra._meta, token);
 			return { content: [{ type: "text", text: "Recording ready for range playback." }], structuredContent: { ...source } };
+		} catch (error) {
+			return failure(describeError(error));
+		}
+	});
+	registerAppTool(server, "open_page", {
+		inputSchema: { path: z.string().min(1).max(4096), token: mediaTokenSchema, origin: z.string().min(1).max(4096).optional() },
+		annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+		_meta: APP_ONLY,
+	}, async ({ path, token, origin }, extra) => {
+		try {
+			const page = await media.acquirePage(path, extra._meta, token, origin);
+			const text = page.base === undefined ? "The page names no recording beside it." : "Page ready to play the recordings it names.";
+			return { content: [{ type: "text", text }], structuredContent: { ...page } };
 		} catch (error) {
 			return failure(describeError(error));
 		}

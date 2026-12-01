@@ -20,6 +20,7 @@ export interface OpenRequest {
 	readonly path: string;
 	readonly filename?: string | undefined;
 	readonly annotate?: boolean | undefined;
+	readonly origin?: string | undefined;
 }
 
 export async function openViewedFile(fence: Fence, request: OpenRequest, meta: unknown): Promise<CallToolResult> {
@@ -34,6 +35,7 @@ export async function openViewedFile(fence: Fence, request: OpenRequest, meta: u
 			kind: detectKind(shown, head.bytes, head.size),
 			size: head.size,
 			mtimeMs: head.mtimeMs,
+			...(request.origin === undefined ? {} : { origin: request.origin }),
 		};
 		return {
 			content: [{ type: "text", text: `Opened ${file.filename} (${file.kind}, ${file.size} bytes) in the viewer.` }],

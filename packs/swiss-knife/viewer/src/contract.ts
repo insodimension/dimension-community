@@ -30,6 +30,7 @@ export const viewedFileSchema = z.object({
 	kind: z.enum(VIEWER_KINDS),
 	size: z.number().int().nonnegative(),
 	mtimeMs: z.number(),
+	origin: z.string().min(1).max(4096).optional(),
 });
 export type ViewedFile = z.infer<typeof viewedFileSchema>;
 
@@ -54,6 +55,11 @@ export const mediaSourceSchema = z.object({
 	url: z.string().url(),
 	token: mediaTokenSchema,
 	mime: z.string().min(1),
+});
+
+export const pageBaseSchema = z.object({
+	base: z.string().url().optional(),
+	token: mediaTokenSchema,
 });
 
 /** The answer to `renew_media`: whether the server still holds the recording the pane renewed. */
