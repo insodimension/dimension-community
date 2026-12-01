@@ -34,6 +34,11 @@
 //      key from every call it did not stamp, but this server does not rely on that:
 //      a grant with any flaw (not an object, `read` not a list, a non-string or
 //      relative entry, more than 8 files) is NO grant, and no grant changes nothing.
+//      This fence lends no sibling. The one widening is outside it: a page the
+//      fence admitted lends the recordings the page itself NAMES, from its folder
+//      (or, for a presented copy, from the folder of the file it was copied from,
+//      bound by identical bytes), never from a home, Downloads, Desktop or drive
+//      root (`media-server.ts` `admitPage`, `page-recordings.ts`).
 //
 // The ROOTS are configuration, not a lent fact: the server is not told which
 // workspace a session lives in (doc 84 gap G4) nor the engine home (the engine

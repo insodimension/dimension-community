@@ -140,6 +140,7 @@
 							"tool": "view_file",
 							"pathArg": "path",
 							"nameArg": "filename",
+							"originArg": "origin",
 							"ext": ["html", "htm", "xhtml"],
 							"mime": ["text/html", "application/xhtml+xml"],
 							"annotates": ["element"],

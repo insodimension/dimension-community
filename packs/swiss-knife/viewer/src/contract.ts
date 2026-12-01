@@ -30,6 +30,7 @@ export const viewedFileSchema = z.object({
 	kind: z.enum(VIEWER_KINDS),
 	size: z.number().int().nonnegative(),
 	mtimeMs: z.number(),
+	origin: z.string().min(1).max(4096).optional(),
 });
 export type ViewedFile = z.infer<typeof viewedFileSchema>;
 
@@ -57,7 +58,7 @@ export const mediaSourceSchema = z.object({
 });
 
 export const pageBaseSchema = z.object({
-	base: z.string().url(),
+	base: z.string().url().optional(),
 	token: mediaTokenSchema,
 });
 

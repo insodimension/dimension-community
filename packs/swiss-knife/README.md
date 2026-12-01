@@ -70,8 +70,10 @@ a `present` card or an Open button, and the Viewer is not a tool the model calls
   whose copy failed (the model's line says why).
   The Viewer lends a copy only as the exact file a click lent, never because a folder in `VIEWER_ROOTS`
   covers the engine home. `omp gc` removes a copy once no session refers to it.
-- **The Viewer reads only what it is lent**: the vault, folders in `VIEWER_ROOTS`, and the one file a
-  person clicks Open on. Recordings play through fenced loopback HTTP ranges without a file-size cap or whole-file download before playback. An HTML page runs its own scripts in a sealed
+- **The Viewer reads only what it is lent**: the vault, folders in `VIEWER_ROOTS`, the one file a person clicks
+  Open on, and the recordings an HTML page it opened names by a relative path, from the page's own folder (for a
+  presented page, the folder of the file it was copied from), never from a home, Downloads, Desktop or drive root.
+  Recordings play through fenced loopback HTTP ranges without a file-size cap or whole-file download before playback. An HTML page runs its own scripts in a sealed
   frame (no network, storage, nested frames or WebRTC), with Stop scripts to show it without them; Pick starts down and
   picks from a still of the page in a second frame under a CSP that admits one script.
 - **A waveform exists for a WAV or a strict MP3, and nothing else.** Drawing one decodes the whole recording, and

@@ -40,6 +40,7 @@ const rows: OpenHandlerFact[] = opens.map(open => ({
 	tool: open.tool,
 	pathArg: open.pathArg ?? "path",
 	nameArg: open.nameArg,
+	...(open.originArg === undefined ? {} : { originArg: open.originArg }),
 	ext: open.ext ?? [],
 	mime: open.mime ?? [],
 	annotates: open.annotates ?? [],
@@ -135,7 +136,9 @@ describe("the declaration", () => {
 				// A pasted screenshot is staged under a hash; `filename` is what titles its tab instead.
 				expect(row.nameArg, `${row.tool} declares the argument a display name goes in`).toBeDefined();
 				expect(Object.keys(tool?.inputSchema.properties ?? {})).toContain(row.nameArg as string);
+				if (row.originArg !== undefined) expect(Object.keys(tool?.inputSchema.properties ?? {})).toContain(row.originArg);
 			}
+			expect(rows.filter(row => row.originArg !== undefined).flatMap(row => row.ext)).toEqual(["html", "htm", "xhtml"]);
 			// The argument `openWith` adds for the Annotate action is one this tool takes.
 			expect(Object.keys(tools.find(tool => tool.name === "view_file")?.inputSchema.properties ?? {})).toContain("annotate");
 		} finally {

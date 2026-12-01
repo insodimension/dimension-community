@@ -66,6 +66,13 @@ describe("viewer server contract", () => {
 		expect(viewedFileSchema.parse(result.structuredContent)).toMatchObject({ filename: "renamed.txt", kind: "text" });
 	});
 
+	test("view_file hands the View the file a presented copy came from, and names none when it was not told one", async () => {
+		const told = await client.callTool({ name: "view_file", arguments: { path: join(root, "notes.md"), origin: "/work/board/notes.md" } });
+		expect(viewedFileSchema.parse(told.structuredContent).origin).toBe("/work/board/notes.md");
+		const plain = await client.callTool({ name: "view_file", arguments: { path: join(root, "notes.md") } });
+		expect(Object.hasOwn(viewedFileSchema.parse(plain.structuredContent), "origin")).toBe(false);
+	});
+
 	test("chunks reassemble to bytes with the same sha-256, across more than one call", async () => {
 		const parts: Buffer[] = [];
 		let offset = 0;
@@ -113,20 +120,24 @@ describe("viewer server contract", () => {
 	test("the View and every asset it names are readable as resources", async () => {
 		const html = await client.readResource({ uri: "ui://viewer/index.html" });
 		expect(html.contents[0]?.mimeType).toBe("text/html;profile=mcp-app");
-		const csp = z.object({ ui: z.object({ csp: z.object({ resourceDomains: z.array(z.string()), baseUriDomains: z.array(z.string()) }) }) }).parse(html.contents[0]?._meta).ui.csp;
-		expect(csp.baseUriDomains).toEqual(csp.resourceDomains);
-		expect(csp.baseUriDomains).toHaveLength(1);
-		expect(csp.baseUriDomains[0]).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+		const csp = z.object({ ui: z.object({ csp: z.record(z.string(), z.array(z.string())) }) }).parse(html.contents[0]?._meta).ui.csp;
+		expect(Object.keys(csp)).toEqual(["resourceDomains"]);
+		expect(csp.resourceDomains).toHaveLength(1);
+		expect(csp.resourceDomains?.[0]).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
 		const chunk = await client.readResource({ uri: "ui://viewer/assets/chunk.js" });
 		expect(chunk.contents[0]).toMatchObject({ mimeType: "text/javascript", text: "export default 1" });
 	});
 
-	test("open_page hands a page the folder base on the recording origin, and refuses a file that is not a page", async () => {
+	test("open_page hands a page that names recordings its folder on the recording origin, a page that names none no base, and refuses a file that is not a page", async () => {
 		await writeFile(join(root, "board.html"), "<!doctype html><audio src='a.wav'></audio>");
+		await writeFile(join(root, "quiet.html"), "<!doctype html><p>no sound</p>");
 		const token = randomBytes(24).toString("hex");
 		const opened = await client.callTool({ name: "open_page", arguments: { path: join(root, "board.html"), token } });
 		expect(opened.isError).toBeFalsy();
 		expect(pageBaseSchema.parse(opened.structuredContent).base).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:\\d+/page/${token}/$`));
+		const quietToken = randomBytes(24).toString("hex");
+		const quiet = await client.callTool({ name: "open_page", arguments: { path: join(root, "quiet.html"), token: quietToken } });
+		expect(pageBaseSchema.parse(quiet.structuredContent)).toEqual({ token: quietToken });
 		const notPage = await client.callTool({ name: "open_page", arguments: { path: join(root, "pixel.png"), token: randomBytes(24).toString("hex") } });
 		expect(notPage.isError).toBe(true);
 		await client.callTool({ name: "close_media", arguments: { token } });

@@ -112,11 +112,12 @@ export function DocPane({ app, tab, active, theme, embedded = false, shared }: D
 				const siblings =
 					tab.kind === "html"
 						? tools
-							.whole("open_page", { path: tab.path, token: mediaToken })
+							.whole("open_page", { path: tab.path, token: mediaToken, ...(tab.origin === undefined ? {} : { origin: tab.origin }) })
 							.then(result => {
 								if (controller.signal.aborted) return;
 								pageBase = pageBaseSchema.parse(result).base;
-								keepHeld();
+								if (pageBase !== undefined) keepHeld();
+								else mediaToken = undefined;
 							})
 							.catch(() => undefined)
 						: undefined;
@@ -162,7 +163,7 @@ export function DocPane({ app, tab, active, theme, embedded = false, shared }: D
 			setMounted(null);
 			stage.replaceChildren();
 		};
-	}, [app, stage, tab.key, tab.revision, tab.kind, tab.path, tab.filename, tab.size, tab.mtimeMs, theme, retry]);
+	}, [app, stage, tab.key, tab.revision, tab.kind, tab.path, tab.filename, tab.size, tab.mtimeMs, tab.origin, theme, retry]);
 
 	const pages = mounted?.goto !== undefined && mounted.pageCount !== undefined && mounted.pageCount > 1 ? mounted.pageCount : 0;
 	const applyZoom = (next: number) => {

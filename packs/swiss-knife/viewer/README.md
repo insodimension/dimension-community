@@ -10,10 +10,10 @@ folder is the deep reference. The View is `app/view` (built to `app/dist`); the 
 
 | Tool | Who calls it | Does |
 |---|---|---|
-| `view_file { path, filename?, annotate? }` | the host on a click (the plugin declares no `modelSpaces`, so no agent is offered it) | Resolves `path` through the fence and mounts the View on it. `annotate: true` picks the annotation tool up as the file opens (the drawing tool last held on a picture or a video frame, Box if none; Pick on a page) and is ignored for a kind with nothing to annotate. The tools themselves are there either way: an annotatable kind shows its bar from the pane's first frame. |
+| `view_file { path, filename?, annotate?, origin? }` | the host on a click (the plugin declares no `modelSpaces`, so no agent is offered it) | Resolves `path` through the fence and mounts the View on it. `annotate: true` picks the annotation tool up as the file opens (the drawing tool last held on a picture or a video frame, Box if none; Pick on a page) and is ignored for a kind with nothing to annotate. The tools themselves are there either way: an annotatable kind shows its bar from the pane's first frame. `origin` is the file a presented copy was made from (the HTML entry declares it as `originArg`, so the host sends it with a blob-store copy); it rides on the answer to the View, which hands it to `open_page`, and grants nothing by itself. |
 | `read_file_chunk { path, offset, length }` | the View only (`visibility: ["app"]`) | Streams a file's bytes to the View, at most 4 MiB a call. |
 | `open_media { path, size, mtimeMs, token }` | the View only (`visibility: ["app"]`) | Admits a recording for HTTP range playback through a fenced loopback capability. The View generates the 192-bit token before opening, so it can cancel pending admission. |
-| `open_page { path, token }` | the View only (`visibility: ["app"]`) | Admits an HTML page the fence lets the View open and answers `{ base, token }`: `base` is `<recording origin>/page/<token>/`, the page's own folder on the same loopback listener as `open_media`. The pane hands it to `createPageFrame` as the page's `<base>`, so `<audio src="clips/a.wav">` resolves beside the page. The route serves only a RECORDING (sniffed by its bytes, as `open_media` does) whose real path sits inside the page's real folder; `..`, `.`, empty segments, `\`, `:`, NUL, encoded separators, absolute paths, a link that leads out and a secret's name are all a 404. `close_media` and `renew_media` release and renew it like a recording; a page whose folder is refused still shows, without the recordings. |
+| `open_page { path, token, origin? }` | the View only (`visibility: ["app"]`) | Admits an HTML page the fence lets the View open and reads it (its first 4 MiB) for the recordings it NAMES: the `src` of its `<audio>`, `<video>` and `<source>` tags and any quoted relative path in it that ends in a recording's extension (`src/page-recordings.ts`, at most 256). A page that names none answers `{ token }` and holds nothing. A page that names some answers `{ base, token }` and holds a lease: `base` is `<recording origin>/page/<token>/`, on the same loopback listener as `open_media`. The pane hands it to `createPageFrame` as the page's `mediaBase`, and the kit points the page's relative media at it. The route serves only a named recording (sniffed by its bytes, as `open_media` does) whose real path sits inside the lent folder; `..`, `.`, empty segments, `\`, `:`, NUL, encoded separators, absolute paths, a name the page does not contain, a link that leads out and a secret's name are all a 404. The lent folder is the page's own, or, for a presented copy in the engine's blob store, the folder of `origin`, the file it was presented from, when that file still holds exactly the copy's bytes (sha-256). A folder that is a home, its `Downloads` or `Desktop`, an ancestor of a home or a drive root lends nothing. `close_media` and `renew_media` release and renew it like a recording; a page whose recordings are refused still shows, without them. |
 | `close_media { token }` | the View only (`visibility: ["app"]`) | Revokes the capability, cancels pending admission and stops active streams. A token released before its open arrives is remembered and refused. Outer View teardown awaits revocation before acknowledging the host. |
 | `renew_media { token }` | the View only (`visibility: ["app"]`) | The pane saying it still holds `token`; answers `{ alive }`. A lease is held on proof of life: a request for it or this call. A pane that is gone (its session switched away, its column collapsed, a reload) stops calling, so a full table can reclaim the lease after five minutes of silence. `alive: false` means the server no longer holds it and the pane opens the recording again. |
 | `open_library { workspace?, query? }` | the host (the dock's Library launcher, `launch.tool` in `plugin.json`); no agent is offered it | The only library tool that carries the View (`_meta.ui.resourceUri`). Answers `structuredContent { mode: "library", workspace?, query? }` and the tab key `library` (`_meta["ai.insodimension/tab"]`), so the View pins its Library tab. |
@@ -29,7 +29,7 @@ folder is the deep reference. The View is `app/view` (built to `app/dist`); the 
 | `library_thumbs {}` | the View only | `{ base }`: `<base>/<id>` serves the cached thumbnail from the loopback origin. |
 | `library_set_thumb { id, data, mime }` | the View only | The View draws a poster or a PDF's first page once and saves it (at most 150 KiB; the bytes must be the image `mime` names). Answers `{ ok, revision }`, the span of the one row update after the file is written. |
 
-The capability URL answers `GET` and `HEAD` for one lease. A `Range: bytes=` header with a single range is a 206 (a suffix range counts from the end, an end past the file is clamped); a start past the end, a zero suffix or a malformed range is a 416 with `Content-Range: bytes */size`; a unit other than bytes, a multi-range, or any `Range` on a method other than GET is ignored and the whole file answers 200. Every answer that passes the Host and Origin check carries `Access-Control-Allow-Origin: *`, so the player reads a refusal as a refusal instead of retrying a blocked fetch.
+The capability URL answers `GET` and `HEAD` for one lease. A `Range: bytes=` header with a single range is a 206 (a suffix range counts from the end, an end past the file is clamped); a start past the end, a zero suffix or a malformed range is a 416 with `Content-Range: bytes */size`; a unit other than bytes, a multi-range, or any `Range` on a method other than GET is ignored and the whole file answers 200. Every `/media/` and thumbnail answer that passes the Host and Origin check carries `Access-Control-Allow-Origin: *`, so the player reads a refusal as a refusal instead of retrying a blocked fetch. A page's `/page/` answers carry none: the page's `<audio src>` plays, and a CORS-mode read of the samples by page script fails.
 
 The loopback listener belongs to the MCP connection: connection shutdown, stdin EOF and startup failure close it. Removing the outer iframe does not guarantee a React unmount; the View therefore revokes its tokens, including pending admissions, in the awaited host teardown handshake.
 
@@ -37,7 +37,8 @@ The loopback listener belongs to the MCP connection: connection shutdown, stdin 
 
 The plugin's `plugin.json` (one folder up) declares, beside `mcpServer`, what this viewer can open from outside
 itself (`ArtifactoryDecl.opens`, doc 86 §3.2): one entry per family it really draws,
-each `{ tool: "view_file", pathArg: "path", ext, mime, annotates, label }`. The engine
+each `{ tool: "view_file", pathArg: "path", nameArg: "filename", ext, mime, annotates, label }`; the HTML entry also
+declares `originArg: "origin"`. The engine
 publishes them as the root Store fact `artifactory/opens`; a card in the thread reads it
 to show an Open button and to name the handler, so nothing outside this pack hard-codes
 "the viewer".
@@ -118,10 +119,14 @@ MutationObserver for elements, a tripwire that blanks the page if one ever exist
 a still of the page. **Stop scripts** swaps the frame to `sandbox=""` with the page's exact bytes; **Run scripts**
 swaps it back. Both reload the page.
 
-A running page gets a `<base>` at its folder on the recording origin (`open_page`), and its policy admits that one
-origin for `media-src` and `base-uri` and nothing else: a recording beside the page plays, an image or a script beside
-it does not load. The View declares the recording origin in `baseUriDomains` as well as `resourceDomains`, because a
-`srcdoc` frame inherits the View's own policy and the View's `base-uri` would otherwise refuse the page's base.
+A running page with recordings beside it gets a media base on the recording origin (`open_page`), and its policy
+admits that one folder URL for `media-src` and nothing else; `base-uri` stays `'none'` and the page gets no `<base>`.
+The kit's runner points every relative `src` of an `<audio>`, `<video>` or `<source>` at that folder, whether the
+parser made the element, the page's script set `src` or called `setAttribute`, built one with `new Audio(url)`, or
+inserted markup, so a recording beside the page plays and an image or a script beside it does not load. A copy of the
+page (`readPage`) keeps the relative paths as written. Because nothing else is rebased, an in-page `#anchor` link
+stays in the document: the runner scrolls to it in place, where a `srcdoc` frame would otherwise resolve the fragment
+against the View's URL and navigate away.
 
 Pick starts **down** on every page, because a live page's own clicks matter. Pressing Pick (or the card's Annotate)
 asks the running page for a still of itself (`readPage`: the live DOM with form state, canvases as images, open and
@@ -326,7 +331,7 @@ discovery says `mode: "host"` (Dimension's own server is both), the same address
 `cloud` host, "Dimension cloud": no token, the server's per-IP quotas. `policy.only` must list `cloud` to keep it, and
 `p2p: false` turns it off with this computer. The server runs from `scripts/vps/setup-artifact-host.sh` in the root repo.
 
-## A click-open is a host-lent, one-file grant
+## A click-open is a host-lent grant: one file, and the recordings a page names
 
 The fence (`src/fence.ts`) answers "which files may a model-callable tool read", and
 for a model that is: the vault, `VIEWER_ROOTS`, never a secret. A human clicking Open
@@ -339,8 +344,8 @@ the host can attest to it. The pack declares `grants: ["files:read"]`, and then:
   stamp, so a View or a model cannot forge one;
 * the fence reads it as **exactly those files**: the requested path, resolved to its real
   path, must equal a lent real path. Never a folder and everything under it, never a
-  sibling, never a parent, and only a regular file (the page route below serves a page's
-  recordings on its own, outside the fence's answer);
+  sibling, never a parent, and only a regular file (the page route below serves the recordings a page names on its
+  own, outside the fence's answer);
 * the deny rules (`.env`, private keys, credential stores, the Locker, the engine's agent
   state, UNC and device paths) run first and still refuse a lent path: a click cannot
   open a secret;
@@ -349,10 +354,14 @@ the host can attest to it. The pack declares `grants: ["files:read"]`, and then:
   is no grant at all, and no grant leaves the roots exactly as they were.
 * every HTTP request rechecks the fence with the host-owned grant retained at admission, verifies
   the recording's size and modification time, and opens only a regular file. A changed recording must be reopened.
-* a page lends its folder's RECORDINGS and nothing else. `open_page` admits the page through the fence like any
-  other file; every request on its route rechecks the page through the fence, then admits a file only when its real
-  path sits under the page's real folder, the deny rules do not refuse it, and its bytes are a recording. No other kind
-  of file under the folder is served, and nothing outside it.
+* a page lends the RECORDINGS IT NAMES and nothing else. `open_page` admits the page through the fence like any other
+  file and reads the relative recording paths the page itself contains (its media tags' `src`, and quoted paths that
+  end in a recording's extension). Those names, and only those, are served, from the page's own folder or, for a
+  presented copy, from the folder of the file it was copied from when that file still holds the copy's exact bytes.
+  Every request rechecks the page through the fence, then admits a file only when the page names it, its real path sits
+  under that folder, the deny rules do not refuse it and its bytes are a recording. A folder that is a home, its
+  Downloads or Desktop, an ancestor of a home or a drive root lends nothing, so a page dropped there cannot name its
+  way into the files around it. A page cannot list or probe the folder: an unnamed recording beside it is a 404.
 
 A server that does not declare `files:read` is never stamped, so the viewer stays
 deny-by-default for everything a human did not click.
@@ -361,7 +370,8 @@ deny-by-default for everything a human did not click.
 
 | What | Limit | Where it is held |
 |---|---|---|
-| A recording the viewer plays | No file-size cap; 64 concurrent leases/admissions (a pane frees its lease when it closes and renews it every 30 s while it is open; when the table is full, a lease with no request or renewal for five minutes that is not streaming is reclaimed, and a table of 64 live recordings refuses a new one), 192 concurrent transfers (three a lease: the player, its frame-capture clone, and the tail range of a file whose index sits at its end), 64 KiB stream buffers | `media-server.ts` (`LEASE_TTL_MS`), `media-lifecycle.ts` (`RENEW_EVERY_MS`) |
+| A recording the viewer plays | No file-size cap; 64 concurrent leases/admissions, shared by recordings and by the pages that name recordings beside them (a page that names none holds no lease; a pane frees its lease when it closes and renews it every 30 s while it is open; when the table is full, a lease with no request or renewal for five minutes that is not streaming is reclaimed, and a table of 64 live leases refuses a new one), 192 concurrent transfers (three a lease: the player, its frame-capture clone, and the tail range of a file whose index sits at its end), 64 KiB stream buffers | `media-server.ts` (`LEASE_TTL_MS`), `media-lifecycle.ts` (`RENEW_EVERY_MS`) |
+| The recordings a page lends | The names in its first 4 MiB, at most 256; a name built at run time from parts is not lent | `MAX_PAGE_RECORDINGS` (`page-recordings.ts`), `MAX_CHUNK_BYTES` |
 | Any other document | 128 MiB (text: the first 1 MiB) | `DOCUMENT_LIMIT`, `TEXT_LIMIT` (`document-bytes.ts`) |
 | A waveform | WAV or strict MP3 only; file 32 MiB, decoded 96 MiB at 22.05 kHz, 8 channels, MP3 545 s; one decode at a time; everything else a flat track; a file is read whole only when its first bytes are a WAV, an ID3 tag or an MPEG frame | `WAVEFORM_*`, `loadPeaks` (the kit: `media/waveform.ts`, `media/peaks.ts`; the pane's `media-waveform.ts` reads the tab's bytes) |
 | A video filmstrip | 48 thumbnails, 160 px long edge; 4 files cached | `MAX_FILM_SLOTS`, `FilmstripCache` (the kit: `media/filmstrip.ts`) |

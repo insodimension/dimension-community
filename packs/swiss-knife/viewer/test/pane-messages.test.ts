@@ -607,30 +607,36 @@ describe("a recording pane proves to the server that it is still there", () => {
 	});
 });
 
-function pageApp(refuses = false) {
+function pageApp(answer: "base" | "none" | "refused" = "base") {
 	const opened: string[] = [];
+	const asked: Record<string, unknown>[] = [];
 	const closed: string[] = [];
+	const renewed: string[] = [];
 	const host = {
 		getHostContext: () => ({ theme: "dark" }),
 		callServerTool: async (call: { name: string; arguments?: Record<string, unknown> }) => {
 			const token = String(call.arguments?.token);
 			if (call.name === "open_page") {
 				opened.push(token);
-				if (refuses) return { content: [{ type: "text", text: "refused" }], isError: true };
-				return { content: [], structuredContent: { token, base: `http://127.0.0.1:45678/page/${token}/` } };
+				asked.push(call.arguments ?? {});
+				if (answer === "refused") return { content: [{ type: "text", text: "refused" }], isError: true };
+				return { content: [], structuredContent: answer === "none" ? { token } : { token, base: `http://127.0.0.1:45678/page/${token}/` } };
 			}
 			if (call.name === "close_media") {
 				closed.push(token);
 				return { content: [], structuredContent: {} };
 			}
-			if (call.name === "renew_media") return { content: [], structuredContent: { alive: true } };
+			if (call.name === "renew_media") {
+				renewed.push(token);
+				return { content: [], structuredContent: { alive: true } };
+			}
 			const offset = Number(call.arguments?.offset ?? 0);
 			const part = BYTES.slice(offset);
 			return { content: [], structuredContent: { base64: Buffer.from(part).toString("base64"), offset, length: part.length, size: BYTES.length, eof: true } };
 		},
 		openLink: async () => ({}),
 	};
-	return { app: host as unknown as App, opened, closed };
+	return { app: host as unknown as App, opened, asked, closed, renewed };
 }
 
 describe("a page pane opens the folder it came from", () => {
@@ -655,9 +661,32 @@ describe("a page pane opens the folder it came from", () => {
 			bases.push(context.pageBase);
 			return mounted();
 		});
-		const host = pageApp(true);
+		const host = pageApp("refused");
 		await env.mount(pane(tabOf("html"), host.app));
 		expect(bases).toEqual([undefined]);
 		expect(latest().ready).toBe(true);
+	});
+
+	test("a page that names no recording gets no base and holds nothing: no renewing, nothing to give back", async () => {
+		jest.useFakeTimers();
+		const bases: (string | undefined)[] = [];
+		loadRendererImpl = async () => rendererOf(async (_stage, _bytes, context) => {
+			bases.push(context.pageBase);
+			return mounted();
+		});
+		const host = pageApp("none");
+		const view = await env.mount(pane(tabOf("html"), host.app));
+		await env.act(async () => void jest.advanceTimersByTime(RENEW_EVERY_MS * 2));
+		expect(bases).toEqual([undefined]);
+		expect(host.renewed).toEqual([]);
+		await view.unmount();
+		expect(host.closed).toEqual([]);
+	});
+
+	test("a presented copy asks for its recordings with the file it was presented from", async () => {
+		loadRendererImpl = async () => rendererOf(async () => mounted());
+		const host = pageApp();
+		await env.mount(pane(tabOf("html", { origin: "/work/board/ratings.html" }), host.app));
+		expect(host.asked[0]?.origin).toBe("/work/board/ratings.html");
 	});
 });

@@ -1,16 +1,18 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { open, readFile, realpath } from "node:fs/promises";
-import { dirname, extname, join } from "node:path";
+import { type FileHandle, open, readFile, realpath } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname, extname, isAbsolute, join, parse, relative } from "node:path";
 import { createServer } from "node:http";
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
 import { THUMB_CONTENT_TYPES } from "../../src/library/thumbs";
 import type { Library } from "../../src/library/types";
 import { readRange } from "./chunk";
-import { MEDIA_TOKEN_PATTERN } from "./contract";
-import { denyReason, type Fence, insideRoot } from "./fence";
+import { MAX_CHUNK_BYTES, MEDIA_TOKEN_PATTERN } from "./contract";
+import { denyReason, type Fence, insideRoot, textRefusal } from "./fence";
 import { detectKind, KIND_HEAD_BYTES, sniffMedia } from "./kind";
+import { pageRecordings, routeSegments } from "./page-recordings";
 
 export const MAX_LEASES = 64;
 /** How long a lease may go without a sign of life (a request for it, or its pane renewing it) before a full table may reclaim it. The pane renews every 30 s, so this tolerates a throttled background frame. */
@@ -25,17 +27,17 @@ const SANDBOXED_VIEW_ORIGIN = "null";
 const THUMB_ROUTE = /^\/thumbs\/([a-f0-9]{48})\/([A-Za-z0-9]{8,40})(?:\?.*)?$/;
 const MEDIA_ROUTE = /^\/media\/([a-f0-9]{48})$/;
 const PAGE_ROUTE = /^\/page\/([a-f0-9]{48})\/([^?#]*)(?:\?.*)?$/;
-const SIBLING_SEGMENT = /^[^\\/:\0]+$/;
+const UNLENT_HOME_FOLDERS = ["Downloads", "Desktop"] as const;
 
 type Held = { path: string; meta: unknown; responses: Set<ServerResponse>; lastSeen: number };
 type Lease = Held & { kind: "recording"; size: number; mtimeMs: number; mime: string };
-type PageLease = Held & { kind: "page"; folder: string };
+type PageLease = Held & { kind: "page"; folder: string; recordings: ReadonlySet<string> };
 
 export interface MediaServer {
 	readonly origin: string;
 	readonly thumbBase: string;
 	acquire(path: string, size: number, mtimeMs: number, meta: unknown, token: string): Promise<{ url: string; token: string; mime: string }>;
-	acquirePage(path: string, meta: unknown, token: string): Promise<{ base: string; token: string }>;
+	acquirePage(path: string, meta: unknown, token: string, origin?: string): Promise<{ base?: string; token: string }>;
 	release(token: string): void;
 	renew(token: string): boolean;
 	close(): Promise<void>;
@@ -55,38 +57,48 @@ async function admitRecording(fence: Fence, path: string, size: number, mtimeMs:
 	return { kind: "recording", path: verdict.real, size, mtimeMs, mime: media.mime, meta, responses: new Set(), lastSeen: 0 };
 }
 
-async function admitPage(fence: Fence, path: string, meta: unknown): Promise<PageLease> {
+async function digest(path: string, size: number): Promise<string | undefined> {
+	const file = await open(path, OPEN_FLAGS).catch(() => undefined);
+	if (file === undefined) return undefined;
+	try {
+		const stats = await file.stat();
+		if (!stats.isFile() || stats.size !== size) return undefined;
+		const hash = createHash("sha256");
+		for await (const chunk of file.createReadStream({ highWaterMark: STREAM_BUFFER_BYTES, autoClose: false })) hash.update(chunk);
+		return hash.digest("hex");
+	} finally {
+		await file.close();
+	}
+}
+
+async function presentedFrom(copy: string, size: number, origin: string): Promise<string> {
+	if (denyReason(copy) === undefined || denyReason(copy, { allowBlobCopy: true }) !== undefined) {
+		throw new Error("Only a presented copy of a page names the file it came from.");
+	}
+	const unbound = new Error("The page's original no longer holds what was presented, so its recordings are not lent.");
+	if (!isAbsolute(origin) || origin.includes("\0") || textRefusal(origin, process.platform) !== undefined || denyReason(origin) !== undefined) throw unbound;
+	const real = await realpath(origin).catch(() => undefined);
+	if (real === undefined || denyReason(real) !== undefined) throw unbound;
+	const [copied, original] = await Promise.all([digest(copy, size), digest(real, size)]);
+	if (copied === undefined || copied !== original) throw unbound;
+	return real;
+}
+
+function lendsFolder(folder: string, home: string): boolean {
+	if (parse(folder).root === folder || insideRoot(home, folder, process.platform)) return false;
+	return UNLENT_HOME_FOLDERS.every(name => relative(join(home, name), folder) !== "");
+}
+
+async function admitPage(fence: Fence, path: string, meta: unknown, origin: string | undefined, home: string): Promise<PageLease | undefined> {
 	const verdict = await fence.check(path, meta);
 	if (!verdict.ok) throw new Error(verdict.reason);
-	const head = await readRange(verdict.real, 0, KIND_HEAD_BYTES);
-	if (detectKind(verdict.real, head.bytes, head.size) !== "html") throw new Error("This file is not a page.");
-	return { kind: "page", path: verdict.real, folder: dirname(verdict.real), meta, responses: new Set(), lastSeen: 0 };
-}
-
-export function siblingPath(folder: string, route: string): string | undefined {
-	const segments: string[] = [];
-	for (const encoded of route.split("/")) {
-		let segment: string;
-		try {
-			segment = decodeURIComponent(encoded);
-		} catch {
-			return undefined;
-		}
-		if (segment === "." || segment === ".." || !SIBLING_SEGMENT.test(segment)) return undefined;
-		segments.push(segment);
-	}
-	return join(folder, ...segments);
-}
-
-async function admitSibling(page: PageLease, route: string): Promise<Lease | undefined> {
-	const wanted = siblingPath(page.folder, route);
-	if (wanted === undefined) return undefined;
-	const real = await realpath(wanted).catch(() => undefined);
-	if (real === undefined || !insideRoot(real, page.folder, process.platform) || denyReason(real) !== undefined) return undefined;
-	const head = await readRange(real, 0, KIND_HEAD_BYTES).catch(() => undefined);
-	const media = head === undefined ? undefined : sniffMedia(head.bytes, real);
-	if (head === undefined || media === undefined) return undefined;
-	return { kind: "recording", path: real, size: head.size, mtimeMs: head.mtimeMs, mime: media.mime, meta: page.meta, responses: page.responses, lastSeen: 0 };
+	const page = await readRange(verdict.real, 0, MAX_CHUNK_BYTES);
+	if (detectKind(verdict.real, page.bytes.subarray(0, KIND_HEAD_BYTES), page.size) !== "html") throw new Error("This file is not a page.");
+	const recordings = pageRecordings(page.bytes.toString("utf8"));
+	if (recordings.size === 0) return undefined;
+	const folder = dirname(origin === undefined ? verdict.real : await presentedFrom(verdict.real, page.size, origin));
+	if (!lendsFolder(folder, home)) throw new Error("A page in a home, Downloads or Desktop folder, or at a drive's root, does not lend its recordings.");
+	return { kind: "page", path: verdict.real, folder, recordings, meta, responses: new Set(), lastSeen: 0 };
 }
 
 type ByteWindow = { start: number; end: number };
@@ -125,10 +137,10 @@ function selectRange(method: string | undefined, header: string | undefined, siz
 	return window === null ? { kind: "unsatisfiable" } : { kind: "window", window };
 }
 
-function responseHead(lease: Lease, verdict: ServedVerdict, size: number): { status: 200 | 206; headers: OutgoingHttpHeaders; range: ByteWindow } {
+function responseHead(mime: string, verdict: ServedVerdict, size: number): { status: 200 | 206; headers: OutgoingHttpHeaders; range: ByteWindow } {
 	const range = verdict.kind === "window" ? verdict.window : { start: 0, end: size - 1 };
 	const headers: OutgoingHttpHeaders = {
-		"Content-Type": lease.mime,
+		"Content-Type": mime,
 		"Content-Length": range.end - range.start + 1,
 		"Accept-Ranges": "bytes",
 		"Cache-Control": "no-store",
@@ -143,30 +155,61 @@ function comesFromView(req: IncomingMessage, listenerHost: string): boolean {
 	return req.headers.host === listenerHost && (origin === undefined || origin === SANDBOXED_VIEW_ORIGIN);
 }
 
-async function streamRecording(req: IncomingMessage, res: ServerResponse, lease: Lease): Promise<void> {
+async function sendFile(req: IncomingMessage, res: ServerResponse, file: FileHandle, size: number, mime: string): Promise<void> {
+	const verdict = selectRange(req.method, req.headers.range, size);
+	if (verdict.kind === "unsatisfiable") {
+		res.writeHead(416, { "Content-Range": `bytes */${size}` }).end();
+		return;
+	}
+	const head = responseHead(mime, verdict, size);
+	res.writeHead(head.status, head.headers);
+	if (req.method === "HEAD" || size === 0) res.end();
+	else await pipeline(file.createReadStream({ start: head.range.start, end: head.range.end, highWaterMark: STREAM_BUFFER_BYTES, autoClose: false }), res);
+}
+
+async function streamRecording(req: IncomingMessage, res: ServerResponse, lease: Lease): Promise<boolean> {
 	const file = await open(lease.path, OPEN_FLAGS);
 	try {
 		const stats = await file.stat();
-		if (res.destroyed) return;
+		if (res.destroyed) return true;
 		if (!stats.isFile() || !matchesRevision(stats, lease.size, lease.mtimeMs)) {
 			res.writeHead(409).end();
-			return;
+			return true;
 		}
-		const verdict = selectRange(req.method, req.headers.range, stats.size);
-		if (verdict.kind === "unsatisfiable") {
-			res.writeHead(416, { "Content-Range": `bytes */${stats.size}` }).end();
-			return;
-		}
-		const head = responseHead(lease, verdict, stats.size);
-		res.writeHead(head.status, head.headers);
-		if (req.method === "HEAD" || stats.size === 0) res.end();
-		else await pipeline(file.createReadStream({ start: head.range.start, end: head.range.end, highWaterMark: STREAM_BUFFER_BYTES, autoClose: false }), res);
+		await sendFile(req, res, file, stats.size, lease.mime);
+		return true;
 	} finally {
 		await file.close();
 	}
 }
 
-export async function startMediaServer(fence: Fence, now: () => number = Date.now, thumbs?: Pick<Library, "thumbPath">): Promise<MediaServer> {
+async function streamPageRecording(req: IncomingMessage, res: ServerResponse, page: PageLease, route: string): Promise<boolean> {
+	const segments = routeSegments(route);
+	if (segments === undefined || !page.recordings.has(segments.join("/"))) return false;
+	const real = await realpath(join(page.folder, ...segments)).catch(() => undefined);
+	if (real === undefined || !insideRoot(real, page.folder, process.platform) || denyReason(real) !== undefined) return false;
+	const file = await open(real, OPEN_FLAGS).catch(() => undefined);
+	if (file === undefined) return false;
+	try {
+		const stats = await file.stat();
+		if (!stats.isFile()) return false;
+		const head = Buffer.alloc(Math.min(KIND_HEAD_BYTES, stats.size));
+		const { bytesRead } = await file.read(head, 0, head.length, 0);
+		const media = sniffMedia(head.subarray(0, bytesRead), real);
+		if (media === undefined) return false;
+		if (!res.destroyed) await sendFile(req, res, file, stats.size, media.mime);
+		return true;
+	} finally {
+		await file.close();
+	}
+}
+
+export async function startMediaServer(
+	fence: Fence,
+	now: () => number = Date.now,
+	thumbs?: Pick<Library, "thumbPath">,
+	home: string = homedir(),
+): Promise<MediaServer> {
 	const thumbCapability = randomBytes(24).toString("hex");
 	const leases = new Map<string, Lease | PageLease>();
 
@@ -201,9 +244,9 @@ export async function startMediaServer(fence: Fence, now: () => number = Date.no
 			res.writeHead(404).end();
 			return;
 		}
-		res.setHeader("Access-Control-Allow-Origin", "*");
 		const thumb = THUMB_ROUTE.exec(req.url ?? "");
 		if (thumb !== null) {
+			res.setHeader("Access-Control-Allow-Origin", "*");
 			void serveThumb(req, res, thumb[1] ?? "", thumb[2] ?? "").catch(() => {
 				if (!res.headersSent) res.writeHead(404).end();
 				else res.destroy();
@@ -214,18 +257,19 @@ export async function startMediaServer(fence: Fence, now: () => number = Date.no
 		const recordingToken = MEDIA_ROUTE.exec(url)?.[1];
 		const page = recordingToken === undefined ? PAGE_ROUTE.exec(url) : null;
 		const held = leases.get(recordingToken ?? page?.[1] ?? "");
-		const open =
+		const deliver =
 			held?.kind === "recording" && recordingToken !== undefined
-				? async () => held
+				? () => streamRecording(req, res, held)
 				: held?.kind === "page" && page !== null
-					? () => admitSibling(held, page[2] ?? "")
+					? () => streamPageRecording(req, res, held, page[2] ?? "")
 					: undefined;
-		if (held === undefined || open === undefined) {
+		if (recordingToken !== undefined) res.setHeader("Access-Control-Allow-Origin", "*");
+		if (held === undefined || deliver === undefined) {
 			res.writeHead(404).end();
 			return;
 		}
 		held.lastSeen = now();
-		void serve(req, res, held, open).catch(() => {
+		void serve(req, res, held, deliver).catch(() => {
 			if (!res.headersSent) res.writeHead(500).end();
 			else res.destroy();
 		});
@@ -234,7 +278,7 @@ export async function startMediaServer(fence: Fence, now: () => number = Date.no
 	server.headersTimeout = 10_000;
 	server.maxConnections = MAX_TRANSFERS + KEEP_ALIVE_HEADROOM;
 
-	async function serve(req: IncomingMessage, res: ServerResponse, held: Lease | PageLease, open: () => Promise<Lease | undefined>): Promise<void> {
+	async function serve(req: IncomingMessage, res: ServerResponse, held: Lease | PageLease, deliver: () => Promise<boolean>): Promise<void> {
 		if (req.method !== "GET" && req.method !== "HEAD") {
 			res.writeHead(405, { Allow: "GET, HEAD" }).end();
 			return;
@@ -247,12 +291,8 @@ export async function startMediaServer(fence: Fence, now: () => number = Date.no
 		held.responses.add(res);
 		try {
 			const verdict = await fence.check(held.path, held.meta);
-			const lease = verdict.ok && verdict.real === held.path ? await open() : undefined;
-			if (lease === undefined) {
-				res.writeHead(404).end();
-				return;
-			}
-			await streamRecording(req, res, lease);
+			const delivered = verdict.ok && verdict.real === held.path && (await deliver());
+			if (!delivered && !res.headersSent) res.writeHead(404).end();
 		} finally {
 			held.responses.delete(res);
 			active--;
@@ -287,7 +327,7 @@ export async function startMediaServer(fence: Fence, now: () => number = Date.no
 	if (address === null || typeof address === "string") throw new Error("Media listener did not bind a TCP port");
 	host = `127.0.0.1:${address.port}`;
 	const origin = `http://${host}`;
-	async function hold<T extends Lease | PageLease>(token: string, admit: () => Promise<T>): Promise<T> {
+	async function hold<T extends Lease | PageLease>(token: string, admit: () => Promise<T | undefined>): Promise<T | undefined> {
 		if (closing !== undefined) throw new Error("The recording server is closed.");
 		if (!MEDIA_TOKEN_PATTERN.test(token) || leases.has(token) || pendingAdmissions.has(token)) throw new Error("Invalid recording capability.");
 		if (releasedTokens.has(token)) throw new Error("Recording opening was cancelled.");
@@ -300,6 +340,7 @@ export async function startMediaServer(fence: Fence, now: () => number = Date.no
 		try {
 			const lease = await admit();
 			if (admission.cancelled) throw new Error("Recording opening was cancelled.");
+			if (lease === undefined) return undefined;
 			lease.lastSeen = now();
 			leases.set(token, lease);
 			return lease;
@@ -312,11 +353,12 @@ export async function startMediaServer(fence: Fence, now: () => number = Date.no
 		thumbBase: `${origin}/thumbs/${thumbCapability}`,
 		async acquire(path: string, size: number, mtimeMs: number, meta: unknown, token: string) {
 			const lease = await hold(token, () => admitRecording(fence, path, size, mtimeMs, meta));
+			if (lease === undefined) throw new Error("Recording opening was cancelled.");
 			return { url: `${origin}/media/${token}`, token, mime: lease.mime };
 		},
-		async acquirePage(path: string, meta: unknown, token: string) {
-			await hold(token, () => admitPage(fence, path, meta));
-			return { base: `${origin}/page/${token}/`, token };
+		async acquirePage(path: string, meta: unknown, token: string, from?: string) {
+			const lease = await hold(token, () => admitPage(fence, path, meta, from, home));
+			return lease === undefined ? { token } : { base: `${origin}/page/${token}/`, token };
 		},
 		release,
 		renew(token: string) {
