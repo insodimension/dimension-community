@@ -372,7 +372,7 @@ if (full) await resetWorld();
 let browserId = null;
 seedCredential(`bench-${AGENT}`);
 try {
-  browserId = (await call("browser_open", { profile: `bench-${AGENT}`, engine: opts.engine, url: `${base}/` })).browserId;
+  browserId = (await call("browser_open", { profile: `bench-${AGENT}`, create: true, engine: opts.engine, url: `${base}/` })).browserId;
 } catch (error) {
   console.error(`[bench] ${AGENT}: browser_open failed: ${error.message}`);
   for (const stage of stages) runs.push({ stage: stage.id, success: false, seconds: 0, status: "error", error: error.message, reason: "browser_open failed", stepCount: 0, usage: null });

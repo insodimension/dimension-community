@@ -116,7 +116,7 @@ const ownTab = async (r: Rig, who: Who, browserId: string, notThisId: string, ur
 };
 
 async function openShared(r: Rig, url: string): Promise<{ browserId: string; tabA: { id: string; title: string; url: string } }> {
-	const opened = stateOf(await r.call("browser_open", { profile: "shared-a" }, CHAT_A));
+	const opened = stateOf(await r.call("browser_open", { profile: "shared-a", create: true }, CHAT_A));
 	expect(opened.tabs).toHaveLength(1);
 	const launchTabId = opened.tabs[0]?.id;
 	if (launchTabId === undefined) throw new Error("the browser opened with no tabs");
@@ -128,7 +128,7 @@ async function openShared(r: Rig, url: string): Promise<{ browserId: string; tab
 }
 
 async function joinShared(r: Rig, browserId: string, args: Record<string, unknown> = {}): Promise<VState> {
-	const joined = stateOf(await r.call("browser_open", { profile: "shared-a", ...args }, CHAT_B));
+	const joined = stateOf(await r.call("browser_open", { profile: "shared-a", create: true, ...args }, CHAT_B));
 	expect(joined.browserId).toBe(browserId);
 	return joined;
 }
@@ -382,7 +382,7 @@ describeWithChrome("per-tab ownership between two chats sharing one saved-profil
 		"a page nobody opened is nobody's: it joins no chat, and a chat that joins later is not handed it",
 		async () => {
 			const r = await rig();
-			const opened = await r.runtime.open({ profile: "shared-a", viewport: { width: 1000, height: 700 } }, { caller: "model", session: "chat-a" });
+			const opened = await r.runtime.open({ profile: "shared-a", create: true, viewport: { width: 1000, height: 700 } }, { caller: "model", session: "chat-a" });
 			const browserId = opened.browserId;
 			const tabA = opened.activeTabId;
 			const bare = await createBareTarget(driverOf(r, browserId).cdpEndpoint(), r.fixture.url("/signup"));
@@ -496,7 +496,7 @@ describeWithChrome("per-tab ownership between two chats sharing one saved-profil
 		async () => {
 			const r = await rig();
 			const { browserId } = await openShared(r, r.fixture.url("/page2"));
-			stateOf(await r.call("browser_open", { profile: "shared-a" }, CHAT_A2));
+			stateOf(await r.call("browser_open", { profile: "shared-a", create: true }, CHAT_A2));
 			await joinShared(r, browserId);
 			const driver = driverOf(r, browserId);
 			const releaseA = driver.seat("chat-a").claimNewTabs();

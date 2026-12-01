@@ -121,7 +121,7 @@ test("an open that fails to launch leaves the saved profile's data in place and 
 	const store = new ProfileStore(r.rootDir);
 	const marker = join(store.ensureProfile("work"), "person-data");
 	await writeFile(marker, "keep");
-	expect((await r.call("browser_open", { profile: "work" }, MODEL)).isError).toBe(true);
+	expect((await r.call("browser_open", { profile: "work", create: true }, MODEL)).isError).toBe(true);
 	expect(await readFile(marker, "utf8")).toBe("keep");
 	expect(store.heldElsewhere("work")).toBe(false);
 });
@@ -129,7 +129,7 @@ test("an open that fails to launch leaves the saved profile's data in place and 
 describeWithChrome("a model opening a saved profile", () => {
 	test("reads which sites it is signed in to, then opens it with no approval step in between and finds the person's login", async () => {
 		const r = await setup();
-		const signedIn = browserIdOf(await r.call("browser_open", { profile: "work", url: r.fixture.url("/set-cookie") }, PERSON));
+		const signedIn = browserIdOf(await r.call("browser_open", { profile: "work", create: true, url: r.fixture.url("/set-cookie") }, PERSON));
 		expect((await r.call("browser_close", { browserId: signedIn }, PERSON)).isError).toBeFalsy();
 		new ProfileStore(r.rootDir).recordConnection("work", "x.com", { signedIn: true, account: "@acmeco", observedAt: Date.now() });
 
@@ -138,7 +138,7 @@ describeWithChrome("a model opening a saved profile", () => {
 		expect(listed?.sites.find((site) => site.site === "x.com")).toEqual({ site: "x.com", signedIn: true, seenAt: expect.any(String) });
 		expect(text(await r.call("browser_profiles", {}, MODEL))).not.toContain("acmeco");
 
-		const opened = await r.call("browser_open", { profile: "work", url: r.fixture.url("/show-cookie") }, MODEL);
+		const opened = await r.call("browser_open", { profile: "work", create: true, url: r.fixture.url("/show-cookie") }, MODEL);
 		const browserId = browserIdOf(opened);
 		expect(text(await r.call("browser_snapshot", { browserId }, MODEL))).toContain(`COOKIE:${r.fixture.cookieValue}`);
 		expect((await r.call("browser_act", { browserId, actions: [{ kind: "navigate", url: r.fixture.url("/page2") }] }, MODEL)).isError).toBeFalsy();
@@ -149,12 +149,12 @@ describeWithChrome("a model opening a saved profile", () => {
 
 	test("every seat joins a profile's one browser, each told its own word for it; the id never reaches a seat that holds nothing; a chat's close only steps away, the person's close ends the browser, and the next open mints the next", async () => {
 		const r = await setup();
-		const mine = browserIdOf(await r.call("browser_open", { profile: "work" }, MODEL));
-		expect(browserIdOf(await r.call("browser_open", { profile: "work" }, PERSON))).toBe(mine);
-		expect(browserIdOf(await r.call("browser_open", { profile: "work" }, MODEL))).toBe(mine);
+		const mine = browserIdOf(await r.call("browser_open", { profile: "work", create: true }, MODEL));
+		expect(browserIdOf(await r.call("browser_open", { profile: "work", create: true }, PERSON))).toBe(mine);
+		expect(browserIdOf(await r.call("browser_open", { profile: "work", create: true }, MODEL))).toBe(mine);
 
 		for (const who of [OTHER_MODEL, OTHER_PERSON]) {
-			expect(browserIdOf(await r.call("browser_open", { profile: "work" }, who))).toBe(mine);
+			expect(browserIdOf(await r.call("browser_open", { profile: "work", create: true }, who))).toBe(mine);
 			expect((await listedFor(r, who))[0]?.heldBy).toBe("this chat");
 		}
 		expect((await listedFor(r, MODEL))[0]?.heldBy).toBe("this chat");
@@ -168,14 +168,14 @@ describeWithChrome("a model opening a saved profile", () => {
 		expect((await r.runtime.state(mine)).browserId).toBe(mine);
 		expect((await r.call("browser_close", { browserId: mine }, PERSON)).structuredContent).toEqual({ closed: true });
 		expect(await failureCode(() => r.runtime.state(mine))).toBe("unknown_browser");
-		expect(browserIdOf(await r.call("browser_open", { profile: "work" }, OTHER_MODEL))).not.toBe(mine);
+		expect(browserIdOf(await r.call("browser_open", { profile: "work", create: true }, OTHER_MODEL))).not.toBe(mine);
 	}, BROWSER_TEST_TIMEOUT_MS);
 
 	test("two chats racing to open the same new profile: one browser, both called the same id, neither refused, the winner's close only steps away, and the last chat's close ends it", async () => {
 		const r = await setup();
 		const [first, second] = await Promise.all([
-			r.call("browser_open", { profile: "fresh" }, MODEL),
-			r.call("browser_open", { profile: "fresh" }, OTHER_MODEL),
+			r.call("browser_open", { profile: "fresh", create: true }, MODEL),
+			r.call("browser_open", { profile: "fresh", create: true }, OTHER_MODEL),
 		]);
 		const browserId = browserIdOf(first);
 		expect(browserIdOf(second)).toBe(browserId);
@@ -189,13 +189,13 @@ describeWithChrome("a model opening a saved profile", () => {
 		expect((await r.runtime.state(browserId)).browserId).toBe(browserId);
 		expect((await r.call("browser_close", { browserId }, OTHER_MODEL)).structuredContent).toEqual({ closed: true });
 		expect(await failureCode(() => r.runtime.state(browserId))).toBe("unknown_browser");
-		expect(browserIdOf(await r.call("browser_open", { profile: "fresh" }, OTHER_MODEL))).not.toBe(browserId);
+		expect(browserIdOf(await r.call("browser_open", { profile: "fresh", create: true }, OTHER_MODEL))).not.toBe(browserId);
 	}, BROWSER_TEST_TIMEOUT_MS);
 
 	test("a close named by its chat takes only that chat's seat: the browser outlives one chat, and the last one out turns off the lights", async () => {
 		const r = await setup();
-		const browserId = browserIdOf(await r.call("browser_open", { profile: "work" }, MODEL));
-		expect(browserIdOf(await r.call("browser_open", { profile: "work" }, OTHER_MODEL))).toBe(browserId);
+		const browserId = browserIdOf(await r.call("browser_open", { profile: "work", create: true }, MODEL));
+		expect(browserIdOf(await r.call("browser_open", { profile: "work", create: true }, OTHER_MODEL))).toBe(browserId);
 		expect((await listedFor(r, OTHER_MODEL))[0]?.heldBy).toBe("this chat");
 
 		await expect(r.runtime.close(browserId, "model", undefined, MODEL)).resolves.toBe(false);
@@ -212,22 +212,22 @@ describeWithChrome("a model opening a saved profile", () => {
 		await expect(r.runtime.close(browserId, "model", undefined, OTHER_MODEL)).resolves.toBe(true);
 
 		expect(await failureCode(() => r.runtime.state(browserId))).toBe("unknown_browser");
-		expect(browserIdOf(await r.call("browser_open", { profile: "work" }, MODEL))).not.toBe(browserId);
+		expect(browserIdOf(await r.call("browser_open", { profile: "work", create: true }, MODEL))).not.toBe(browserId);
 	}, BROWSER_TEST_TIMEOUT_MS);
 
 	test("the person's close ends a shared browser however many chats and stale holds are on it, and a session the host ended is only unheld, never closed", async () => {
 		const r = await setup();
-		const shared = browserIdOf(await r.call("browser_open", { profile: "work" }, MODEL));
-		expect(browserIdOf(await r.call("browser_open", { profile: "work" }, OTHER_MODEL))).toBe(shared);
+		const shared = browserIdOf(await r.call("browser_open", { profile: "work", create: true }, MODEL));
+		expect(browserIdOf(await r.call("browser_open", { profile: "work", create: true }, OTHER_MODEL))).toBe(shared);
 		const departed: Who = { caller: "model", session: "chat-departed" };
-		expect(browserIdOf(await r.call("browser_open", { profile: "work" }, departed))).toBe(shared);
+		expect(browserIdOf(await r.call("browser_open", { profile: "work", create: true }, departed))).toBe(shared);
 
 		expect((await r.call("browser_close", { browserId: shared }, PERSON)).structuredContent).toEqual({ closed: true });
 		expect(await failureCode(() => r.runtime.state(shared))).toBe("unknown_browser");
 
-		const again = browserIdOf(await r.call("browser_open", { profile: "work" }, MODEL));
-		expect(browserIdOf(await r.call("browser_open", { profile: "work" }, PERSON))).toBe(again);
-		expect(browserIdOf(await r.call("browser_open", { profile: "work" }, OTHER_MODEL))).toBe(again);
+		const again = browserIdOf(await r.call("browser_open", { profile: "work", create: true }, MODEL));
+		expect(browserIdOf(await r.call("browser_open", { profile: "work", create: true }, PERSON))).toBe(again);
+		expect(browserIdOf(await r.call("browser_open", { profile: "work", create: true }, OTHER_MODEL))).toBe(again);
 		await r.runtime.endProfileSession(MODEL.session);
 		expect((await r.runtime.state(again)).browserId).toBe(again);
 		expect((await listedFor(r, MODEL))[0]?.heldBy).toBe("another chat");
@@ -238,7 +238,7 @@ describeWithChrome("a model opening a saved profile", () => {
 	test("an open refused after its Chrome launched closes that Chrome, frees the profile and keeps the saved cookies", async () => {
 		const r = await setup();
 		const store = new ProfileStore(r.rootDir);
-		const original = browserIdOf(await r.call("browser_open", { profile: "work", url: r.fixture.url("/set-cookie") }, PERSON));
+		const original = browserIdOf(await r.call("browser_open", { profile: "work", create: true, url: r.fixture.url("/set-cookie") }, PERSON));
 		expect((await r.call("browser_close", { browserId: original }, PERSON)).isError).toBeFalsy();
 		const marker = join(store.profileDir("work"), "login-marker");
 		await writeFile(marker, "keep");
@@ -249,13 +249,13 @@ describeWithChrome("a model opening a saved profile", () => {
 			launched = true;
 			throw refusal;
 		};
-		await expect(r.runtime.open({ profile: "work" }, { caller: "app", session: "late-open" }, undefined, undefined, Object.assign(assertCurrent, { assertCurrent }))).rejects.toBe(refusal);
+		await expect(r.runtime.open({ profile: "work", create: true }, { caller: "app", session: "late-open" }, undefined, undefined, Object.assign(assertCurrent, { assertCurrent }))).rejects.toBe(refusal);
 		expect(launched).toBe(true);
 		expect(store.heldElsewhere("work")).toBe(false);
 		expect(await readFile(marker, "utf8")).toBe("keep");
 
 		const second = newRuntime(r.rootDir);
-		const reopened = await second.open({ profile: "work" }, { caller: "app", session: "second-runtime" });
+		const reopened = await second.open({ profile: "work", create: true }, { caller: "app", session: "second-runtime" });
 		await perform(second, reopened.browserId, { kind: "navigate", url: r.fixture.url("/show-cookie") });
 		expect((await second.snapshot(reopened.browserId)).text).toContain(`COOKIE:${r.fixture.cookieValue}`);
 		await second.close(reopened.browserId, "app");
@@ -264,7 +264,7 @@ describeWithChrome("a model opening a saved profile", () => {
 	test("a close that was admitted finishes and frees the profile although its guard goes stale during teardown", async () => {
 		const r = await setup();
 		const store = new ProfileStore(r.rootDir);
-		const browserId = browserIdOf(await r.call("browser_open", { profile: "work" }, MODEL));
+		const browserId = browserIdOf(await r.call("browser_open", { profile: "work", create: true }, MODEL));
 		let admitted = false;
 		const cancelled = new Error("cancelled after close admission");
 		const assertCurrent = () => {
@@ -276,14 +276,14 @@ describeWithChrome("a model opening a saved profile", () => {
 		expect(admitted).toBe(true);
 		expect(await failureCode(() => r.runtime.state(browserId))).toBe("unknown_browser");
 		expect(store.heldElsewhere("work")).toBe(false);
-		const reopened = browserIdOf(await r.call("browser_open", { profile: "work" }, MODEL));
+		const reopened = browserIdOf(await r.call("browser_open", { profile: "work", create: true }, MODEL));
 		expect(reopened).not.toBe(browserId);
 		expect((await r.call("browser_close", { browserId: reopened }, MODEL)).isError).toBeFalsy();
 	}, BROWSER_TEST_TIMEOUT_MS);
 
 	test("a saved profile's open emits a preview source with no automatic title, address or image", async () => {
 		const r = await setup();
-		const opened = await r.call("browser_open", { profile: "work", url: r.fixture.url("/page2") }, MODEL);
+		const opened = await r.call("browser_open", { profile: "work", create: true, url: r.fixture.url("/page2") }, MODEL);
 		const browserId = browserIdOf(opened);
 		const preview = Preview.parse(opened._meta)[PREVIEW];
 		expect(preview.source.browserId).toBe(browserId);

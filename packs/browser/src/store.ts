@@ -105,6 +105,12 @@ export class ProfileStore {
 		return dir;
 	}
 
+	async removeProfile(slug: string): Promise<void> {
+		const dir = this.profileDir(slug);
+		if (!PROFILE_NAME.test(slug) || dirname(dir) !== this.profilesRoot) throw new Error(`refusing to delete ${dir}: not a profile directory`);
+		await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+	}
+
 	/** Profiles that have ever been materialized on disk, sorted, at most MAX_PROFILES: beyond that they are not listed (and `addProfile` refuses to make more). */
 	list(): string[] {
 		let entries: string[];

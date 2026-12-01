@@ -10,7 +10,7 @@
  *  - `browserId` is an opaque capability minted per open, never listed and
  *    never re-handed-out, except to the chat that already holds it;
  *    `profileList()` says whose a profile is, never by id.
- *  - Persistent profiles are never deleted, foreign locks are never stolen, a
+ *  - Foreign locks are never stolen, a
  *    profile lock is released only once the owned Chrome process is gone, and a
  *    relay (the human's own Chrome) is never closed.
  *  - A browser opened without a profile is throwaway: its own directory under
@@ -39,7 +39,7 @@ import { existsSync, type FSWatcher, watch } from "node:fs";
 import { join } from "node:path";
 import { type ConnectionObservations, isPublicSite, siteHost } from "./connection.js";
 import { checkNewProfile, cleanAvatar, isProfileColour, matchProfiles, PROFILE_COLOURS, type ResolvedProfileMeta, resolveProfileMeta } from "./profile-meta.js";
-import { DEFAULT_PROFILE, profileSlug, RELAY_PROFILE } from "./profile-name.js";
+import { DEFAULT_PROFILE, looksLikeId, profileSlug, RELAY_PROFILE } from "./profile-name.js";
 import { buildProfileList, profileSites, signedInHosts, type HoldFact } from "./profile-list.js";
 import { probeFor, readProbe, type SiteProbe, type ProbeVerdict } from "./probes.js";
 import { PROBE_DEBOUNCE_MS, RELOOK_MS, SETTLE_MS } from "./probe-timing.js";
@@ -50,6 +50,7 @@ import type {
 	ProfileHold,
 	ControlMode,
 	NewProfileRequest,
+	RemovedProfile,
 	ProfileListing,
 	EffectGuard,
 	LeaveOutcome,
@@ -501,9 +502,8 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	 *
 	 * `profile` is a slug or a label, in any case. An exact slug is always that
 	 * profile; a label that two profiles share is refused (`profile_ambiguous`),
-	 * never resolved to the closest. A name that matches none is a new profile
-	 * when it is a valid slug (a person's first sign-in, an account profile), and
-	 * refused (`profile_unknown`) when it is not one.
+	 * never resolved to the closest. A name that matches none is refused
+	 * (`profile_unknown`, naming the saved ones) unless `create` asks for a new one.
 	 *
 	 * Without a `profile` it is a throwaway browser: a directory of its own that
 	 * is deleted when it closes, so it can never collide with another browser.
@@ -519,7 +519,8 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		// Only the person's own switch names a browser to leave; the host marks the tool app-only, and the runtime holds the rule itself, like `leave`.
 		if (options.leaving !== undefined && opener.caller !== "app") fail("human_only", "only the person in the View can switch to another browser");
 		const engine = normalizeEngine(options.engine);
-		const named = options.profile === undefined ? undefined : this.resolveProfile(options.profile, engine);
+		if (options.create === true && options.profile === undefined) fail("bad_profile", "create makes a new saved profile: pass the profile's name with it");
+		const named = options.profile === undefined ? undefined : this.resolveProfile(options.profile, engine, options.create === true ? "create" : "open");
 		const viewport = normalizeViewport(options.viewport);
 		// A connected Chrome or a spawned application (a cell's `attach` target) is nobody's saved profile and not the one relay Chrome: it is attached to like
 		// a throwaway browser, with nothing to launch and nothing of the person's to close.
@@ -1511,7 +1512,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	async addProfile(request: NewProfileRequest, caller?: ToolCaller): Promise<ProfileListing> {
 		if (this.disposed) fail("disposed", "runtime has been disposed");
 		// The tool is app-only at the host, but a plain MCP client does not apply that rule: the runtime holds it itself, like `control`.
-		if (caller !== "app") fail("human_only", "only the person in the View can add a profile; to have a profile of your own, name a new short lowercase one when you open a browser");
+		if (caller !== "app") fail("human_only", "only the person in the View can add a profile; to have a profile of your own, open a browser with a new short lowercase profile name and create: true");
 		if (typeof request?.name !== "string") fail("bad_profile_name", "Give the profile a name.");
 		if (request.colour !== undefined && !isProfileColour(request.colour)) fail("bad_profile", `colour must be one of: ${PROFILE_COLOURS.join(", ")}`);
 		if (request.avatar !== undefined && cleanAvatar(request.avatar) === undefined) fail("bad_profile", "avatar must be a single emoji");
@@ -1527,6 +1528,28 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		this.observedProfiles.add(check.slug);
 		this.connectionsChanged();
 		return created;
+	}
+
+	async removeProfile(raw: string): Promise<RemovedProfile> {
+		if (this.disposed) fail("disposed", "runtime has been disposed");
+		const slug = this.resolveProfile(raw, "chromium", "remove");
+		if (slug === DEFAULT_PROFILE || slug === RELAY_PROFILE) fail("profile_kept", `the ${JSON.stringify(slug)} profile is the person's own browser and is never removed`);
+		if (this.byProfile.has(slug) || this.opening.has(slug) || this.openers.has(slug) || this.store.heldElsewhere(slug)) {
+			fail("profile_in_use", `profile ${JSON.stringify(slug)} is open in a browser; it can be removed once that browser is closed`);
+		}
+		if (Object.values(this.store.connections(slug)).some((site) => site.signedIn === true)) {
+			fail("profile_signed_in", `profile ${JSON.stringify(slug)} has been seen signed in to a site, so its logins are the person's: only they remove it, by deleting its folder`);
+		}
+		const lock = this.store.acquireLock(slug);
+		try {
+			await this.store.removeProfile(slug);
+		} finally {
+			this.store.releaseLock(lock);
+		}
+		this.observedProfiles.delete(slug);
+		this.signedInCache.delete(slug);
+		this.connectionsChanged();
+		return { removed: slug };
 	}
 
 	async control(browserId: string, mode: ControlMode, caller?: ToolCaller, session?: string): Promise<BrowserState> {
@@ -1679,22 +1702,33 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		if (listed.length >= MAX_PROFILES) fail("too_many_profiles", `at most ${MAX_PROFILES} profiles can be kept; delete a profile folder you no longer use before making another`);
 	}
 
-	/** The profile `raw` means: a saved one by its slug or label, else a new one by its slug. */
-	private resolveProfile(raw: unknown, engine: BrowserEngine): string {
-		// The relay has one profile, reserved: nothing to look up.
+	private resolveProfile(raw: unknown, engine: BrowserEngine, intent: "open" | "create" | "remove" = "open"): string {
 		if (engine === "chrome-relay" || typeof raw !== "string") return validateProfile(raw);
+		if (this.isBrowserId(raw)) fail("profile_is_browser_id", `${JSON.stringify(raw)} is a browserId, not a profile: pass it as browserId to show or use that browser.`);
 		const known = this.store.list().filter((slug) => slug !== RELAY_PROFILE).map((slug) => ({ slug, label: resolveProfileMeta(slug, this.store.meta(slug)).label }));
 		const matches = matchProfiles(raw, known);
-		if (matches.length === 1) return matches[0].slug;
 		if (matches.length > 1) fail("profile_ambiguous", `more than one saved profile answers to ${JSON.stringify(raw)}: ${nameProfiles(matches)}. Ask the human which one; do not guess.`);
-		// No match: a new profile when it is a valid slug (the first sign-in on an account), else nothing to open.
-		const slug = profileSlug(raw);
-		if (slug !== null) {
-			// A folder past the listing's cap is still a profile that exists (it opens as itself); only a new one is refused.
-			if (!this.store.exists(slug)) this.requireRoomForProfile(this.store.list());
+		const slug = matches[0]?.slug ?? profileSlug(raw);
+		if (slug !== null && intent !== "remove" && looksLikeId(raw)) {
+			fail("profile_is_id", `${JSON.stringify(raw)} looks like an id, not a profile name. A browser you hold is named by browserId, not profile; a saved profile by a name or label from browser_profiles.`);
+		}
+		if (slug !== null && (matches.length === 1 || slug === DEFAULT_PROFILE || slug === RELAY_PROFILE || this.store.exists(slug))) return slug;
+		if (slug !== null && intent === "create") {
+			this.requireRoomForProfile(this.store.list());
 			return slug;
 		}
-		fail("profile_unknown", `no saved profile is named ${JSON.stringify(raw)}. Saved profiles: ${known.length === 0 ? "none" : nameProfiles(known)}. Ask the human which one, or leave profile out for a throwaway browser.`);
+		const choices = `Saved profiles: ${known.length === 0 ? "none" : nameProfiles(known)}.`;
+		fail(
+			"profile_unknown",
+			`no saved profile is named ${JSON.stringify(raw)}. ${choices}${intent === "remove" ? "" : " Ask the human which one, pass create: true with a short lowercase name to make a new saved profile, or leave profile out for a throwaway browser."}`,
+		);
+	}
+
+	private isBrowserId(raw: string): boolean {
+		const wanted = raw.trim().toLowerCase();
+		for (const browserId of this.byId.keys()) if (browserId.toLowerCase() === wanted) return true;
+		for (const browserId of this.released.keys()) if (browserId.toLowerCase() === wanted) return true;
+		return false;
 	}
 
 	/**

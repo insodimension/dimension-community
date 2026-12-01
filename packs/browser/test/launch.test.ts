@@ -538,7 +538,7 @@ describeWithChrome("launch", () => {
 			const site = startIdentitySite();
 			try {
 				const { runtime } = await createRuntime();
-				const opened = await runtime.open({ profile: "ua", viewport: { width: 640, height: 480 } }, { caller: "app" });
+				const opened = await runtime.open({ profile: "ua", create: true, viewport: { width: 640, height: 480 } }, { caller: "app" });
 				// The fixture passes Chrome's path explicitly, so the app is `custom`.
 				expect(opened.app).toBe("custom");
 				await perform(runtime, opened.browserId, { kind: "navigate", url: site.url });
@@ -573,7 +573,7 @@ describeWithChrome("launch", () => {
 			const site = startWebdriverSite();
 			try {
 				const { runtime } = await createRuntime();
-				const opened = await runtime.open({ profile: "webdriver", viewport: { width: 640, height: 480 } }, { caller: "app" });
+				const opened = await runtime.open({ profile: "webdriver", create: true, viewport: { width: 640, height: 480 } }, { caller: "app" });
 				await perform(runtime, opened.browserId, { kind: "navigate", url: site.url });
 				await waitUntil("the page's report", () => site.report, (report) => "webdriver" in report);
 				expect(site.report.webdriver).toBe(false);
@@ -590,7 +590,7 @@ describeWithChrome("launch", () => {
 			const site = startIdentitySite();
 			try {
 				const { runtime } = await createRuntime();
-				const opened = await runtime.open({ profile: "sw", viewport: { width: 640, height: 480 } }, { caller: "app" });
+				const opened = await runtime.open({ profile: "sw", create: true, viewport: { width: 640, height: 480 } }, { caller: "app" });
 				await perform(runtime, opened.browserId, { kind: "navigate", url: site.url });
 				const view = await site.seen();
 				// The worker ran with the replayed identity before it was let go.

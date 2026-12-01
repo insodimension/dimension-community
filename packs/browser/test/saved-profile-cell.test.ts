@@ -30,7 +30,9 @@ afterEach(async () => {
 
 async function start(seed?: (store: ProfileStore) => void): Promise<Rig> {
   const rootDir = await createRoot();
-  if (seed !== undefined) seed(new ProfileStore(rootDir));
+  const store = new ProfileStore(rootDir);
+  for (const saved of ["work", "other"]) store.ensureProfile(saved);
+  seed?.(store);
   rig = newRig(rootDir);
   return rig;
 }
@@ -122,7 +124,7 @@ describeWithChrome("a cell opens a saved profile with no approval", () => {
     for (const app of ['{ cdp_url: "http://127.0.0.1:9" }', "{ path: process.execPath }", "{ relay: true }"]) {
       const refused = await failureOf(host, "chat-1", `await browser.open({ name: "x", profile: "work", app: ${app} })`);
       expect(refused.message).not.toContain("code_needs_consent");
-      expect(await runtime.profileList("chat-1")).toEqual([]);
+      expect((await runtime.profileList("chat-1")).filter(listed => listed.heldBy !== null)).toEqual([]);
       expect(await runtime.openBrowsers("chat-1")).toEqual([]);
     }
   }, BROWSER_TEST_TIMEOUT_MS);
@@ -168,7 +170,7 @@ describeWithChrome("a tab name stays on the browser it was opened on", () => {
     expect(await throwawaysOf(runtime, "chat-1")).toEqual(throwaway);
     expect((await chromePidsByThrowaway(rootDir)).size).toBe(1);
     expect(await heldBy(runtime, "chat-1", "work")).toBeNull();
-    expect(await runtime.profileList("chat-1")).toEqual([]);
+    expect((await runtime.profileList("chat-1")).filter(listed => listed.heldBy !== null)).toEqual([]);
     expect(await valueOf(host, "chat-2", `${openTab(site, "/show-cookie", "a", "work")}; ${cookieOn("a")}`)).toBe("COOKIE:none");
   }, BROWSER_TEST_TIMEOUT_MS);
 
@@ -185,7 +187,7 @@ describeWithChrome("a tab name stays on the browser it was opened on", () => {
     expect(refused.message).toContain(boundElsewhere("other"));
     expect(site.hits("/show-cookie")).toBe(0);
     expect(await heldBy(runtime, "chat-1", "other")).toBeNull();
-    expect((await runtime.profileList("chat-1")).map(listed => listed.name)).toEqual(["work"]);
+    expect((await runtime.profileList("chat-1")).filter(listed => listed.heldBy !== null).map(listed => listed.name)).toEqual(["work"]);
     expect(await holdersOf(runtime, "chat-1")).toEqual(holders);
     expect(await valueOf(host, "chat-1", `${openTab(site, "/show-cookie")}; ${cookieOn()}`)).toBe(`COOKIE:${site.cookieValue}`);
     expect(await valueOf(host, "chat-2", `${openTab(site, "/show-cookie", "a", "other")}; ${cookieOn("a")}`)).toBe("COOKIE:none");
@@ -281,7 +283,7 @@ describeWithChrome("a tab name stays on the browser it was opened on", () => {
   test("a refused open never adopts the saved profile's browser the person has open in this chat's View: it gets no cell clock, and the chat's cells keep working, even after the person takes it over", async () => {
     const site = startFixture();
     const { host, runtime } = await start();
-    const person = (await runtime.open({ profile: "work" }, { caller: "app", session: "chat-1" })).browserId;
+    const person = (await runtime.open({ profile: "work", create: true }, { caller: "app", session: "chat-1" })).browserId;
     await valueOf(host, "chat-1", `${openTab(site, "/page2")}; 0`);
     const throwaway = await throwawaysOf(runtime, "chat-1");
     expect(throwaway).toHaveLength(1);

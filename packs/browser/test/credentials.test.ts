@@ -210,7 +210,7 @@ describeWithFakeWorker("credentials through browser_task", () => {
 			const output = captureOutput();
 			const seen: ToolResult[] = [];
 			try {
-				const opened = await call("browser_open", { profile: "signup" });
+				const opened = await call("browser_open", { profile: "signup", create: true });
 				const browserId = opened.structuredContent?.browserId as string;
 				const task = async (outFile: string, credential: Record<string, unknown>): Promise<ToolResult> => {
 					const result = await call("browser_task", { browserId, task: script(join(rootDir, outFile)), credential, waitSeconds: 25 });
@@ -252,7 +252,7 @@ describeWithFakeWorker("credentials through browser_task", () => {
 		async () => {
 			const rootDir = await createRoot();
 			const runtime = newRuntime(rootDir);
-			const { browserId } = await runtime.open({ profile: "refusals" }, { caller: "app" });
+			const { browserId } = await runtime.open({ profile: "refusals", create: true }, { caller: "app" });
 			const out = (name: string): string => join(rootDir, `${name}.json`);
 			const signup = await runtime.runTask(browserId, { task: script(out("signup")), credential: { origin: SHOP, mode: "signup" } });
 			expect(signup.status).toBe("done");

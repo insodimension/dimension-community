@@ -419,7 +419,7 @@ describeWithChrome("what a full pool never gives up", () => {
 			const rootDir = await createRoot();
 			const runtime = newRuntime(rootDir);
 			const saved: string[] = [];
-			for (let n = 1; n <= 3; n += 1) saved.push((await runtime.open({ profile: `keep-${n}`, viewport: VIEWPORT }, asSession(`s${n}`, "app"))).browserId);
+			for (let n = 1; n <= 3; n += 1) saved.push((await runtime.open({ profile: `keep-${n}`, create: true, viewport: VIEWPORT }, asSession(`s${n}`, "app"))).browserId);
 			const throwaway = await openThrowaway(runtime, rootDir, "s4");
 
 			// The saved ones were opened first, so they are the least recently used; only a throwaway may be given up, whatever the order.
@@ -429,7 +429,7 @@ describeWithChrome("what a full pool never gives up", () => {
 			expect((await refusal(() => runtime.state(throwaway.browserId))).code).toBe("unknown_browser");
 			expect((await runtime.state(newcomer.browserId)).browserId).toBe(newcomer.browserId);
 			for (const browserId of saved) expect((await runtime.state(browserId)).profile).toMatch(/^keep-/);
-			expect((await runtime.open({ profile: "keep-1", viewport: VIEWPORT }, asSession("s9"))).browserId).toBe(saved[0] as string);
+			expect((await runtime.open({ profile: "keep-1", create: true, viewport: VIEWPORT }, asSession("s9"))).browserId).toBe(saved[0] as string);
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);
@@ -527,15 +527,15 @@ describeWithChrome("what a full pool never gives up", () => {
 			const runtime = newRuntime(rootDir);
 			const call = await connect(runtime, rootDir);
 			const open = async (session: string, profile: string): Promise<string> => {
-				const answer = await call(session, "browser_open", { profile });
+				const answer = await call(session, "browser_open", { profile, create: true });
 				expect(answer.isError).toBeUndefined();
 				return String(answer.structured?.browserId);
 			};
 			const mine = [await open("chat-a", "alpha"), await open("chat-a", "beta")];
 			const theirs = [await open("chat-b", "gamma"), await open("chat-b", "delta")];
 
-			const asked = await call("chat-a", "browser_open", { profile: "epsilon" });
-			const other = await call("chat-b", "browser_open", { profile: "zeta" });
+			const asked = await call("chat-a", "browser_open", { profile: "epsilon", create: true });
+			const other = await call("chat-b", "browser_open", { profile: "zeta", create: true });
 			const stranger = await call("chat-c", "browser_open", {});
 
 			for (const answer of [asked, other, stranger]) expect(answer.isError).toBe(true);
@@ -766,13 +766,13 @@ describeWithChrome("a throwaway nobody calls", () => {
 		async () => {
 			const rootDir = await createRoot();
 			const runtime = newRuntime(rootDir, { throwawayIdleMs: 500 });
-			const { browserId } = await runtime.open({ profile: "stays", viewport: VIEWPORT }, asSession("s1", "app"));
+			const { browserId } = await runtime.open({ profile: "stays", create: true, viewport: VIEWPORT }, asSession("s1", "app"));
 
 			// A negative over real time (nothing may happen in six idle timeouts); no signal exists to await.
 			await Bun.sleep(3_000);
 
 			expect((await runtime.state(browserId)).profile).toBe("stays");
-			expect((await runtime.open({ profile: "stays", viewport: VIEWPORT }, asSession("s2"))).browserId).toBe(browserId);
+			expect((await runtime.open({ profile: "stays", create: true, viewport: VIEWPORT }, asSession("s2"))).browserId).toBe(browserId);
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);

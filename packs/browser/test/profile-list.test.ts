@@ -224,8 +224,8 @@ describeWithChrome("who holds a profile", () => {
 				store.ensureProfile("idle");
 			});
 			const runtime = newRuntime(rootDir);
-			const mine = await runtime.open({ profile: "work", viewport: VIEWPORT }, { caller: "app", session: "s-1" });
-			const theirs = await runtime.open({ profile: "personal", viewport: VIEWPORT }, { caller: "app", session: "s-3" });
+			const mine = await runtime.open({ profile: "work", create: true, viewport: VIEWPORT }, { caller: "app", session: "s-1" });
+			const theirs = await runtime.open({ profile: "personal", create: true, viewport: VIEWPORT }, { caller: "app", session: "s-3" });
 			await runtime.open({ viewport: VIEWPORT }, { caller: "model", session: "s-1" });
 			const heldBy = async (asker?: string) => Object.fromEntries((await runtime.profileList(asker)).map((profile) => [profile.name, profile.heldBy]));
 
@@ -254,7 +254,7 @@ describeWithChrome("who holds a profile", () => {
 		async () => {
 			const { rootDir, store } = await rootWith((s) => s.ensureProfile("work"));
 			const holder = newRuntime(rootDir);
-			await holder.open({ profile: "work", viewport: VIEWPORT }, { caller: "app", session: "s-1" });
+			await holder.open({ profile: "work", create: true, viewport: VIEWPORT }, { caller: "app", session: "s-1" });
 			// A second runtime on the same root (another server) sees the lock, not the browser.
 			expect(store.heldElsewhere("work")).toBe(true);
 			expect((await newRuntime(rootDir).profileList("s-1"))[0]?.heldBy).toBe("another chat");
@@ -271,16 +271,16 @@ describeWithChrome("asking for a profile by name", () => {
 			const runtime = newRuntime(rootDir);
 			const chat = { caller: "model", session: "s-1" } as const;
 			const person = { caller: "app", session: "s-1" } as const;
-			const first = await runtime.open({ profile: "work", viewport: VIEWPORT }, person);
-			expect((await runtime.open({ profile: "work", viewport: VIEWPORT }, person)).browserId).toBe(first.browserId);
+			const first = await runtime.open({ profile: "work", create: true, viewport: VIEWPORT }, person);
+			expect((await runtime.open({ profile: "work", create: true, viewport: VIEWPORT }, person)).browserId).toBe(first.browserId);
 
-			const joined = await runtime.open({ profile: "work", viewport: VIEWPORT }, { caller: "model", session: "s-2" });
+			const joined = await runtime.open({ profile: "work", create: true, viewport: VIEWPORT }, { caller: "model", session: "s-2" });
 			expect(joined.browserId).toBe(first.browserId);
 			expect((await runtime.profileList("s-2"))[0]?.heldBy).toBe("this chat");
 			expect((await runtime.open({ profile: "work", viewport: VIEWPORT })).browserId).toBe(first.browserId);
 
 			// Parallel tool calls from one chat on a profile that is still starting: one browser.
-			const both = await Promise.all([runtime.open({ profile: "fresh", viewport: VIEWPORT }, chat), runtime.open({ profile: "fresh", viewport: VIEWPORT }, chat)]);
+			const both = await Promise.all([runtime.open({ profile: "fresh", create: true, viewport: VIEWPORT }, chat), runtime.open({ profile: "fresh", create: true, viewport: VIEWPORT }, chat)]);
 			expect(both[1].browserId).toBe(both[0].browserId);
 			expect((await runtime.profileList("s-1")).filter((profile) => profile.heldBy === "this chat").map((profile) => profile.name)).toEqual(["fresh", "work"]);
 		},
@@ -292,8 +292,8 @@ describeWithChrome("asking for a profile by name", () => {
 		async () => {
 			const { rootDir } = await rootWith((store) => store.ensureProfile("personal"));
 			const runtime = newRuntime(rootDir);
-			const held = await runtime.open({ profile: "personal", viewport: VIEWPORT }, { caller: "app", session: "s-view" });
-			const joined = await runtime.open({ profile: "personal", viewport: VIEWPORT }, { caller: "model", session: "s-other" });
+			const held = await runtime.open({ profile: "personal", create: true, viewport: VIEWPORT }, { caller: "app", session: "s-view" });
+			const joined = await runtime.open({ profile: "personal", create: true, viewport: VIEWPORT }, { caller: "model", session: "s-other" });
 			expect(joined.browserId).toBe(held.browserId);
 			expect((await runtime.profileList("s-other"))[0]?.heldBy).toBe("this chat");
 		},
@@ -305,12 +305,12 @@ describeWithChrome("asking for a profile by name", () => {
 		async () => {
 			const { rootDir, store } = await rootWith((s) => s.saveMeta("acme-work", { label: "Work Account" }));
 			const runtime = newRuntime(rootDir);
-			const opened = await runtime.open({ profile: "  work ACCOUNT ", viewport: VIEWPORT }, { caller: "app" });
+			const opened = await runtime.open({ profile: "  work ACCOUNT ", create: true, viewport: VIEWPORT }, { caller: "app" });
 			expect(opened.profile).toBe("acme-work");
 			expect(store.list()).toEqual(["acme-work"]);
 			// The slug still works.
 			await runtime.close(opened.browserId);
-			expect((await runtime.open({ profile: "acme-work", viewport: VIEWPORT }, { caller: "app" })).profile).toBe("acme-work");
+			expect((await runtime.open({ profile: "acme-work", create: true, viewport: VIEWPORT }, { caller: "app" })).profile).toBe("acme-work");
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);
@@ -353,12 +353,12 @@ describeWithChrome("asking for a profile by name", () => {
 			});
 			const runtime = newRuntime(rootDir);
 			for (const [name, slug] of [["Work", "work"], ["Default", "default"]] as const) {
-				const opened = await runtime.open({ profile: name, viewport: VIEWPORT }, { caller: "app" });
+				const opened = await runtime.open({ profile: name, create: true, viewport: VIEWPORT }, { caller: "app" });
 				expect(opened.profile).toBe(slug);
 				await runtime.close(opened.browserId);
 			}
 			// The other profiles are still reachable, by their own slugs.
-			expect((await runtime.open({ profile: "acme", viewport: VIEWPORT }, { caller: "app" })).profile).toBe("acme");
+			expect((await runtime.open({ profile: "acme", create: true, viewport: VIEWPORT }, { caller: "app" })).profile).toBe("acme");
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);
@@ -369,12 +369,12 @@ describeWithChrome("asking for a profile by name", () => {
 			const { rootDir } = await rootWith((store) => store.ensureProfile("work"));
 			const runtime = newRuntime(rootDir);
 			const person = { caller: "app", session: "s-view" } as const;
-			const starting = runtime.open({ profile: "work", viewport: VIEWPORT }, person);
+			const starting = runtime.open({ profile: "work", create: true, viewport: VIEWPORT }, person);
 			// Same tick: the first open has not finished launching.
-			const byChat = await runtime.open({ profile: "work", viewport: VIEWPORT }, { caller: "model", session: "s-other" });
+			const byChat = await runtime.open({ profile: "work", create: true, viewport: VIEWPORT }, { caller: "model", session: "s-other" });
 			const first = await starting;
 			expect(byChat.browserId).toBe(first.browserId);
-			const again = await runtime.open({ profile: "work", viewport: VIEWPORT }, { caller: "model", session: "s-other" });
+			const again = await runtime.open({ profile: "work", create: true, viewport: VIEWPORT }, { caller: "model", session: "s-other" });
 			expect(again.browserId).toBe(first.browserId);
 		},
 		BROWSER_TEST_TIMEOUT_MS,
@@ -385,7 +385,7 @@ describeWithChrome("asking for a profile by name", () => {
 		async () => {
 			const { rootDir } = await rootWith((store) => store.ensureProfile("work"));
 			const runtime = newRuntime(rootDir);
-			const created = await runtime.open({ profile: "traction-x-acme", viewport: VIEWPORT }, { caller: "app" });
+			const created = await runtime.open({ profile: "traction-x-acme", create: true, viewport: VIEWPORT }, { caller: "app" });
 			expect(created.profile).toBe("traction-x-acme");
 			expect((await runtime.profileList()).map((profile) => profile.name)).toEqual(["traction-x-acme", "work"]);
 		},

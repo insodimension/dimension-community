@@ -3034,6 +3034,13 @@ function profileSlug(raw) {
   const slug = raw.trim().toLowerCase();
   return PROFILE_NAME.test(slug) ? slug : null;
 }
+var ID_TOKEN = /^[A-Za-z0-9_-]{16,}$/;
+var LETTER_DIGIT_SWITCH = /[0-9](?=[A-Za-z])|[A-Za-z](?=[0-9])/g;
+var MIN_ID_LETTER_DIGIT_SWITCHES = 4;
+function looksLikeId(raw) {
+  const token = raw.trim();
+  return ID_TOKEN.test(token) && (token.match(LETTER_DIGIT_SWITCH)?.length ?? 0) >= MIN_ID_LETTER_DIGIT_SWITCHES;
+}
 function loginSetLabel(profile2) {
   return profile2 === DEFAULT_PROFILE ? "Default" : profile2;
 }
@@ -3237,6 +3244,11 @@ var ProfileStore = class {
     const dir = this.profileDir(slug);
     mkdirSync2(dir, { recursive: true, mode: 448 });
     return dir;
+  }
+  async removeProfile(slug) {
+    const dir = this.profileDir(slug);
+    if (!PROFILE_NAME.test(slug) || dirname2(dir) !== this.profilesRoot) throw new Error(`refusing to delete ${dir}: not a profile directory`);
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
   /** Profiles that have ever been materialized on disk, sorted, at most MAX_PROFILES: beyond that they are not listed (and `addProfile` refuses to make more). */
   list() {
@@ -14815,9 +14827,8 @@ var BrowserRuntime = class {
    *
    * `profile` is a slug or a label, in any case. An exact slug is always that
    * profile; a label that two profiles share is refused (`profile_ambiguous`),
-   * never resolved to the closest. A name that matches none is a new profile
-   * when it is a valid slug (a person's first sign-in, an account profile), and
-   * refused (`profile_unknown`) when it is not one.
+   * never resolved to the closest. A name that matches none is refused
+   * (`profile_unknown`, naming the saved ones) unless `create` asks for a new one.
    *
    * Without a `profile` it is a throwaway browser: a directory of its own that
    * is deleted when it closes, so it can never collide with another browser.
@@ -14832,7 +14843,8 @@ var BrowserRuntime = class {
     if (this.disposed) fail("disposed", "runtime has been disposed");
     if (options.leaving !== void 0 && opener.caller !== "app") fail("human_only", "only the person in the View can switch to another browser");
     const engine = normalizeEngine(options.engine);
-    const named = options.profile === void 0 ? void 0 : this.resolveProfile(options.profile, engine);
+    if (options.create === true && options.profile === void 0) fail("bad_profile", "create makes a new saved profile: pass the profile's name with it");
+    const named = options.profile === void 0 ? void 0 : this.resolveProfile(options.profile, engine, options.create === true ? "create" : "open");
     const viewport = normalizeViewport(options.viewport);
     const attachedElsewhere = attach !== void 0 && attach.kind !== "relay";
     const profile2 = named ?? (engine === "chrome-relay" && !attachedElsewhere ? RELAY_PROFILE : null);
@@ -15729,7 +15741,7 @@ var BrowserRuntime = class {
   }
   async addProfile(request, caller) {
     if (this.disposed) fail("disposed", "runtime has been disposed");
-    if (caller !== "app") fail("human_only", "only the person in the View can add a profile; to have a profile of your own, name a new short lowercase one when you open a browser");
+    if (caller !== "app") fail("human_only", "only the person in the View can add a profile; to have a profile of your own, open a browser with a new short lowercase profile name and create: true");
     if (typeof request?.name !== "string") fail("bad_profile_name", "Give the profile a name.");
     if (request.colour !== void 0 && !isProfileColour(request.colour)) fail("bad_profile", `colour must be one of: ${PROFILE_COLOURS.join(", ")}`);
     if (request.avatar !== void 0 && cleanAvatar(request.avatar) === void 0) fail("bad_profile", "avatar must be a single emoji");
@@ -15744,6 +15756,27 @@ var BrowserRuntime = class {
     this.observedProfiles.add(check.slug);
     this.connectionsChanged();
     return created;
+  }
+  async removeProfile(raw) {
+    if (this.disposed) fail("disposed", "runtime has been disposed");
+    const slug = this.resolveProfile(raw, "chromium", "remove");
+    if (slug === DEFAULT_PROFILE || slug === RELAY_PROFILE) fail("profile_kept", `the ${JSON.stringify(slug)} profile is the person's own browser and is never removed`);
+    if (this.byProfile.has(slug) || this.opening.has(slug) || this.openers.has(slug) || this.store.heldElsewhere(slug)) {
+      fail("profile_in_use", `profile ${JSON.stringify(slug)} is open in a browser; it can be removed once that browser is closed`);
+    }
+    if (Object.values(this.store.connections(slug)).some((site) => site.signedIn === true)) {
+      fail("profile_signed_in", `profile ${JSON.stringify(slug)} has been seen signed in to a site, so its logins are the person's: only they remove it, by deleting its folder`);
+    }
+    const lock = this.store.acquireLock(slug);
+    try {
+      await this.store.removeProfile(slug);
+    } finally {
+      this.store.releaseLock(lock);
+    }
+    this.observedProfiles.delete(slug);
+    this.signedInCache.delete(slug);
+    this.connectionsChanged();
+    return { removed: slug };
   }
   async control(browserId, mode, caller, session) {
     if (caller !== "app") fail("human_only", "only the person in the View can take a browser over or hand it back");
@@ -15875,19 +15908,32 @@ var BrowserRuntime = class {
   requireRoomForProfile(listed) {
     if (listed.length >= MAX_PROFILES) fail("too_many_profiles", `at most ${MAX_PROFILES} profiles can be kept; delete a profile folder you no longer use before making another`);
   }
-  /** The profile `raw` means: a saved one by its slug or label, else a new one by its slug. */
-  resolveProfile(raw, engine) {
+  resolveProfile(raw, engine, intent = "open") {
     if (engine === "chrome-relay" || typeof raw !== "string") return validateProfile(raw);
+    if (this.isBrowserId(raw)) fail("profile_is_browser_id", `${JSON.stringify(raw)} is a browserId, not a profile: pass it as browserId to show or use that browser.`);
     const known = this.store.list().filter((slug2) => slug2 !== RELAY_PROFILE).map((slug2) => ({ slug: slug2, label: resolveProfileMeta(slug2, this.store.meta(slug2)).label }));
     const matches = matchProfiles(raw, known);
-    if (matches.length === 1) return matches[0].slug;
     if (matches.length > 1) fail("profile_ambiguous", `more than one saved profile answers to ${JSON.stringify(raw)}: ${nameProfiles(matches)}. Ask the human which one; do not guess.`);
-    const slug = profileSlug(raw);
-    if (slug !== null) {
-      if (!this.store.exists(slug)) this.requireRoomForProfile(this.store.list());
+    const slug = matches[0]?.slug ?? profileSlug(raw);
+    if (slug !== null && intent !== "remove" && looksLikeId(raw)) {
+      fail("profile_is_id", `${JSON.stringify(raw)} looks like an id, not a profile name. A browser you hold is named by browserId, not profile; a saved profile by a name or label from browser_profiles.`);
+    }
+    if (slug !== null && (matches.length === 1 || slug === DEFAULT_PROFILE || slug === RELAY_PROFILE || this.store.exists(slug))) return slug;
+    if (slug !== null && intent === "create") {
+      this.requireRoomForProfile(this.store.list());
       return slug;
     }
-    fail("profile_unknown", `no saved profile is named ${JSON.stringify(raw)}. Saved profiles: ${known.length === 0 ? "none" : nameProfiles(known)}. Ask the human which one, or leave profile out for a throwaway browser.`);
+    const choices = `Saved profiles: ${known.length === 0 ? "none" : nameProfiles(known)}.`;
+    fail(
+      "profile_unknown",
+      `no saved profile is named ${JSON.stringify(raw)}. ${choices}${intent === "remove" ? "" : " Ask the human which one, pass create: true with a short lowercase name to make a new saved profile, or leave profile out for a throwaway browser."}`
+    );
+  }
+  isBrowserId(raw) {
+    const wanted = raw.trim().toLowerCase();
+    for (const browserId of this.byId.keys()) if (browserId.toLowerCase() === wanted) return true;
+    for (const browserId of this.released.keys()) if (browserId.toLowerCase() === wanted) return true;
+    return false;
   }
   /**
    * Record that a saved profile is being opened (its last use, and the browser
@@ -17581,6 +17627,7 @@ var BROWSER_VIEW_URI = "ui://browser/index.html";
 var VIEW_CSP = { connectDomains: ["http://127.0.0.1:*"] };
 var capability = z3.string();
 var profile = z3.string().min(1).max(MAX_LABEL_CHARS);
+var createProfile = z3.boolean().optional().describe("Make profile a new saved profile. Only when the user asked for one.");
 var coordinate = z3.number();
 var selector2 = z3.string();
 var point = { x: coordinate, y: coordinate };
@@ -17841,10 +17888,10 @@ async function createBrowserServer(options = {}) {
     if (navigated.status !== "completed") throw new Error(`Opened, but navigating to ${url} ${navigated.status}: ${navigated.error}`);
     return navigated.state;
   };
-  const openAt = async (profile2, engine, url, opener, extra, leaving, activity) => {
+  const openAt = async (profile2, create, engine, url, opener, extra, leaving, activity) => {
     if (url !== void 0) navigateStep.parse({ kind: "navigate", url });
     activity?.signal.throwIfAborted();
-    const state = await runtime.open({ ...profile2 === void 0 ? {} : { profile: profile2 }, ...engine ? { engine } : {}, ...leaving === void 0 ? {} : { leaving } }, opener);
+    const state = await runtime.open({ ...profile2 === void 0 ? {} : { profile: profile2 }, ...create === true ? { create } : {}, ...engine ? { engine } : {}, ...leaving === void 0 ? {} : { leaving } }, opener);
     activity?.opened(state.browserId);
     activity?.signal.throwIfAborted();
     return url === void 0 ? state : await navigateOpened(state, url, opener, extra);
@@ -17856,12 +17903,12 @@ async function createBrowserServer(options = {}) {
   };
   server2.registerTool("browser_open", {
     title: "Open Browser",
-    description: `Open a headless browser: no window, nothing shown to the human. No profile = throwaway: nothing saved, data deleted on close; name one (a saved profile from browser_profiles, or a new short lowercase name) only to keep logins, never for a throwaway. Saved passwords, publishing and task credentials need a profile. Engines: chromium (default) or chrome-relay (the user's running Chrome; profile always "relay", may be omitted); abp and browser4 are refused with the reason. url navigates at once. Returns the browserId every other tool needs.`,
-    inputSchema: { profile: profile.optional().describe("Saved profile, by name or label (see browser_profiles). Leave out for a throwaway browser."), engine: z3.enum(BROWSER_ENGINES).optional(), url: z3.string().max(2048).optional() },
+    description: `Open a headless browser: no window, nothing shown to the human. No profile = throwaway: nothing saved, data deleted on close; name one only to keep logins, never for a throwaway: a saved profile from browser_profiles, or a new short lowercase name with create: true. A name that is no saved profile is refused without create. Saved passwords, publishing and task credentials need a profile. Engines: chromium (default) or chrome-relay (the user's running Chrome; profile always "relay", may be omitted); abp and browser4 are refused with the reason. url navigates at once. Returns the browserId every other tool needs.`,
+    inputSchema: { profile: profile.optional().describe("Saved profile, by name or label (see browser_profiles). Leave out for a throwaway browser. Never a browserId."), create: createProfile, engine: z3.enum(BROWSER_ENGINES).optional(), url: z3.string().max(2048).optional() },
     _meta: stepMeta
-  }, async ({ profile: profile2, engine, url }, extra) => {
+  }, async ({ profile: profile2, create, engine, url }, extra) => {
     const answer = await result(async () => {
-      const state = await openAt(profile2, engine, url, openerOf(extra, "browser_open"), extra);
+      const state = await openAt(profile2, create, engine, url, openerOf(extra, "browser_open"), extra);
       if (callerOf(extra) === "app") showing(extra, state.browserId);
       return stateFor(callerOf(extra), state);
     });
@@ -17871,18 +17918,18 @@ async function createBrowserServer(options = {}) {
   registerAppTool(server2, "browser_view", {
     // The View's tab is named by this title (the artifact column prefers a tool's title to the pack's label), so it names the thing, not the verb.
     title: "Browser",
-    description: "Show the human a browser you hold (browserId), or open one (profile, engine, url). With none of browserId, profile or engine it shows the browser already open here, going to url when given. Mounts the Browser View.",
-    inputSchema: { browserId: capability.optional(), profile: profile.optional(), engine: z3.enum(BROWSER_ENGINES).optional(), url: z3.string().max(2048).optional() },
+    description: "Show the human a browser you hold (browserId), or open one (profile, create, engine, url). With none of browserId, profile or engine it shows the browser already open here, going to url when given. Mounts the Browser View.",
+    inputSchema: { browserId: capability.optional(), profile: profile.optional(), create: createProfile, engine: z3.enum(BROWSER_ENGINES).optional(), url: z3.string().max(2048).optional() },
     _meta: { ui: { resourceUri: BROWSER_VIEW_URI }, [APPROVAL_SUMMARY_META_KEY]: ["Open the browser with your {profile} profile", "Go to {url}"] }
     // The result is a BrowserState: the View binds to whichever browser it names (a tool result is its only source of a browserId).
-  }, ({ browserId, profile: profile2, engine, url }, extra) => result(async () => {
-    if (browserId !== void 0 && (profile2 !== void 0 || engine !== void 0 || url !== void 0)) {
-      fail("bad_view", "browserId shows the browser you hold: pass it alone, without profile, engine or url");
+  }, ({ browserId, profile: profile2, create, engine, url }, extra) => result(async () => {
+    if (browserId !== void 0 && (profile2 !== void 0 || create !== void 0 || engine !== void 0 || url !== void 0)) {
+      fail("bad_view", "browserId shows the browser you hold: pass it alone, without profile, create, engine or url");
     }
     if (browserId !== void 0) await access(extra, browserId);
-    const shownId = browserId === void 0 && profile2 === void 0 && engine === void 0 ? heldId(extra) : void 0;
+    const shownId = browserId === void 0 && profile2 === void 0 && create === void 0 && engine === void 0 ? heldId(extra) : void 0;
     const opener = openerOf(extra, "browser_view");
-    const state = browserId !== void 0 ? await runtime.state(browserId, accessGuard(extra, browserId), sessionOf(extra)) : shownId !== void 0 ? await showHeld(shownId, url, opener, extra) : await openAt(profile2, engine, url, opener, extra);
+    const state = browserId !== void 0 ? await runtime.state(browserId, accessGuard(extra, browserId), sessionOf(extra)) : shownId !== void 0 ? await showHeld(shownId, url, opener, extra) : await openAt(profile2, create, engine, url, opener, extra);
     assertAccess(extra, state.browserId);
     showing(extra, state.browserId);
     return stateFor(callerOf(extra), state);
@@ -18207,6 +18254,13 @@ async function createBrowserServer(options = {}) {
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     _meta: APP_ONLY
   }, ({ name, colour, avatar }, extra) => result(async () => ({ profile: await runtime.addProfile({ name, ...colour === void 0 ? {} : { colour }, ...avatar === void 0 ? {} : { avatar } }, callerOf(extra)) })));
+  server2.registerTool("browser_profile_remove", {
+    title: "Remove Profile",
+    description: "Delete a saved profile made by mistake. Refused for Default, one that is open, and one seen signed in. Answers {removed}.",
+    inputSchema: { profile },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    _meta: { [APPROVAL_SUMMARY_META_KEY]: ["Delete the saved {profile} profile"] }
+  }, ({ profile: profile2 }) => result(() => runtime.removeProfile(profile2)));
   registerAppTool(server2, "browser_control", {
     title: "Take Over Browser",
     description: "The person in the View takes this browser over (mode take: an agent's page actions on it are refused as human_driving until handed back; reads still work) or hands it back (mode return). Refused while " + (jev ? "a task runs or " : "") + "a post awaits confirmation. Answers the state.",
@@ -18228,7 +18282,7 @@ async function createBrowserServer(options = {}) {
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     _meta: APP_ONLY
   }, ({ leaving, profile: profile2, engine }, extra) => result(async () => {
-    const state = await openAt(profile2, engine, void 0, openerOf(extra), extra, leaving);
+    const state = await openAt(profile2, void 0, engine, void 0, openerOf(extra), extra, leaving);
     showing(extra, state.browserId);
     return stateFor(callerOf(extra), state);
   }));

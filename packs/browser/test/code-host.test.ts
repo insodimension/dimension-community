@@ -387,7 +387,7 @@ describeWithChrome("tabs the person opened", () => {
 
   test("a page the person opened in the View on a saved profile is what browser.active() reads and browser.tabs() lists, though the cell never opened a browser", async () => {
     const { host, runtime } = await start();
-    const opened = await runtime.open({ profile: "person-view" }, { caller: "app", session: "s1" });
+    const opened = await runtime.open({ profile: "person-view", create: true }, { caller: "app", session: "s1" });
     runtime.bindView("s1", opened.browserId);
     await runtime.act(opened.browserId, { kind: "navigate", url: pages.url("/form") }, "app", "s1");
     expect(await valueOf(host, "s1", "browser.active().url()")).toBe(pages.url("/form"));
@@ -396,7 +396,7 @@ describeWithChrome("tabs the person opened", () => {
 
   test("on a saved profile two chats hold, browser.active() is this chat's own tab and browser.tabs() never lists a tab the other chat's cell opened", async () => {
     const { host, runtime } = await start();
-    const mine = await runtime.open({ profile: "shared-view" }, { caller: "app", session: "s1" });
+    const mine = await runtime.open({ profile: "shared-view", create: true }, { caller: "app", session: "s1" });
     runtime.bindView("s1", mine.browserId);
     await runtime.act(mine.browserId, { kind: "navigate", url: pages.url("/form") }, "app", "s1");
     await valueOf(host, "s2", `await browser.open({ name: "theirs", profile: "shared-view", url: ${JSON.stringify(pages.url("/other"))} }); 0`);
@@ -407,7 +407,7 @@ describeWithChrome("tabs the person opened", () => {
 
   test("a cell that only listed the tabs of the person's saved profile does not hold it afterwards: the person taking it over refuses nothing the chat's next cell does", async () => {
     const { host, runtime } = await start();
-    const mine = await runtime.open({ profile: "held-view" }, { caller: "app", session: "s1" });
+    const mine = await runtime.open({ profile: "held-view", create: true }, { caller: "app", session: "s1" });
     runtime.bindView("s1", mine.browserId);
     await valueOf(host, "s1", "(await browser.tabs()).length");
     await runtime.control(mine.browserId, "take", "app");

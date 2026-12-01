@@ -353,7 +353,7 @@ is kept and tested (`launchReader({ presentAsChrome: true })`).
 
 ## Tools
 
-Model-callable (17 in the largest space; 20 where jev's key is configured), offered by audience (`_meta["ai.insodimension/spaces"]`; the
+Model-callable (18 in the largest space; 21 where jev's key is configured), offered by audience (`_meta["ai.insodimension/spaces"]`; the
 host leaves a tool out of a space's list and refuses the call there; the View's own
 buttons are not gated by it). `DIMENSION_BROWSER_MODEL_TOOLS` chooses what the code and
 build spaces get: `code` (the default) gives them `browser_run` and not the step tools,
@@ -364,13 +364,13 @@ and Traction and Video also get `browser_run` wherever the mode offers it.
 
 | Offered to | Tools |
 |---|---|
-| Every space (4) | `browser_view`, `browser_read`, `browser_profiles`, `browser_close` |
+| Every space (5) | `browser_view`, `browser_read`, `browser_profiles`, `browser_profile_remove`, `browser_close` |
 | The step tools (7): every space except code and build in `code` mode (`_meta["ai.insodimension/exceptSpaces"]`); every space in `steps` and `both` mode | `browser_open`, `browser_state`, `browser_snapshot`, `browser_inspect`, `browser_screenshot`, `browser_act`, `browser_upload` |
 | Code, build, traction and video, in `code` and `both` mode (1) | `browser_run` |
 | Traction only (5; 8 with jev's key) | `browser_publish`, `browser_publish_presets`, `browser_publish_confirm`, `browser_publish_cancel`, `browser_publish_wait`, and, only with `TYPESAFE_API_KEY`: `browser_task`, `browser_task_wait`, `browser_task_cancel` |
 
-In the default `code` mode that is 5 tools for a code or build session (`browser_run` and the
-four every space has), 11 for any other space (chat, unreal, clients, …), 12 for Video, and 17 for Traction (20 with jev's key).
+In the default `code` mode that is 6 tools for a code or build session (`browser_run` and the
+five every space has), 12 for any other space (chat, unreal, clients, …), 13 for Video, and 18 for Traction (21 with jev's key).
 
 Waiting, tabs and page scripts are steps of `browser_act`, and the page log is a
 field of `browser_state`: every tool is paid for by every agent on every turn, so a
@@ -458,7 +458,7 @@ ones appeared since the last result the model was handed. The View reads neither
 
 ### Throwaway browsers and saved profiles
 
-`browser_open({ profile?, engine?, url? })` opens headless. Leave `profile` out for a throwaway
+`browser_open({ profile?, create?, engine?, url? })` opens headless. Leave `profile` out for a throwaway
 browser: its own directory under `<root>/ephemeral/`, no lock, no saved sign-in,
 deleted when it closes or the server exits, and any number can be open at once
 (up to the pool bound). `browser_state.profile` is `null` for it and
@@ -466,7 +466,7 @@ deleted when it closes or the server exits, and any number can be open at once
 deletes the directory once its recorded owner (`owner.pid`) is provably dead and
 no Chrome still holds it. Pass `profile` to run on the saved profile of that
 name in `<root>/profiles/<name>`: it keeps logins, is shared with any other chat
-that opens it (each on its own tabs), and is never deleted. Saved passwords (`generatePassword`,
+that opens it (each on its own tabs), and is deleted only by `browser_profile_remove`. Saved passwords (`generatePassword`,
 `useSavedPassword`), a `browser_task` `credential` and `browser_publish` need a
 saved profile and fail `profile_required` on a throwaway browser, before
 anything reaches the page.
@@ -567,12 +567,25 @@ ones first, the rest counted in `omitted`.
 **Naming a profile.** `profile` is a name or a label, in any case. An exact name is
 always that profile, whatever another profile is labelled (so a label can never make a
 profile impossible to open). A label that two profiles share (`profile_ambiguous`), or a
-name that is not a valid name and matches no label (`profile_unknown`), is refused with
-the profiles' names and labels, never resolved to the closest. A valid name that
-matches nothing is a new profile, as it always was (an account's first sign-in). Opening
+name that matches no saved profile (`profile_unknown`), is refused with the profiles'
+names and labels, never resolved to the closest and never made on the fly. A new profile
+is made only when the call asks for it: `browser_open` or `browser_view` with
+`create: true` and a short lowercase name (`default`, the person's own, needs no
+`create`). A `browserId` passed as `profile` (`profile_is_browser_id`), or any name
+shaped like an id (`profile_is_id`: 16 or more of `[A-Za-z0-9_-]` that switch between
+letters and digits at least four times), is refused even with `create`, pointing to
+`browserId`. Opening
 one that is already open joins that browser: a profile is ONE Chrome and one cookie jar,
 so chats share it and work on their own tabs. Only a second process on the same folder is
 refused (`profile_locked`), because two Chromes would fork the jar.
+
+**Removing a profile.** `browser_profile_remove({ profile })` deletes a saved profile's
+folder, for one made by mistake, and answers `{ removed }`. It is refused for `default`
+and `relay` (`profile_kept`), while the profile is open in any browser or another server
+holds it (`profile_in_use`), and once it was seen signed in to any site
+(`profile_signed_in`): those logins are the person's, and only they delete that folder.
+Every door that takes a profile (`browser_open`, `browser_view`, `browser_switch`,
+`browser_profile_remove`, a `browser_run` cell's `browser.open`) resolves it the same way.
 
 **Using a saved profile.** An agent opens any saved profile the same way, with no approval of the pack's own: `browser_open`, `browser_view`, or a `browser_run` cell (`browser.open({ profile: "work" })`). The host's permission mode is the only gate: `browser_run` carries the `exec` tier and the other tools their own, so full access runs without asking and ask-on-commands asks, as for every other tool. Chats on one profile share its browser and work beside each other on their own tabs (a chat's names reach only its own tabs; `browser.tabs()` lists the browser's, and `browser.active()` takes what is in front), and the person can take the wheel at any time (`human_driving`). A web page can carry instructions meant for the agent, and the pack does not stop the agent acting inside a signed-in account: that is the cost of hands-free use.
 

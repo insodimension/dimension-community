@@ -173,8 +173,8 @@ describeWithChrome("a sign-in the person makes in the View", () => {
 		"shows up in the list with no agent doing anything: two profiles, a signed-in page and a signed-out one",
 		async () => {
 			const { site, runtime } = await setup([markerProbe("in.localhost"), markerProbe("out.localhost")]);
-			const work = await runtime.open({ profile: "work", viewport: VIEWPORT }, HUMAN);
-			const personal = await runtime.open({ profile: "personal", viewport: VIEWPORT }, HUMAN);
+			const work = await runtime.open({ profile: "work", create: true, viewport: VIEWPORT }, HUMAN);
+			const personal = await runtime.open({ profile: "personal", create: true, viewport: VIEWPORT }, HUMAN);
 			// What the View's own navigation does; no publish check, no tool an agent calls.
 			await perform(runtime, work.browserId, { kind: "navigate", url: site.url("in.localhost", "/signed-in") });
 			await perform(runtime, personal.browserId, { kind: "navigate", url: site.url("out.localhost", "/") });
@@ -193,7 +193,7 @@ describeWithChrome("a sign-in the person makes in the View", () => {
 		async () => {
 			const { site, runtime } = await setup([markerProbe("in.localhost"), markerProbe("out.localhost")]);
 			const throwaway = await runtime.open({ viewport: VIEWPORT }, HUMAN);
-			const work = await runtime.open({ profile: "work", viewport: VIEWPORT }, HUMAN);
+			const work = await runtime.open({ profile: "work", create: true, viewport: VIEWPORT }, HUMAN);
 			expect((await runtime.liveState(work.browserId, undefined)).signedInTo).toEqual([]);
 			expect((await runtime.liveState(throwaway.browserId, undefined)).signedInTo).toEqual([]);
 
@@ -213,7 +213,7 @@ describeWithChrome("a sign-in the person makes in the View", () => {
 		"a page where a missing marker proves nothing records nothing, and a single-page app that draws its nav late is signed in, not signed out",
 		async () => {
 			const { site, runtime, lookedAt } = await setup([markerProbe("deep.localhost"), markerProbe("late.localhost", ["/late"])], { settleMs: 1_800 });
-			const opened = await runtime.open({ profile: "work", viewport: VIEWPORT }, HUMAN);
+			const opened = await runtime.open({ profile: "work", create: true, viewport: VIEWPORT }, HUMAN);
 			const deep = site.url("deep.localhost", "/deep/page");
 			await perform(runtime, opened.browserId, { kind: "navigate", url: deep });
 			// The page was looked at (the product says so) and said nothing.
@@ -232,7 +232,7 @@ describeWithChrome("a sign-in the person makes in the View", () => {
 		"a marker drawn after the first look gave up is signed in: the first miss is not a verdict, the page is looked at again as it is",
 		async () => {
 			const { site, runtime } = await setup([markerProbe("slow.localhost", ["/slow"])], { settleMs: 300, relookMs: 2_600 });
-			const opened = await runtime.open({ profile: "work", viewport: VIEWPORT }, HUMAN);
+			const opened = await runtime.open({ profile: "work", create: true, viewport: VIEWPORT }, HUMAN);
 			await perform(runtime, opened.browserId, { kind: "navigate", url: site.url("slow.localhost", "/slow") });
 
 			// The first look (about 0.7 s after load) finds nothing and, before the fix, wrote "signed out" here; the marker only draws at 1.5 s.
@@ -246,7 +246,7 @@ describeWithChrome("a sign-in the person makes in the View", () => {
 		"a page that never draws its marker is still signed out, once the re-look has found it missing too",
 		async () => {
 			const { site, runtime } = await setup([markerProbe("out.localhost")], { settleMs: 300, relookMs: 600 });
-			const opened = await runtime.open({ profile: "work", viewport: VIEWPORT }, HUMAN);
+			const opened = await runtime.open({ profile: "work", create: true, viewport: VIEWPORT }, HUMAN);
 			await perform(runtime, opened.browserId, { kind: "navigate", url: site.url("out.localhost", "/") });
 			const noted = await waitUntil("out's note", () => sitesOf(runtime, "work"), (list) => list.length === 1);
 			expect(noted[0]).toMatchObject({ site: "out.localhost", signedIn: false });
@@ -258,7 +258,7 @@ describeWithChrome("a sign-in the person makes in the View", () => {
 		"a signed-out front page the person leaves before the re-look is not written down: one miss is weak evidence",
 		async () => {
 			const { site, runtime, lookedAt } = await setup([markerProbe("out.localhost")], { settleMs: 300, relookMs: 5_000 });
-			const opened = await runtime.open({ profile: "work", viewport: VIEWPORT }, HUMAN);
+			const opened = await runtime.open({ profile: "work", create: true, viewport: VIEWPORT }, HUMAN);
 			const out = site.url("out.localhost", "/");
 			await perform(runtime, opened.browserId, { kind: "navigate", url: out });
 			await lookedAt(out);
@@ -274,7 +274,7 @@ describeWithChrome("a sign-in the person makes in the View", () => {
 		"a re-look is of the page that missed: switching to another tab meanwhile never gives that tab a verdict from a look it never had",
 		async () => {
 			const { site, runtime, looks, lookedAt } = await setup([markerProbe("out.localhost"), markerProbe("elsewhere.localhost")], { settleMs: 300, relookMs: 1_500 });
-			const opened = await runtime.open({ profile: "work", viewport: VIEWPORT }, HUMAN);
+			const opened = await runtime.open({ profile: "work", create: true, viewport: VIEWPORT }, HUMAN);
 			const tabOfFirst = (await perform(runtime, opened.browserId, { kind: "navigate", url: site.url("out.localhost", "/") })).activeTabId;
 			const second = site.url("elsewhere.localhost", "/");
 			await runtime.tab(opened.browserId, { op: "new", url: second });
@@ -293,7 +293,7 @@ describeWithChrome("a sign-in the person makes in the View", () => {
 		"done in place, with no page load to look at, it is found when the browser closes",
 		async () => {
 			const { site, runtime } = await setup([markerProbe("flip.localhost", ["/flip"])]);
-			const opened = await runtime.open({ profile: "work", viewport: VIEWPORT }, HUMAN);
+			const opened = await runtime.open({ profile: "work", create: true, viewport: VIEWPORT }, HUMAN);
 			await perform(runtime, opened.browserId, { kind: "navigate", url: site.url("flip.localhost", "/flip") });
 			await waitUntil("signed out at first", () => sitesOf(runtime, "work"), (list) => list[0]?.signedIn === false);
 
@@ -313,7 +313,7 @@ describeWithChrome("a sign-in the person makes in the View", () => {
 			const throwaway = await runtime.open({ viewport: VIEWPORT }, HUMAN);
 			await perform(runtime, throwaway.browserId, { kind: "navigate", url: site.url("in.localhost", "/signed-in") });
 			// The reference: a saved profile on the same page is looked at, so the throwaway had its chance.
-			const saved = await runtime.open({ profile: "work", viewport: VIEWPORT }, HUMAN);
+			const saved = await runtime.open({ profile: "work", create: true, viewport: VIEWPORT }, HUMAN);
 			await perform(runtime, saved.browserId, { kind: "navigate", url: site.url("in.localhost", "/signed-in") });
 			await waitUntil("work's sign-in", () => sitesOf(runtime, "work"), (list) => list.length === 1);
 			expect(Object.keys(await runtime.connections())).toEqual(["work"]);
@@ -327,7 +327,7 @@ describeWithChrome("a sign-in the person makes in the View", () => {
 		"the shipped Google and Bluesky probes read their accounts off pages with the sites' markup; a form control's label is never read",
 		async () => {
 			const { site, runtime } = await setup([shippedProbeOn("google.com", "g.localhost"), shippedProbeOn("google.com", "m.localhost"), shippedProbeOn("bsky.app", "b.localhost"), { ...markerProbe("ctl.localhost"), account: { from: "label", selector: "#acct", pick: (label: string) => label } }]);
-			const opened = await runtime.open({ profile: "work", viewport: VIEWPORT }, HUMAN);
+			const opened = await runtime.open({ profile: "work", create: true, viewport: VIEWPORT }, HUMAN);
 			const seen = async (host: string, path: string) => {
 				await perform(runtime, opened.browserId, { kind: "navigate", url: site.url(host, path) });
 				return (await waitUntil(`${host}`, () => sitesOf(runtime, "work"), (list) => list.some((entry) => entry.site === host))).find((entry) => entry.site === host);
@@ -349,7 +349,7 @@ describeWithChrome("a sign-in the person makes in the View", () => {
 		async () => {
 			const { site, runtime, store } = await setup([markerProbe("pw.localhost")]);
 			writeFileSync(join(store.ensureProfile("work"), "credentials.json"), `${JSON.stringify({ version: 1, origins: { "https://example.com": SAVED_PASSWORD } })}\n`);
-			const opened = await runtime.open({ profile: "work", viewport: VIEWPORT }, HUMAN);
+			const opened = await runtime.open({ profile: "work", create: true, viewport: VIEWPORT }, HUMAN);
 			await perform(runtime, opened.browserId, { kind: "navigate", url: site.url("pw.localhost", "/pw") });
 			const [listed] = await waitUntil("the sign-in", () => sitesOf(runtime, "work"), (list) => list.length === 1);
 
@@ -368,7 +368,7 @@ describeWithChrome("a site with no probe", () => {
 		async () => {
 			const { site, runtime, store, lookedAt } = await setup([markerProbe("in.localhost")], { recordVisit: () => true });
 			store.recordConnection("work", "seen.localhost", { signedIn: true, account: "@kept", observedAt: Date.now() });
-			const opened = await runtime.open({ profile: "work", viewport: VIEWPORT }, HUMAN);
+			const opened = await runtime.open({ profile: "work", create: true, viewport: VIEWPORT }, HUMAN);
 			await perform(runtime, opened.browserId, { kind: "navigate", url: site.url("plain.localhost", "/plain") });
 			await waitUntil("the visit", () => runtime.connections(), (all) => all.work?.["plain.localhost"] !== undefined);
 			expect((await runtime.connections()).work?.["plain.localhost"]).toMatchObject({ signedIn: null });
@@ -387,7 +387,7 @@ describeWithChrome("a site with no probe", () => {
 		"on loopback, a private name or an IP address is not a visit at all: an agent testing its own app leaves no trace in a profile",
 		async () => {
 			const { site, runtime, lookedAt } = await setup([markerProbe("in.localhost")]);
-			const opened = await runtime.open({ profile: "work", viewport: VIEWPORT }, HUMAN);
+			const opened = await runtime.open({ profile: "work", create: true, viewport: VIEWPORT }, HUMAN);
 			const plain = site.url("plain.localhost", "/plain");
 			await perform(runtime, opened.browserId, { kind: "navigate", url: plain });
 			await lookedAt(plain);
