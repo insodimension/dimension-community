@@ -28,6 +28,7 @@ export interface MountContext {
 	 */
 	readonly signal?: AbortSignal;
 	readonly mediaSource?: MediaSource;
+	readonly pageBase?: string;
 }
 
 export interface Mounted {

@@ -13,7 +13,7 @@ import { useEffect, useMemo, useState } from "react";
 import { createToolCaller } from "@dimension/mcp-app-kit/tools";
 import { createAnnotationStore } from "@dimension/mcp-app-kit/annotate/store";
 import type { MediaSource } from "@dimension/mcp-app-kit/media";
-import { mediaSourceSchema, renewedMediaSchema } from "../../src/contract";
+import { mediaSourceSchema, pageBaseSchema, renewedMediaSchema } from "../../src/contract";
 import { loadDocumentBytes, readLimit } from "./document-bytes";
 import { shownMode } from "./annotate-modes";
 import { FOCUS } from "./focus-ring";
@@ -62,7 +62,7 @@ export function DocPane({ app, tab, active, theme, embedded = false, shared }: D
 	useEffect(() => {
 		if (stage === null) return;
 		const controller = new AbortController();
-		let mediaToken: string | undefined = isRecording(tab.kind)
+		let mediaToken: string | undefined = isRecording(tab.kind) || tab.kind === "html"
 			? Array.from(crypto.getRandomValues(new Uint8Array(24)), byte => byte.toString(16).padStart(2, "0")).join("")
 			: undefined;
 		let handle: Mounted | undefined;
@@ -76,7 +76,14 @@ export function DocPane({ app, tab, active, theme, embedded = false, shared }: D
 			mediaToken = undefined;
 			void trackMediaWork(app, tools.raw("close_media", { token })).catch(() => undefined);
 		};
-		// Where a failure is met, so a recording that cannot be played is told what to do next (`media-failure.ts`).
+		const keepHeld = () => {
+			const held = mediaToken;
+			if (held === undefined) return;
+			stopRenewing = keepRecordingHeld(
+				async () => renewedMediaSchema.parse(await tools.whole("renew_media", { token: held })).alive,
+				() => setRetry(count => count + 1),
+			);
+		};
 		let where: FailureStage = "load";
 		setPhase({ name: "loading", stage: "read", loaded: 0, total: tab.size });
 		setZoom(1);
@@ -85,17 +92,12 @@ export function DocPane({ app, tab, active, theme, embedded = false, shared }: D
 		(async () => {
 			try {
 				let mediaSource: MediaSource | undefined;
+				let pageBase: string | undefined;
 				const reading = isRecording(tab.kind)
 					? tools.whole("open_media", { path: tab.path, size: tab.size, mtimeMs: tab.mtimeMs, token: mediaToken }).then(result => {
 						if (!controller.signal.aborted) {
 							mediaSource = mediaSourceSchema.parse(result);
-							const held = mediaToken;
-							if (held !== undefined) {
-								stopRenewing = keepRecordingHeld(
-									async () => renewedMediaSchema.parse(await tools.whole("renew_media", { token: held })).alive,
-									() => setRetry(count => count + 1),
-								);
-							}
+							keepHeld();
 							setPhase({ name: "loading", stage: "prepare", loaded: 0, total: 0 });
 						}
 						return { bytes: new Uint8Array(0) };
@@ -107,7 +109,18 @@ export function DocPane({ app, tab, active, theme, embedded = false, shared }: D
 						if (!controller.signal.aborted) setPhase({ name: "loading", stage: "prepare", loaded: loaded.bytes.length, total: tab.size });
 						return loaded;
 					});
-				const [renderer, { bytes }] = await Promise.all([loadRenderer(tab.kind), reading]);
+				const siblings =
+					tab.kind === "html"
+						? tools
+							.whole("open_page", { path: tab.path, token: mediaToken })
+							.then(result => {
+								if (controller.signal.aborted) return;
+								pageBase = pageBaseSchema.parse(result).base;
+								keepHeld();
+							})
+							.catch(() => undefined)
+						: undefined;
+				const [renderer, { bytes }] = await Promise.all([loadRenderer(tab.kind), reading, siblings]);
 				if (controller.signal.aborted) return;
 				if (renderer === null) {
 					releaseMedia();
@@ -124,6 +137,7 @@ export function DocPane({ app, tab, active, theme, embedded = false, shared }: D
 					},
 					signal: controller.signal,
 					...(mediaSource === undefined ? {} : { mediaSource }),
+					...(pageBase === undefined ? {} : { pageBase }),
 				});
 				if (controller.signal.aborted) {
 					handle.destroy();

@@ -606,3 +606,58 @@ describe("a recording pane proves to the server that it is still there", () => {
 		expect(host.requested).toHaveLength(1);
 	});
 });
+
+function pageApp(refuses = false) {
+	const opened: string[] = [];
+	const closed: string[] = [];
+	const host = {
+		getHostContext: () => ({ theme: "dark" }),
+		callServerTool: async (call: { name: string; arguments?: Record<string, unknown> }) => {
+			const token = String(call.arguments?.token);
+			if (call.name === "open_page") {
+				opened.push(token);
+				if (refuses) return { content: [{ type: "text", text: "refused" }], isError: true };
+				return { content: [], structuredContent: { token, base: `http://127.0.0.1:45678/page/${token}/` } };
+			}
+			if (call.name === "close_media") {
+				closed.push(token);
+				return { content: [], structuredContent: {} };
+			}
+			if (call.name === "renew_media") return { content: [], structuredContent: { alive: true } };
+			const offset = Number(call.arguments?.offset ?? 0);
+			const part = BYTES.slice(offset);
+			return { content: [], structuredContent: { base64: Buffer.from(part).toString("base64"), offset, length: part.length, size: BYTES.length, eof: true } };
+		},
+		openLink: async () => ({}),
+	};
+	return { app: host as unknown as App, opened, closed };
+}
+
+describe("a page pane opens the folder it came from", () => {
+	test("it asks for its folder under its own token, mounts with that base, and gives the token back when it goes", async () => {
+		const bases: (string | undefined)[] = [];
+		loadRendererImpl = async () => rendererOf(async (_stage, _bytes, context) => {
+			bases.push(context.pageBase);
+			return mounted();
+		});
+		const host = pageApp();
+		const tab = tabOf("html");
+		const view = await env.mount(pane(tab, host.app));
+		expect(host.opened).toHaveLength(1);
+		expect(bases).toEqual([`http://127.0.0.1:45678/page/${host.opened[0]}/`]);
+		await view.unmount();
+		expect(host.closed).toEqual(host.opened);
+	});
+
+	test("a refused folder still shows the page, without a base", async () => {
+		const bases: (string | undefined)[] = [];
+		loadRendererImpl = async () => rendererOf(async (_stage, _bytes, context) => {
+			bases.push(context.pageBase);
+			return mounted();
+		});
+		const host = pageApp(true);
+		await env.mount(pane(tabOf("html"), host.app));
+		expect(bases).toEqual([undefined]);
+		expect(latest().ready).toBe(true);
+	});
+});

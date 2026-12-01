@@ -56,5 +56,10 @@ export const mediaSourceSchema = z.object({
 	mime: z.string().min(1),
 });
 
+export const pageBaseSchema = z.object({
+	base: z.string().url(),
+	token: mediaTokenSchema,
+});
+
 /** The answer to `renew_media`: whether the server still holds the recording the pane renewed. */
 export const renewedMediaSchema = z.object({ alive: z.boolean() });

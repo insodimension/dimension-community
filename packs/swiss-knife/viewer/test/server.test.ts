@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { z } from "zod";
-import { MAX_CHUNK_BYTES, TAB_META_KEY, fileChunkSchema, mediaSourceSchema, renewedMediaSchema, viewedFileSchema } from "../src/contract";
+import { MAX_CHUNK_BYTES, TAB_META_KEY, fileChunkSchema, mediaSourceSchema, pageBaseSchema, renewedMediaSchema, viewedFileSchema } from "../src/contract";
 import { removeTree } from "../../test/fixtures";
 import { createFence } from "../src/fence";
 import { LEASE_TTL_MS, MAX_LEASES } from "../src/media-server";
@@ -50,7 +50,7 @@ describe("viewer server contract", () => {
 		const meta = (name: string) => toolMeta.parse(tools.find(tool => tool.name === name)?._meta);
 		expect(meta("view_file").ui.resourceUri).toBe("ui://viewer/index.html");
 		expect(meta("view_file").ui.visibility).toBeUndefined();
-		for (const name of ["read_file_chunk", "open_media", "close_media", "renew_media"]) expect(meta(name).ui.visibility).toEqual(["app"]);
+		for (const name of ["read_file_chunk", "open_media", "open_page", "close_media", "renew_media"]) expect(meta(name).ui.visibility).toEqual(["app"]);
 	});
 
 	test("view_file names the real path, the kind and the size, and keys the tab by the real path", async () => {
@@ -88,8 +88,9 @@ describe("viewer server contract", () => {
 	test("secrets, outside paths and traversal are refused with a reason and never leak content", async () => {
 		const refusals = [join(root, ".env"), join(root, "..", "dist", "index.html"), "relative/path.png"];
 		for (const path of refusals) {
-			for (const name of ["view_file", "read_file_chunk", "open_media"]) {
-				const arguments_ = name === "view_file" ? { path } : name === "open_media" ? { path, size: 0, mtimeMs: 0, token: "a".repeat(48) } : { path, offset: 0, length: 10 };
+			for (const name of ["view_file", "read_file_chunk", "open_media", "open_page"]) {
+				const token = "a".repeat(48);
+				const arguments_ = name === "view_file" ? { path } : name === "open_media" ? { path, size: 0, mtimeMs: 0, token } : name === "open_page" ? { path, token } : { path, offset: 0, length: 10 };
 				const result = await client.callTool({ name, arguments: arguments_ });
 				expect(result.isError).toBe(true);
 				const text = JSON.stringify(result.content);
@@ -112,8 +113,24 @@ describe("viewer server contract", () => {
 	test("the View and every asset it names are readable as resources", async () => {
 		const html = await client.readResource({ uri: "ui://viewer/index.html" });
 		expect(html.contents[0]?.mimeType).toBe("text/html;profile=mcp-app");
+		const csp = z.object({ ui: z.object({ csp: z.object({ resourceDomains: z.array(z.string()), baseUriDomains: z.array(z.string()) }) }) }).parse(html.contents[0]?._meta).ui.csp;
+		expect(csp.baseUriDomains).toEqual(csp.resourceDomains);
+		expect(csp.baseUriDomains).toHaveLength(1);
+		expect(csp.baseUriDomains[0]).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
 		const chunk = await client.readResource({ uri: "ui://viewer/assets/chunk.js" });
 		expect(chunk.contents[0]).toMatchObject({ mimeType: "text/javascript", text: "export default 1" });
+	});
+
+	test("open_page hands a page the folder base on the recording origin, and refuses a file that is not a page", async () => {
+		await writeFile(join(root, "board.html"), "<!doctype html><audio src='a.wav'></audio>");
+		const token = randomBytes(24).toString("hex");
+		const opened = await client.callTool({ name: "open_page", arguments: { path: join(root, "board.html"), token } });
+		expect(opened.isError).toBeFalsy();
+		expect(pageBaseSchema.parse(opened.structuredContent).base).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:\\d+/page/${token}/$`));
+		const notPage = await client.callTool({ name: "open_page", arguments: { path: join(root, "pixel.png"), token: randomBytes(24).toString("hex") } });
+		expect(notPage.isError).toBe(true);
+		await client.callTool({ name: "close_media", arguments: { token } });
+		expect(renewedMediaSchema.parse((await client.callTool({ name: "renew_media", arguments: { token } })).structuredContent).alive).toBe(false);
 	});
 
 	test("a pane that vanished without closing is reclaimed once the table is full and its lease went unrenewed, while a renewing pane keeps its recording", async () => {

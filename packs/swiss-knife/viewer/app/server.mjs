@@ -23612,7 +23612,7 @@ var StdioServerTransport = class {
 // src/server.ts
 import { readdir as readdir3, readFile as readFile3 } from "node:fs/promises";
 import { homedir } from "node:os";
-import { extname as extname3, join as join7 } from "node:path";
+import { extname as extname3, join as join8 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // ../../../../node_modules/zod/v3/helpers/util.js
@@ -34264,6 +34264,10 @@ var mediaSourceSchema = external_exports.object({
   token: mediaTokenSchema,
   mime: external_exports.string().min(1)
 });
+var pageBaseSchema = external_exports.object({
+  base: external_exports.string().url(),
+  token: mediaTokenSchema
+});
 var renewedMediaSchema = external_exports.object({ alive: external_exports.boolean() });
 
 // src/chunk.ts
@@ -34731,8 +34735,8 @@ function registerLibraryTools(server2, { library, fence, media }) {
 // src/media-server.ts
 import { randomBytes as randomBytes3 } from "node:crypto";
 import { constants as constants3 } from "node:fs";
-import { open as open4, readFile } from "node:fs/promises";
-import { extname as extname2 } from "node:path";
+import { open as open4, readFile, realpath as realpath2 } from "node:fs/promises";
+import { dirname as dirname4, extname as extname2, join as join5 } from "node:path";
 import { createServer } from "node:http";
 import { pipeline } from "node:stream/promises";
 var MAX_LEASES = 64;
@@ -34745,6 +34749,9 @@ var STREAM_BUFFER_BYTES = 64 * 1024;
 var OPEN_FLAGS2 = constants3.O_RDONLY | (constants3.O_NONBLOCK ?? 0) | (constants3.O_NOFOLLOW ?? 0);
 var SANDBOXED_VIEW_ORIGIN = "null";
 var THUMB_ROUTE = /^\/thumbs\/([a-f0-9]{48})\/([A-Za-z0-9]{8,40})(?:\?.*)?$/;
+var MEDIA_ROUTE = /^\/media\/([a-f0-9]{48})$/;
+var PAGE_ROUTE = /^\/page\/([a-f0-9]{48})\/([^?#]*)(?:\?.*)?$/;
+var SIBLING_SEGMENT = /^[^\\/:\0]+$/;
 function matchesRevision(info, size, mtimeMs) {
   return info.size === size && info.mtimeMs === mtimeMs;
 }
@@ -34755,7 +34762,38 @@ async function admitRecording(fence, path3, size, mtimeMs, meta3) {
   if (!matchesRevision(head, size, mtimeMs)) throw new Error("The file changed. Open it again.");
   const media = sniffMedia(head.bytes, verdict.real);
   if (media === void 0) throw new Error("This file is not a supported recording.");
-  return { path: verdict.real, size, mtimeMs, mime: media.mime, meta: meta3, responses: /* @__PURE__ */ new Set(), lastSeen: 0 };
+  return { kind: "recording", path: verdict.real, size, mtimeMs, mime: media.mime, meta: meta3, responses: /* @__PURE__ */ new Set(), lastSeen: 0 };
+}
+async function admitPage(fence, path3, meta3) {
+  const verdict = await fence.check(path3, meta3);
+  if (!verdict.ok) throw new Error(verdict.reason);
+  const head = await readRange(verdict.real, 0, KIND_HEAD_BYTES);
+  if (detectKind(verdict.real, head.bytes, head.size) !== "html") throw new Error("This file is not a page.");
+  return { kind: "page", path: verdict.real, folder: dirname4(verdict.real), meta: meta3, responses: /* @__PURE__ */ new Set(), lastSeen: 0 };
+}
+function siblingPath(folder, route) {
+  const segments = [];
+  for (const encoded of route.split("/")) {
+    let segment;
+    try {
+      segment = decodeURIComponent(encoded);
+    } catch {
+      return void 0;
+    }
+    if (segment === "." || segment === ".." || !SIBLING_SEGMENT.test(segment)) return void 0;
+    segments.push(segment);
+  }
+  return join5(folder, ...segments);
+}
+async function admitSibling(page, route) {
+  const wanted = siblingPath(page.folder, route);
+  if (wanted === void 0) return void 0;
+  const real = await realpath2(wanted).catch(() => void 0);
+  if (real === void 0 || !insideRoot(real, page.folder, process.platform) || denyReason(real) !== void 0) return void 0;
+  const head = await readRange(real, 0, KIND_HEAD_BYTES).catch(() => void 0);
+  const media = head === void 0 ? void 0 : sniffMedia(head.bytes, real);
+  if (head === void 0 || media === void 0) return void 0;
+  return { kind: "recording", path: real, size: head.size, mtimeMs: head.mtimeMs, mime: media.mime, meta: page.meta, responses: page.responses, lastSeen: 0 };
 }
 var RANGE_SPEC = /^(\d*)-(\d*)$/;
 function parseRangeSpec(header) {
@@ -34864,14 +34902,17 @@ async function startMediaServer(fence, now = Date.now, thumbs) {
       });
       return;
     }
-    const token = /^\/media\/([a-f0-9]{48})$/.exec(req.url ?? "")?.[1];
-    const lease = token === void 0 ? void 0 : leases.get(token);
-    if (lease === void 0) {
+    const url2 = req.url ?? "";
+    const recordingToken = MEDIA_ROUTE.exec(url2)?.[1];
+    const page = recordingToken === void 0 ? PAGE_ROUTE.exec(url2) : null;
+    const held = leases.get(recordingToken ?? page?.[1] ?? "");
+    const open6 = held?.kind === "recording" && recordingToken !== void 0 ? async () => held : held?.kind === "page" && page !== null ? () => admitSibling(held, page[2] ?? "") : void 0;
+    if (held === void 0 || open6 === void 0) {
       res.writeHead(404).end();
       return;
     }
-    lease.lastSeen = now();
-    void serve(req, res, lease).catch(() => {
+    held.lastSeen = now();
+    void serve(req, res, held, open6).catch(() => {
       if (!res.headersSent) res.writeHead(500).end();
       else res.destroy();
     });
@@ -34879,7 +34920,7 @@ async function startMediaServer(fence, now = Date.now, thumbs) {
   server2.requestTimeout = 3e4;
   server2.headersTimeout = 1e4;
   server2.maxConnections = MAX_TRANSFERS + KEEP_ALIVE_HEADROOM;
-  async function serve(req, res, lease) {
+  async function serve(req, res, held, open6) {
     if (req.method !== "GET" && req.method !== "HEAD") {
       res.writeHead(405, { Allow: "GET, HEAD" }).end();
       return;
@@ -34889,16 +34930,17 @@ async function startMediaServer(fence, now = Date.now, thumbs) {
       return;
     }
     active++;
-    lease.responses.add(res);
+    held.responses.add(res);
     try {
-      const verdict = await fence.check(lease.path, lease.meta);
-      if (!verdict.ok || verdict.real !== lease.path) {
+      const verdict = await fence.check(held.path, held.meta);
+      const lease = verdict.ok && verdict.real === held.path ? await open6() : void 0;
+      if (lease === void 0) {
         res.writeHead(404).end();
         return;
       }
       await streamRecording(req, res, lease);
     } finally {
-      lease.responses.delete(res);
+      held.responses.delete(res);
       active--;
     }
   }
@@ -34928,28 +34970,36 @@ async function startMediaServer(fence, now = Date.now, thumbs) {
   if (address === null || typeof address === "string") throw new Error("Media listener did not bind a TCP port");
   host = `127.0.0.1:${address.port}`;
   const origin = `http://${host}`;
+  async function hold(token, admit) {
+    if (closing !== void 0) throw new Error("The recording server is closed.");
+    if (!MEDIA_TOKEN_PATTERN.test(token) || leases.has(token) || pendingAdmissions.has(token)) throw new Error("Invalid recording capability.");
+    if (releasedTokens.has(token)) throw new Error("Recording opening was cancelled.");
+    if (leases.size + pendingAdmissions.size >= MAX_LEASES) {
+      reapExpired();
+      if (leases.size + pendingAdmissions.size >= MAX_LEASES) throw new Error("Close an open recording before opening another.");
+    }
+    const admission = { cancelled: false };
+    pendingAdmissions.set(token, admission);
+    try {
+      const lease = await admit();
+      if (admission.cancelled) throw new Error("Recording opening was cancelled.");
+      lease.lastSeen = now();
+      leases.set(token, lease);
+      return lease;
+    } finally {
+      pendingAdmissions.delete(token);
+    }
+  }
   return {
     origin,
     thumbBase: `${origin}/thumbs/${thumbCapability}`,
     async acquire(path3, size, mtimeMs, meta3, token) {
-      if (closing !== void 0) throw new Error("The recording server is closed.");
-      if (!MEDIA_TOKEN_PATTERN.test(token) || leases.has(token) || pendingAdmissions.has(token)) throw new Error("Invalid recording capability.");
-      if (releasedTokens.has(token)) throw new Error("Recording opening was cancelled.");
-      if (leases.size + pendingAdmissions.size >= MAX_LEASES) {
-        reapExpired();
-        if (leases.size + pendingAdmissions.size >= MAX_LEASES) throw new Error("Close an open recording before opening another.");
-      }
-      const admission = { cancelled: false };
-      pendingAdmissions.set(token, admission);
-      try {
-        const lease = await admitRecording(fence, path3, size, mtimeMs, meta3);
-        if (admission.cancelled) throw new Error("Recording opening was cancelled.");
-        lease.lastSeen = now();
-        leases.set(token, lease);
-        return { url: `${origin}/media/${token}`, token, mime: lease.mime };
-      } finally {
-        pendingAdmissions.delete(token);
-      }
+      const lease = await hold(token, () => admitRecording(fence, path3, size, mtimeMs, meta3));
+      return { url: `${origin}/media/${token}`, token, mime: lease.mime };
+    },
+    async acquirePage(path3, meta3, token) {
+      await hold(token, () => admitPage(fence, path3, meta3));
+      return { base: `${origin}/page/${token}/`, token };
     },
     release,
     renew(token) {
@@ -35159,7 +35209,7 @@ var HostClient = class {
 };
 
 // src/share/hosts.ts
-import { join as join5 } from "node:path";
+import { join as join6 } from "node:path";
 
 // src/share/fs-json.ts
 var StoredFileError = class extends Error {
@@ -35268,7 +35318,7 @@ var HostStore = class {
   path;
   #queue = Promise.resolve();
   constructor(home) {
-    this.path = join5(home, "artifacts", "hosts.json");
+    this.path = join6(home, "artifacts", "hosts.json");
   }
   async read() {
     return await readJsonFile(this.path, hostsFileSchema, { holdsSecret: true }) ?? { hosts: [] };
@@ -36635,7 +36685,7 @@ var P2pRuntime = class {
 
 // src/share/p2p-store.ts
 import { readdir as readdir2 } from "node:fs/promises";
-import { join as join6 } from "node:path";
+import { join as join7 } from "node:path";
 var STATE_ID_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
 var shareStateSchema = external_exports.object({
   version: external_exports.number().int().positive(),
@@ -36655,12 +36705,12 @@ var P2pStore = class {
   #dir;
   #tunnelPath;
   constructor(home) {
-    this.#dir = join6(home, "artifacts", "p2p");
-    this.#tunnelPath = join6(home, "artifacts", "tunnel.json");
+    this.#dir = join7(home, "artifacts", "p2p");
+    this.#tunnelPath = join7(home, "artifacts", "tunnel.json");
   }
   #sharePath(id2) {
     if (!STATE_ID_PATTERN.test(id2)) throw new StoredFileError("a share id contains characters that cannot name a file");
-    return join6(this.#dir, `${id2}.json`);
+    return join7(this.#dir, `${id2}.json`);
   }
   async readShare(id2) {
     try {
@@ -37468,7 +37518,7 @@ async function createViewerServer(options2 = {}) {
     }
   }
   try {
-    const html = await readFile3(join7(viewDir, "index.html"), "utf8");
+    const html = await readFile3(join8(viewDir, "index.html"), "utf8");
     media = await startMediaServer(fence, Date.now, library);
     share = library === void 0 ? void 0 : startShareRuntime({ library, fence, home });
     server2.server.onclose = () => {
@@ -37483,7 +37533,7 @@ async function createViewerServer(options2 = {}) {
   return server2;
 }
 async function registerViewer(server2, { fence, html, viewDir, media, library }) {
-  const metadata = { ui: { prefersBorder: false, permissions: { clipboardWrite: {} }, csp: { resourceDomains: [media.origin] } } };
+  const metadata = { ui: { prefersBorder: false, permissions: { clipboardWrite: {} }, csp: { resourceDomains: [media.origin], baseUriDomains: [media.origin] } } };
   N3(server2, "Viewer", VIEWER_VIEW_URI, { _meta: metadata }, async () => ({
     contents: [{ uri: VIEWER_VIEW_URI, mimeType: p, text: html, _meta: metadata }]
   }));
@@ -37491,7 +37541,7 @@ async function registerViewer(server2, { fence, html, viewDir, media, library })
     if (!entry.isFile() || entry.name === "index.html") continue;
     const mimeType = MIME[extname3(entry.name)];
     if (mimeType === void 0) throw new Error(`Unsupported viewer View asset: ${entry.name}`);
-    const path3 = join7(entry.parentPath, entry.name);
+    const path3 = join8(entry.parentPath, entry.name);
     const relative2 = path3.slice(viewDir.replace(/[\\/]$/, "").length + 1).replaceAll("\\", "/");
     const uri = `ui://viewer/${relative2}`;
     server2.registerResource(relative2, uri, { mimeType }, async () => {
@@ -37553,6 +37603,18 @@ async function registerViewer(server2, { fence, html, viewDir, media, library })
     try {
       const source = await media.acquire(path3, size, mtimeMs, extra._meta, token);
       return { content: [{ type: "text", text: "Recording ready for range playback." }], structuredContent: { ...source } };
+    } catch (error51) {
+      return failure(describeError(error51));
+    }
+  });
+  K3(server2, "open_page", {
+    inputSchema: { path: external_exports.string().min(1).max(4096), token: mediaTokenSchema },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    _meta: APP_ONLY
+  }, async ({ path: path3, token }, extra) => {
+    try {
+      const page = await media.acquirePage(path3, extra._meta, token);
+      return { content: [{ type: "text", text: "Page ready to play the recordings in its folder." }], structuredContent: { ...page } };
     } catch (error51) {
       return failure(describeError(error51));
     }

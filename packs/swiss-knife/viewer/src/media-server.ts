@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { open, readFile } from "node:fs/promises";
-import { extname } from "node:path";
+import { open, readFile, realpath } from "node:fs/promises";
+import { dirname, extname, join } from "node:path";
 import { createServer } from "node:http";
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
@@ -9,8 +9,8 @@ import { THUMB_CONTENT_TYPES } from "../../src/library/thumbs";
 import type { Library } from "../../src/library/types";
 import { readRange } from "./chunk";
 import { MEDIA_TOKEN_PATTERN } from "./contract";
-import type { Fence } from "./fence";
-import { KIND_HEAD_BYTES, sniffMedia } from "./kind";
+import { denyReason, type Fence, insideRoot } from "./fence";
+import { detectKind, KIND_HEAD_BYTES, sniffMedia } from "./kind";
 
 export const MAX_LEASES = 64;
 /** How long a lease may go without a sign of life (a request for it, or its pane renewing it) before a full table may reclaim it. The pane renews every 30 s, so this tolerates a throttled background frame. */
@@ -23,15 +23,20 @@ const STREAM_BUFFER_BYTES = 64 * 1024;
 const OPEN_FLAGS = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0);
 const SANDBOXED_VIEW_ORIGIN = "null";
 const THUMB_ROUTE = /^\/thumbs\/([a-f0-9]{48})\/([A-Za-z0-9]{8,40})(?:\?.*)?$/;
+const MEDIA_ROUTE = /^\/media\/([a-f0-9]{48})$/;
+const PAGE_ROUTE = /^\/page\/([a-f0-9]{48})\/([^?#]*)(?:\?.*)?$/;
+const SIBLING_SEGMENT = /^[^\\/:\0]+$/;
 
-type Lease = { path: string; size: number; mtimeMs: number; mime: string; meta: unknown; responses: Set<ServerResponse>; lastSeen: number };
+type Held = { path: string; meta: unknown; responses: Set<ServerResponse>; lastSeen: number };
+type Lease = Held & { kind: "recording"; size: number; mtimeMs: number; mime: string };
+type PageLease = Held & { kind: "page"; folder: string };
 
 export interface MediaServer {
 	readonly origin: string;
 	readonly thumbBase: string;
 	acquire(path: string, size: number, mtimeMs: number, meta: unknown, token: string): Promise<{ url: string; token: string; mime: string }>;
+	acquirePage(path: string, meta: unknown, token: string): Promise<{ base: string; token: string }>;
 	release(token: string): void;
-	/** A pane saying it still holds `token`. False when the server no longer holds it, so the pane must open the recording again. */
 	renew(token: string): boolean;
 	close(): Promise<void>;
 }
@@ -47,7 +52,41 @@ async function admitRecording(fence: Fence, path: string, size: number, mtimeMs:
 	if (!matchesRevision(head, size, mtimeMs)) throw new Error("The file changed. Open it again.");
 	const media = sniffMedia(head.bytes, verdict.real);
 	if (media === undefined) throw new Error("This file is not a supported recording.");
-	return { path: verdict.real, size, mtimeMs, mime: media.mime, meta, responses: new Set(), lastSeen: 0 };
+	return { kind: "recording", path: verdict.real, size, mtimeMs, mime: media.mime, meta, responses: new Set(), lastSeen: 0 };
+}
+
+async function admitPage(fence: Fence, path: string, meta: unknown): Promise<PageLease> {
+	const verdict = await fence.check(path, meta);
+	if (!verdict.ok) throw new Error(verdict.reason);
+	const head = await readRange(verdict.real, 0, KIND_HEAD_BYTES);
+	if (detectKind(verdict.real, head.bytes, head.size) !== "html") throw new Error("This file is not a page.");
+	return { kind: "page", path: verdict.real, folder: dirname(verdict.real), meta, responses: new Set(), lastSeen: 0 };
+}
+
+export function siblingPath(folder: string, route: string): string | undefined {
+	const segments: string[] = [];
+	for (const encoded of route.split("/")) {
+		let segment: string;
+		try {
+			segment = decodeURIComponent(encoded);
+		} catch {
+			return undefined;
+		}
+		if (segment === "." || segment === ".." || !SIBLING_SEGMENT.test(segment)) return undefined;
+		segments.push(segment);
+	}
+	return join(folder, ...segments);
+}
+
+async function admitSibling(page: PageLease, route: string): Promise<Lease | undefined> {
+	const wanted = siblingPath(page.folder, route);
+	if (wanted === undefined) return undefined;
+	const real = await realpath(wanted).catch(() => undefined);
+	if (real === undefined || !insideRoot(real, page.folder, process.platform) || denyReason(real) !== undefined) return undefined;
+	const head = await readRange(real, 0, KIND_HEAD_BYTES).catch(() => undefined);
+	const media = head === undefined ? undefined : sniffMedia(head.bytes, real);
+	if (head === undefined || media === undefined) return undefined;
+	return { kind: "recording", path: real, size: head.size, mtimeMs: head.mtimeMs, mime: media.mime, meta: page.meta, responses: page.responses, lastSeen: 0 };
 }
 
 type ByteWindow = { start: number; end: number };
@@ -129,7 +168,7 @@ async function streamRecording(req: IncomingMessage, res: ServerResponse, lease:
 
 export async function startMediaServer(fence: Fence, now: () => number = Date.now, thumbs?: Pick<Library, "thumbPath">): Promise<MediaServer> {
 	const thumbCapability = randomBytes(24).toString("hex");
-	const leases = new Map<string, Lease>();
+	const leases = new Map<string, Lease | PageLease>();
 
 	async function serveThumb(req: IncomingMessage, res: ServerResponse, capability: string, id: string): Promise<void> {
 		if (req.method !== "GET" && req.method !== "HEAD") {
@@ -171,14 +210,22 @@ export async function startMediaServer(fence: Fence, now: () => number = Date.no
 			});
 			return;
 		}
-		const token = /^\/media\/([a-f0-9]{48})$/.exec(req.url ?? "")?.[1];
-		const lease = token === undefined ? undefined : leases.get(token);
-		if (lease === undefined) {
+		const url = req.url ?? "";
+		const recordingToken = MEDIA_ROUTE.exec(url)?.[1];
+		const page = recordingToken === undefined ? PAGE_ROUTE.exec(url) : null;
+		const held = leases.get(recordingToken ?? page?.[1] ?? "");
+		const open =
+			held?.kind === "recording" && recordingToken !== undefined
+				? async () => held
+				: held?.kind === "page" && page !== null
+					? () => admitSibling(held, page[2] ?? "")
+					: undefined;
+		if (held === undefined || open === undefined) {
 			res.writeHead(404).end();
 			return;
 		}
-		lease.lastSeen = now();
-		void serve(req, res, lease).catch(() => {
+		held.lastSeen = now();
+		void serve(req, res, held, open).catch(() => {
 			if (!res.headersSent) res.writeHead(500).end();
 			else res.destroy();
 		});
@@ -187,7 +234,7 @@ export async function startMediaServer(fence: Fence, now: () => number = Date.no
 	server.headersTimeout = 10_000;
 	server.maxConnections = MAX_TRANSFERS + KEEP_ALIVE_HEADROOM;
 
-	async function serve(req: IncomingMessage, res: ServerResponse, lease: Lease): Promise<void> {
+	async function serve(req: IncomingMessage, res: ServerResponse, held: Lease | PageLease, open: () => Promise<Lease | undefined>): Promise<void> {
 		if (req.method !== "GET" && req.method !== "HEAD") {
 			res.writeHead(405, { Allow: "GET, HEAD" }).end();
 			return;
@@ -197,16 +244,17 @@ export async function startMediaServer(fence: Fence, now: () => number = Date.no
 			return;
 		}
 		active++;
-		lease.responses.add(res);
+		held.responses.add(res);
 		try {
-			const verdict = await fence.check(lease.path, lease.meta);
-			if (!verdict.ok || verdict.real !== lease.path) {
+			const verdict = await fence.check(held.path, held.meta);
+			const lease = verdict.ok && verdict.real === held.path ? await open() : undefined;
+			if (lease === undefined) {
 				res.writeHead(404).end();
 				return;
 			}
 			await streamRecording(req, res, lease);
 		} finally {
-			lease.responses.delete(res);
+			held.responses.delete(res);
 			active--;
 		}
 	}
@@ -223,11 +271,6 @@ export async function startMediaServer(fence: Fence, now: () => number = Date.no
 		}
 	}
 
-	// A lease is freed by its pane saying so, but a pane can vanish without running any code (its session switched away,
-	// its column collapsed, a reload, a crash), and nothing here would ever learn it. So a lease is only held on proof of
-	// life: a request for it or its pane renewing it. When the table is full, a lease that has
-	// shown none for LEASE_TTL_MS and is not being streamed is reclaimed. A live pane is never reclaimed: a table of 64
-	// live recordings refuses, and the refusal is then true.
 	function reapExpired(): void {
 		const cutoff = now() - LEASE_TTL_MS;
 		for (const [token, lease] of [...leases]) if (lease.responses.size === 0 && lease.lastSeen < cutoff) release(token);
@@ -244,28 +287,36 @@ export async function startMediaServer(fence: Fence, now: () => number = Date.no
 	if (address === null || typeof address === "string") throw new Error("Media listener did not bind a TCP port");
 	host = `127.0.0.1:${address.port}`;
 	const origin = `http://${host}`;
+	async function hold<T extends Lease | PageLease>(token: string, admit: () => Promise<T>): Promise<T> {
+		if (closing !== undefined) throw new Error("The recording server is closed.");
+		if (!MEDIA_TOKEN_PATTERN.test(token) || leases.has(token) || pendingAdmissions.has(token)) throw new Error("Invalid recording capability.");
+		if (releasedTokens.has(token)) throw new Error("Recording opening was cancelled.");
+		if (leases.size + pendingAdmissions.size >= MAX_LEASES) {
+			reapExpired();
+			if (leases.size + pendingAdmissions.size >= MAX_LEASES) throw new Error("Close an open recording before opening another.");
+		}
+		const admission = { cancelled: false };
+		pendingAdmissions.set(token, admission);
+		try {
+			const lease = await admit();
+			if (admission.cancelled) throw new Error("Recording opening was cancelled.");
+			lease.lastSeen = now();
+			leases.set(token, lease);
+			return lease;
+		} finally {
+			pendingAdmissions.delete(token);
+		}
+	}
 	return {
 		origin,
 		thumbBase: `${origin}/thumbs/${thumbCapability}`,
 		async acquire(path: string, size: number, mtimeMs: number, meta: unknown, token: string) {
-			if (closing !== undefined) throw new Error("The recording server is closed.");
-			if (!MEDIA_TOKEN_PATTERN.test(token) || leases.has(token) || pendingAdmissions.has(token)) throw new Error("Invalid recording capability.");
-			if (releasedTokens.has(token)) throw new Error("Recording opening was cancelled.");
-			if (leases.size + pendingAdmissions.size >= MAX_LEASES) {
-				reapExpired();
-				if (leases.size + pendingAdmissions.size >= MAX_LEASES) throw new Error("Close an open recording before opening another.");
-			}
-			const admission = { cancelled: false };
-			pendingAdmissions.set(token, admission);
-			try {
-				const lease = await admitRecording(fence, path, size, mtimeMs, meta);
-				if (admission.cancelled) throw new Error("Recording opening was cancelled.");
-				lease.lastSeen = now();
-				leases.set(token, lease);
-				return { url: `${origin}/media/${token}`, token, mime: lease.mime };
-			} finally {
-				pendingAdmissions.delete(token);
-			}
+			const lease = await hold(token, () => admitRecording(fence, path, size, mtimeMs, meta));
+			return { url: `${origin}/media/${token}`, token, mime: lease.mime };
+		},
+		async acquirePage(path: string, meta: unknown, token: string) {
+			await hold(token, () => admitPage(fence, path, meta));
+			return { base: `${origin}/page/${token}/`, token };
 		},
 		release,
 		renew(token: string) {

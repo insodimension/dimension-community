@@ -13,6 +13,7 @@ folder is the deep reference. The View is `app/view` (built to `app/dist`); the 
 | `view_file { path, filename?, annotate? }` | the host on a click (the plugin declares no `modelSpaces`, so no agent is offered it) | Resolves `path` through the fence and mounts the View on it. `annotate: true` picks the annotation tool up as the file opens (the drawing tool last held on a picture or a video frame, Box if none; Pick on a page) and is ignored for a kind with nothing to annotate. The tools themselves are there either way: an annotatable kind shows its bar from the pane's first frame. |
 | `read_file_chunk { path, offset, length }` | the View only (`visibility: ["app"]`) | Streams a file's bytes to the View, at most 4 MiB a call. |
 | `open_media { path, size, mtimeMs, token }` | the View only (`visibility: ["app"]`) | Admits a recording for HTTP range playback through a fenced loopback capability. The View generates the 192-bit token before opening, so it can cancel pending admission. |
+| `open_page { path, token }` | the View only (`visibility: ["app"]`) | Admits an HTML page the fence lets the View open and answers `{ base, token }`: `base` is `<recording origin>/page/<token>/`, the page's own folder on the same loopback listener as `open_media`. The pane hands it to `createPageFrame` as the page's `<base>`, so `<audio src="clips/a.wav">` resolves beside the page. The route serves only a RECORDING (sniffed by its bytes, as `open_media` does) whose real path sits inside the page's real folder; `..`, `.`, empty segments, `\`, `:`, NUL, encoded separators, absolute paths, a link that leads out and a secret's name are all a 404. `close_media` and `renew_media` release and renew it like a recording; a page whose folder is refused still shows, without the recordings. |
 | `close_media { token }` | the View only (`visibility: ["app"]`) | Revokes the capability, cancels pending admission and stops active streams. A token released before its open arrives is remembered and refused. Outer View teardown awaits revocation before acknowledging the host. |
 | `renew_media { token }` | the View only (`visibility: ["app"]`) | The pane saying it still holds `token`; answers `{ alive }`. A lease is held on proof of life: a request for it or this call. A pane that is gone (its session switched away, its column collapsed, a reload) stops calling, so a full table can reclaim the lease after five minutes of silence. `alive: false` means the server no longer holds it and the pane opens the recording again. |
 | `open_library { workspace?, query? }` | the host (the dock's Library launcher, `launch.tool` in `plugin.json`); no agent is offered it | The only library tool that carries the View (`_meta.ui.resourceUri`). Answers `structuredContent { mode: "library", workspace?, query? }` and the tab key `library` (`_meta["ai.insodimension/tab"]`), so the View pins its Library tab. |
@@ -116,6 +117,11 @@ script that withholds WebRTC, removes any nested browsing context the page makes
 MutationObserver for elements, a tripwire that blanks the page if one ever exists) and answers the View's request for
 a still of the page. **Stop scripts** swaps the frame to `sandbox=""` with the page's exact bytes; **Run scripts**
 swaps it back. Both reload the page.
+
+A running page gets a `<base>` at its folder on the recording origin (`open_page`), and its policy admits that one
+origin for `media-src` and `base-uri` and nothing else: a recording beside the page plays, an image or a script beside
+it does not load. The View declares the recording origin in `baseUriDomains` as well as `resourceDomains`, because a
+`srcdoc` frame inherits the View's own policy and the View's `base-uri` would otherwise refuse the page's base.
 
 Pick starts **down** on every page, because a live page's own clicks matter. Pressing Pick (or the card's Annotate)
 asks the running page for a still of itself (`readPage`: the live DOM with form state, canvases as images, open and
@@ -333,7 +339,8 @@ the host can attest to it. The pack declares `grants: ["files:read"]`, and then:
   stamp, so a View or a model cannot forge one;
 * the fence reads it as **exactly those files**: the requested path, resolved to its real
   path, must equal a lent real path. Never a folder and everything under it, never a
-  sibling, never a parent, and only a regular file;
+  sibling, never a parent, and only a regular file (the page route below serves a page's
+  recordings on its own, outside the fence's answer);
 * the deny rules (`.env`, private keys, credential stores, the Locker, the engine's agent
   state, UNC and device paths) run first and still refuse a lent path: a click cannot
   open a secret;
@@ -342,6 +349,10 @@ the host can attest to it. The pack declares `grants: ["files:read"]`, and then:
   is no grant at all, and no grant leaves the roots exactly as they were.
 * every HTTP request rechecks the fence with the host-owned grant retained at admission, verifies
   the recording's size and modification time, and opens only a regular file. A changed recording must be reopened.
+* a page lends its folder's RECORDINGS and nothing else. `open_page` admits the page through the fence like any
+  other file; every request on its route rechecks the page through the fence, then admits a file only when its real
+  path sits under the page's real folder, the deny rules do not refuse it, and its bytes are a recording. No other kind
+  of file under the folder is served, and nothing outside it.
 
 A server that does not declare `files:read` is never stamped, so the viewer stays
 deny-by-default for everything a human did not click.

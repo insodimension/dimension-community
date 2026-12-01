@@ -2,7 +2,7 @@ import { createPageFrame } from "@dimension/mcp-app-kit/annotate";
 import type { MountContext, Mounted, Renderer } from "./types";
 
 async function mount(el: HTMLElement, bytes: Uint8Array, ctx: MountContext): Promise<Mounted> {
-	const frame = createPageFrame(new TextDecoder("utf-8").decode(bytes));
+	const frame = createPageFrame(new TextDecoder("utf-8").decode(bytes), ctx.pageBase === undefined ? {} : { base: ctx.pageBase });
 	frame.className = "vw-html";
 	frame.dataset.slot = "viewer-html-frame";
 	frame.title = ctx.filename;

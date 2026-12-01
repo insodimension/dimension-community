@@ -96,7 +96,7 @@ interface ViewerParts {
 }
 
 async function registerViewer(server: McpServer, { fence, html, viewDir, media, library }: ViewerParts): Promise<void> {
-	const metadata = { ui: { prefersBorder: false, permissions: { clipboardWrite: {} }, csp: { resourceDomains: [media.origin] } } };
+	const metadata = { ui: { prefersBorder: false, permissions: { clipboardWrite: {} }, csp: { resourceDomains: [media.origin], baseUriDomains: [media.origin] } } };
 	registerAppResource(server, "Viewer", VIEWER_VIEW_URI, { _meta: metadata }, async () => ({
 		contents: [{ uri: VIEWER_VIEW_URI, mimeType: RESOURCE_MIME_TYPE, text: html, _meta: metadata }],
 	}));
@@ -172,6 +172,18 @@ async function registerViewer(server: McpServer, { fence, html, viewDir, media, 
 		try {
 			const source = await media.acquire(path, size, mtimeMs, extra._meta, token);
 			return { content: [{ type: "text", text: "Recording ready for range playback." }], structuredContent: { ...source } };
+		} catch (error) {
+			return failure(describeError(error));
+		}
+	});
+	registerAppTool(server, "open_page", {
+		inputSchema: { path: z.string().min(1).max(4096), token: mediaTokenSchema },
+		annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+		_meta: APP_ONLY,
+	}, async ({ path, token }, extra) => {
+		try {
+			const page = await media.acquirePage(path, extra._meta, token);
+			return { content: [{ type: "text", text: "Page ready to play the recordings in its folder." }], structuredContent: { ...page } };
 		} catch (error) {
 			return failure(describeError(error));
 		}
