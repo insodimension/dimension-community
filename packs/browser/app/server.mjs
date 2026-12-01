@@ -14705,6 +14705,7 @@ var MAX_TIMER_MS2 = 2147483647;
 var GRACEFUL_CLOSE_MS = 2e4;
 var CLOSE_RETRY_MS = 3e4;
 var MAX_RELEASED = 64;
+var MAX_ISSUED_IDS = 4096;
 var VIEW_GONE_MS = 30 * 6e4;
 var MAX_FRAMES_RETAINED = 8;
 var MAX_CONTINUATION_HOPS = 16;
@@ -14990,6 +14991,7 @@ var BrowserRuntime = class {
       if (released) fail("browser_closed", "The browser closed during initialization.");
       const browserId = randomBytes10(24).toString("base64url");
       this.issuedIds.add(browserId.toLowerCase());
+      if (this.issuedIds.size > MAX_ISSUED_IDS) this.issuedIds.delete(this.issuedIds.values().next().value);
       entry = {
         browserId,
         profile: profile2,

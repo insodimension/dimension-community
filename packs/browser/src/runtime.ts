@@ -150,6 +150,7 @@ const GRACEFUL_CLOSE_MS = 20_000;
 const CLOSE_RETRY_MS = 30_000;
 /** Ids of browsers the runtime closed on its own that are remembered, so their chats are told why; the oldest are forgotten first. */
 const MAX_RELEASED = 64;
+const MAX_ISSUED_IDS = 4_096;
 /**
  * The fallback for a View that is truly gone without having handed the wheel back (the app was killed, the window closed before its
  * hand-back arrived): the person took a browser over and no View has been joined to its stream for this long, so the wheel goes back to
@@ -662,6 +663,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			if (released) fail("browser_closed", "The browser closed during initialization.");
 			const browserId = randomBytes(24).toString("base64url");
 			this.issuedIds.add(browserId.toLowerCase());
+			if (this.issuedIds.size > MAX_ISSUED_IDS) this.issuedIds.delete(this.issuedIds.values().next().value as string);
 			entry = {
 				browserId,
 				profile, engine, viewport: initial.viewport, driver, seats: new Map(), continued: new Map(), watching: new Map(), wheelSeat: undefined,
