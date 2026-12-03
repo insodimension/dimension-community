@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from .subproc import NO_WINDOW
+
 
 def read_secret_env(name: str, default: str | None = None) -> str | None:
     """Read a possibly-secret environment variable by name.
@@ -420,7 +422,7 @@ def _load_keychain(keys: list[str], aliases: dict[str, list[dict[str, str]]] | N
                  "-a", account,
                  "-s", service,
                  "-w"],
-                capture_output=True, text=True, timeout=5,
+                capture_output=True, text=True, timeout=5, creationflags=NO_WINDOW,
             )
         except (subprocess.TimeoutExpired, OSError):
             return ""
@@ -466,7 +468,7 @@ def _load_pass(keys: list[str], prefix: str) -> dict[str, str]:
             result = subprocess.run(
                 [pass_bin, "show", f"{prefix}{key}"],
                 capture_output=True, text=True, timeout=5,
-                encoding="utf-8", errors="replace",
+                encoding="utf-8", errors="replace", creationflags=NO_WINDOW,
             )
         except (subprocess.TimeoutExpired, OSError):
             # A timeout (GPG/pinentry hanging) or exec failure isn't a per-key
@@ -936,7 +938,7 @@ def _mac_model() -> str:
     try:
         out = subprocess.run(
             ["sysctl", "-n", "hw.model"],
-            capture_output=True, text=True, timeout=3,
+            capture_output=True, text=True, timeout=3, creationflags=NO_WINDOW,
         )
     except (OSError, subprocess.SubprocessError):
         return ""

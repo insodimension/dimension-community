@@ -76,6 +76,7 @@ function gitSignals(cwd) {
         cwd,
         encoding: 'utf-8',
         stdio: ['ignore', 'pipe', 'ignore'],
+        windowsHide: true,
       });
       return trim ? out.trim() : out;
     } catch {

@@ -30,6 +30,7 @@ import sys
 from pathlib import Path
 
 import proc
+from proc import HIDDEN
 import safety
 import ytdlp
 from urllib.parse import urlparse
@@ -406,7 +407,7 @@ def dedup(frames: list[dict]) -> tuple[list[dict], int]:
          "-safe", "0", "-i", str(concat), "-vf",
          f"scale={DEDUP_THUMB}:{DEDUP_THUMB},format=rgb24",
          *passthrough_flag(), "-f", "rawvideo", "-"],
-        capture_output=True,
+        capture_output=True, creationflags=HIDDEN,
     )
     concat.unlink(missing_ok=True)
 

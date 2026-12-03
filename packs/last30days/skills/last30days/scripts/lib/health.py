@@ -115,6 +115,7 @@ def probe_command(
             capture_output=True,
             text=True,
             timeout=timeout,
+            creationflags=subproc.NO_WINDOW,
         )
     except (FileNotFoundError, OSError) as exc:
         return SourceHealth(name=name, state=BROKEN, reason=f"{name} present but won't execute: {exc}")

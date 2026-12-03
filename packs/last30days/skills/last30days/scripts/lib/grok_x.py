@@ -51,6 +51,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import grok_audit, log, usage
 from .dates import x_date_filters
 from .relevance import token_overlap_relevance as _compute_relevance
+from .subproc import NO_WINDOW
 # One copy of the snowflake, handle-grammar, and generated-sequence helpers
 # lives in x_api; grok_x keeps its private names for its callers and
 # tests. Model-reported handles are interpolated into post URLs and into the
@@ -881,6 +882,7 @@ def _check_cli_version(binary: str, workdir: str, timeout: float) -> Tuple[Optio
             timeout=min(timeout, 5),
             cwd=workdir,
             env=_subprocess_env(os.path.join(workdir, "home")),
+            creationflags=NO_WINDOW,
         )
     except subprocess.TimeoutExpired:
         return "grok CLI version check timed out", ""
@@ -967,6 +969,7 @@ def _invoke(prompt: str, timeout: int) -> Dict[str, Any]:
                 timeout=remaining,
                 cwd=workdir,
                 env=_subprocess_env(child_home),
+                creationflags=NO_WINDOW,
             )
     except FileNotFoundError:
         return {"error": "grok CLI not found on PATH"}

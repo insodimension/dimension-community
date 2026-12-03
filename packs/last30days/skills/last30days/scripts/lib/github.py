@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional
 from . import dates, env, http, log, schema
 from .query import extract_core_subject
 from .relevance import token_overlap_relevance
+from .subproc import NO_WINDOW
 
 SEARCH_URL = "https://api.github.com/search/issues"
 
@@ -57,7 +58,7 @@ def _resolve_token(token: Optional[str] = None) -> Optional[str]:
     try:
         result = subprocess.run(
             ["gh", "auth", "token"],
-            capture_output=True, text=True, timeout=5,
+            capture_output=True, text=True, timeout=5, creationflags=NO_WINDOW,
         )
         if result.returncode == 0 and result.stdout.strip():
             return result.stdout.strip()

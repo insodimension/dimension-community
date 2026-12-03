@@ -20,6 +20,7 @@ from shutil import which
 from typing import Any, Iterable
 
 from . import entity_extract, log, relevance, schema
+from .subproc import NO_WINDOW
 
 SOURCE = "corpus"
 SUPPORTED_SUFFIXES = {".md", ".txt", ".pdf"}
@@ -294,6 +295,7 @@ def _extract_text(path: Path, *, pdftotext: str | None) -> str:
             check=True,
             text=True,
             timeout=20,
+            creationflags=NO_WINDOW,
         )
         return completed.stdout[:MAX_TEXT_CHARS]
     with path.open("r", encoding="utf-8", errors="replace") as handle:

@@ -17,7 +17,12 @@
  *      lives at `<pluginRoot>/skills/impeccable/`, so every occurrence becomes
  *      the house `<SKILL_DIR>/…` convention and SKILL.md gains a one-line
  *      path note after its frontmatter.
- *   5. Record provenance in `upstream.json` and bump the plugin patch version
+ *   5. Windowless patch (scripts): upstream spawns its helper processes
+ *      without `windowsHide`, which opens a visible terminal on Windows when
+ *      the host has no console (dimension#2400). `windowless-port.ts` states
+ *      each fix; a patch that no longer applies aborts the sync BEFORE the
+ *      skill tree is replaced.
+ *   6. Record provenance in `upstream.json` and bump the plugin patch version
  *      (bundled plugins only re-provision on a version change).
  */
 
@@ -26,6 +31,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join } from "node:path";
 import { inflateRawSync } from "node:zlib";
 import { conformSkillFrontmatter } from "./frontmatter";
+import { portWindowless, WINDOWLESS_PATCHES } from "./windowless-port";
 
 const REPO = "pbakaus/impeccable";
 const ASSET_NAME = "universal.zip";
@@ -145,6 +151,13 @@ const entries = readZipEntries(zip);
 const skillEntries = [...entries.entries()].filter(([name]) => name.startsWith(PROVIDER_PREFIX));
 if (skillEntries.length === 0) throw new Error(`no ${PROVIDER_PREFIX} entries in ${ASSET_NAME}`);
 
+const windowlessScripts = new Map<string, string>();
+for (const file of new Set(WINDOWLESS_PATCHES.map(patch => patch.file))) {
+	const upstream = entries.get(`${PROVIDER_PREFIX}${file}`);
+	if (!upstream) throw new Error(`upstream no longer ships ${file}, which scripts/windowless-port.ts patches`);
+	windowlessScripts.set(file, portWindowless(file, upstream.toString("utf8")));
+}
+
 rmSync(SKILL_DEST, { recursive: true, force: true });
 let ported = 0;
 for (const [name, data] of skillEntries) {
@@ -157,7 +170,8 @@ for (const [name, data] of skillEntries) {
 		if (after !== before) ported++;
 		writeFileSync(target, after);
 	} else {
-		writeFileSync(target, data);
+		const patched = windowlessScripts.get(relative);
+		writeFileSync(target, patched ?? data);
 	}
 }
 
@@ -188,5 +202,5 @@ for (const file of ["package.json", "plugin.json"]) {
 }
 
 console.log(
-	`impeccable: ${skillEntries.length} files at ${release.tag_name} (sha256 ${sha256.slice(0, 12)}…), ${ported} markdown files path-ported, plugin version -> ${version}`,
+	`impeccable: ${skillEntries.length} files at ${release.tag_name} (sha256 ${sha256.slice(0, 12)}…), ${ported} markdown files path-ported, ${windowlessScripts.size} scripts windowless-patched, plugin version -> ${version}`,
 );

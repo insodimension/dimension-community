@@ -12,6 +12,8 @@ import sys
 import time
 from pathlib import Path
 
+from lib.subproc import NO_WINDOW
+
 
 SKILL_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -48,6 +50,7 @@ def run_command(cmd: list[str], *, env: dict[str, str] | None = None, timeout: i
         capture_output=True,
         timeout=timeout,
         check=True,
+        creationflags=NO_WINDOW,
     )
 
 
@@ -73,6 +76,7 @@ def verify_unit() -> dict[str, str]:
                 text=True,
                 capture_output=True,
                 check=True,
+                creationflags=NO_WINDOW,
             ).stdout.split(),
         ],
         timeout=600,

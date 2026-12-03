@@ -44,6 +44,7 @@ function isGitIgnored(absPath, cwd) {
     execSync(`git check-ignore --quiet ${JSON.stringify(absPath)}`, {
       cwd,
       stdio: 'ignore',
+      windowsHide: true,
     });
     return true; // exit 0 = ignored
   } catch (err) {

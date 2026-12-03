@@ -8,14 +8,18 @@ the first non-ASCII video title.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
+
+HIDDEN = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
 
 def spawn(cmd: list[str], **kw) -> subprocess.CompletedProcess:
     """Run `cmd`, capturing UTF-8 text. An unlaunchable binary raises OSError."""
     return subprocess.run(
-        cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", **kw
+        cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+        creationflags=kw.pop("creationflags", HIDDEN), **kw
     )
 
 

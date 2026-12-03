@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from lib import env as envlib
 from lib import schema
 from lib.providers import GEMINI_FLASH_LITE
+from lib.subproc import NO_WINDOW
 
 
 SKILL_ROOT = Path(__file__).resolve().parents[1]
@@ -348,6 +349,7 @@ def run_last30days(repo_dir: Path, topic: str, *, search: str, timeout_seconds: 
         text=True,
         timeout=timeout_seconds,
         check=False,
+        creationflags=NO_WINDOW,
     )
     if result.returncode != 0:
         raise RuntimeError(f"{repo_dir.name} failed for '{topic}' with exit {result.returncode}\n{result.stderr.strip()}")
@@ -371,6 +373,7 @@ def create_worktree(rev: str) -> Path:
         check=True,
         capture_output=True,
         text=True,
+        creationflags=NO_WINDOW,
     )
     return worktree_dir
 
@@ -389,6 +392,7 @@ def remove_worktree(path: Path) -> None:
         check=False,
         capture_output=True,
         text=True,
+        creationflags=NO_WINDOW,
     )
     try:
         os.rmdir(path)

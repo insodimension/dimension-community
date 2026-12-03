@@ -20,6 +20,7 @@ from urllib.request import Request, urlopen
 
 from . import brightdata
 from .private_files import write_private_text
+from .subproc import NO_WINDOW
 
 logger = logging.getLogger(__name__)
 
@@ -160,7 +161,7 @@ def run_auto_setup(config: Dict[str, Any], *, allow_browser_cookies: bool = Fals
         try:
             proc = subprocess.run(
                 ["brew", "install", "yt-dlp"],
-                capture_output=True, text=True, timeout=120,
+                capture_output=True, text=True, timeout=120, creationflags=NO_WINDOW,
             )
             if proc.returncode == 0:
                 ytdlp_installed = True
@@ -311,7 +312,7 @@ def _run_npx_install(slug: str) -> Tuple[str, str]:
     try:
         proc = subprocess.run(
             [npx, "-y", PRINTING_PRESS_NPM, "install", slug, "--cli-only"],
-            capture_output=True, text=True, timeout=DIGG_INSTALL_TIMEOUT,
+            capture_output=True, text=True, timeout=DIGG_INSTALL_TIMEOUT, creationflags=NO_WINDOW,
         )
     except Exception as exc:
         logger.warning("npx install %s exception: %s", slug, exc)
@@ -1324,7 +1325,7 @@ def _start_device_flow() -> "Tuple[Dict[str, Any], Optional[Dict[str, Any]]]":
     clipboard_ok = False
     if sys.platform == "darwin":
         try:
-            subprocess.run(["pbcopy"], input=user_code.encode(), check=True, timeout=5)
+            subprocess.run(["pbcopy"], input=user_code.encode(), check=True, timeout=5, creationflags=NO_WINDOW)
             clipboard_ok = True
         except Exception:
             pass  # pbcopy unavailable or failed, fall through
