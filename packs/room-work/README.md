@@ -10,7 +10,7 @@ One component, `room-work`, a tab in the `dock` slot labelled Work. No tools, sk
 
 ## Who can use it
 
-A rooms space that wants the tab lists `room-work` in `requires.plugins`, so opening the space installs it: Unreal and Traction do, and Traction also names it in its dock tabs. The tab declares no space, so under the dock rule it is offered in every space that names no dock tabs; outside a room it says to open one. Its floor is 0.12.23, the first release whose host grants `RoomWorkDock` to packs: an older host does not, so a bundle that imports the name would fail to link there.
+Off until a space needs it: a rooms space that wants the tab lists `room-work` in `requires.plugins`, so opening the space installs it: Unreal and Traction do, and Traction also names it in its dock tabs. The tab declares no space, so under the dock rule it is offered in every space that names no dock tabs; outside a room it says to open one. Its floor is 0.12.23, the first release whose host grants `RoomWorkDock` to packs: an older host does not, so a bundle that imports the name would fail to link there.
 
 ## Limits and risks
 

@@ -1554,8 +1554,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/room-work-v0.1.0/room-work-0.1.0.tgz",
-				"sha256": "d86a94bfb000ff416aa1d464e979561fe65a3fc95e38c4587a3188f2349ac62e",
-				"size": 2086
+				"sha256": "664552db12e64480adbcd718813717d68a657bd052c4175473dee8159fc46830",
+				"size": 2100
 			},
 			"pluginId": "room-work",
 			"title": "Room Work",
