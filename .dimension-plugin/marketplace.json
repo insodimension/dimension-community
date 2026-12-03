@@ -1549,6 +1549,35 @@
 			]
 		},
 		{
+			"name": "room-work",
+			"source": "./packs/room-work",
+			"release": {
+				"source": "release",
+				"url": "https://github.com/insodimension/dimension-community/releases/download/room-work-v0.1.0/room-work-0.1.0.tgz",
+				"sha256": "664552db12e64480adbcd718813717d68a657bd052c4175473dee8159fc46830",
+				"size": 2100
+			},
+			"pluginId": "room-work",
+			"title": "Room Work",
+			"icon": "list",
+			"description": "The Work tab for rooms: what needs you, what got done since you looked, what was decided while you were away, and who is doing what.",
+			"version": "0.1.0",
+			"author": {
+				"name": "Dimension"
+			},
+			"repository": "https://github.com/insodimension/dimension-community",
+			"license": "MIT",
+			"category": "component",
+			"tags": [
+				"component",
+				"dock",
+				"rooms"
+			],
+			"requires": {
+				"dimension": ">=0.12.23"
+			}
+		},
+		{
 			"name": "rooms-rail",
 			"source": "./packs/rooms-rail",
 			"release": {
