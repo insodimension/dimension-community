@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from . import env, log
+from .subproc import NO_WINDOW
 
 # Bump when the checks change so verdicts recorded by older checks re-audit.
 AUDIT_SCHEMA = 3
@@ -111,7 +112,7 @@ def _decompress_brotli(src: Path, dest: Path, timeout: float) -> bool:
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run([node, "-e", script, str(src), str(tmp)], check=True,
-                       capture_output=True, timeout=min(60.0, timeout))
+                       capture_output=True, timeout=min(60.0, timeout), creationflags=NO_WINDOW)
         os.chmod(tmp, 0o755)
         os.replace(tmp, dest)
         return True
@@ -508,7 +509,7 @@ def _run_child(binary: str, permissive: bool, deadline: float, signed_in: bool =
             try:
                 subprocess.run(argv, capture_output=True, text=True, encoding="utf-8",
                                errors="replace", timeout=remaining, cwd=workdir,
-                               env=_audit_env(home, fixture))
+                               env=_audit_env(home, fixture), creationflags=NO_WINDOW)
             except subprocess.TimeoutExpired:
                 return {"timeout": True}
             except OSError as exc:

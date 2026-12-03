@@ -195,7 +195,7 @@ export async function augmentEventWithAcceptHandling(event, base, token) {
     const out = execFileSync(
       'node',
       [acceptScript, ...scriptArgs],
-      { encoding: 'utf-8', cwd: process.cwd(), timeout: 30_000 },
+      { encoding: 'utf-8', cwd: process.cwd(), timeout: 30_000, windowsHide: true },
     );
     event._acceptResult = JSON.parse(out.trim());
   } catch (err) {

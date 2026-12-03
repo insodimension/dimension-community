@@ -1035,6 +1035,7 @@ if (args.includes('stop')) {
       const out = execFileSync(process.execPath, [injectPath, '--remove'], {
         encoding: 'utf-8',
         cwd: process.cwd(),
+        windowsHide: true,
       });
       const line = out.trim().split('\n').filter(Boolean).pop();
       if (line) {
@@ -1064,7 +1065,8 @@ if (args.includes('stop')) {
 if (args.includes('--background')) {
   const childArgs = args.filter(a => a !== '--background');
   const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...childArgs], {
-    detached: true,
+    detached: process.platform !== 'win32',
+    windowsHide: true,
     stdio: 'ignore',
     cwd: process.cwd(),
   });

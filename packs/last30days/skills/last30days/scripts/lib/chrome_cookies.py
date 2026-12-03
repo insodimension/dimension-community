@@ -22,6 +22,7 @@ from typing import Optional
 
 from .cookie_paths import path_exists, path_is_dir
 from .sqlite_snapshot import copy_snapshot
+from .subproc import NO_WINDOW
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +77,7 @@ def _get_chromium_encryption_key(service_name: str) -> Optional[bytes]:
             capture_output=True,
             text=True,
             timeout=10,
+            creationflags=NO_WINDOW,
         )
         if result.returncode != 0:
             logger.info("%s Keychain access denied or browser not installed: %s", service_name, result.stderr.strip())
@@ -137,6 +139,7 @@ def _decrypt_v10_value(encrypted_value: bytes, aes_key: bytes, db_version: int) 
             input=ciphertext,
             capture_output=True,
             timeout=5,
+            creationflags=NO_WINDOW,
         )
         if result.returncode != 0:
             logger.debug("openssl decryption failed: %s", result.stderr.decode(errors="replace").strip())

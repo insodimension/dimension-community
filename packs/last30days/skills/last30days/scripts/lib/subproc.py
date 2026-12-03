@@ -42,6 +42,7 @@ _child_jobs: dict[int, object] = {}
 # snapshot; register_child_pid kills such late children itself.
 _shutting_down = False
 _WINDOWS = os.name == "nt"
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def register_child_pid(pid: int) -> None:
@@ -87,7 +88,7 @@ def _taskkill_pid(pid: int, timeout: float = 2) -> bool:
             stderr=subprocess.DEVNULL,
             timeout=timeout,
             check=False,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            creationflags=NO_WINDOW,
         )
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -219,10 +220,12 @@ def run_with_timeout(
     try:
         stdout_file = capture.enter_context(tempfile.TemporaryFile()) if capture_limit_bytes is not None else None
         stderr_file = capture.enter_context(tempfile.TemporaryFile()) if capture_limit_bytes is not None else None
+        creationflags = 0
         if native_windows:
             from .windows_job import CREATE_SUSPENDED, WindowsJob
 
             job = WindowsJob()
+            creationflags = CREATE_SUSPENDED | NO_WINDOW
         proc = subprocess.Popen(
             list(cmd),
             stdout=stdout_file if stdout_file is not None else subprocess.PIPE,
@@ -233,7 +236,7 @@ def run_with_timeout(
             errors="replace",
             start_new_session=own_group,
             env=env,
-            **({"creationflags": CREATE_SUSPENDED} if native_windows else {}),
+            creationflags=creationflags,
         )
     except BaseException as exc:
         if isinstance(exc, OSError):

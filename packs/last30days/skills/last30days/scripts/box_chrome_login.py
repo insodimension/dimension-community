@@ -41,6 +41,8 @@ sys.path.insert(0, str(SCRIPT_DIR))
 
 from lib import chrome_cdp, env  # noqa: E402
 
+SHARE_PARENT_CONSOLE = 0
+
 # The last30days extras NUX port — single source of truth is chrome_cdp.
 EXTRAS_CDP_PORT = chrome_cdp._BOX_CHROME_PORT
 DEFAULT_PROFILE_DIR = "/tmp/last30days-x-chrome"
@@ -197,7 +199,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         launch_env = os.environ.copy()
         launch_env.update(recipe["env"])
         try:
-            subprocess.Popen(recipe["command"], env=launch_env)
+            subprocess.Popen(recipe["command"], env=launch_env, creationflags=SHARE_PARENT_CONSOLE)
         except OSError as exc:
             print(f"[box-chrome login] failed to launch: {type(exc).__name__}: {exc}",
                   file=sys.stderr)

@@ -18,6 +18,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 
 import store
 from lib import env as envlib, http, schema, usage
+from lib.subproc import NO_WINDOW
 
 
 # --- Webhook Delivery Functions ---
@@ -220,6 +221,7 @@ def _research_topic(topic: dict, run_id: int, child_env: dict) -> dict:
             text=True,
             timeout=300,
             env={**child_env, envlib.ALLOW_ENGINE_PLAN_VAR: "1"},
+            creationflags=NO_WINDOW,
         )
         duration = time.time() - start_time
         if result.returncode != 0:

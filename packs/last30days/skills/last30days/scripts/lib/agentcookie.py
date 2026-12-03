@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from . import log
+from .subproc import NO_WINDOW
 
 AGENTCOOKIE_BIN = "agentcookie"
 X_COOKIE_DOMAIN = ".x.com"
@@ -171,6 +172,7 @@ def read_x_cookies(config: Optional[Dict[str, Any]] = None) -> Optional[Dict[str
             capture_output=True,
             text=True,
             timeout=_TIMEOUT_SECONDS,
+            creationflags=NO_WINDOW,
         )
     except subprocess.TimeoutExpired:
         _log(f"timed out after {_TIMEOUT_SECONDS}s; skipping")

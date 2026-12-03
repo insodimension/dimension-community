@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import health, http, log, usage
 from . import x_api
+from .subproc import NO_WINDOW
 # One X API v2 depth table and one parser: xurl_x re-imports both.
 from .x_api import DEPTH_CONFIG
 
@@ -72,6 +73,7 @@ def _is_available_uncached() -> bool:
             capture_output=True,
             text=True,
             timeout=10,
+            creationflags=NO_WINDOW,
         )
         return (
             result.returncode == 0
@@ -319,6 +321,7 @@ def search_x(
             capture_output=True,
             text=True,
             timeout=timeout,
+            creationflags=NO_WINDOW,
         )
 
         if result.returncode != 0:

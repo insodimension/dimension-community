@@ -1227,15 +1227,15 @@
 			"source": "./packs/impeccable",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/impeccable-v3.9.4/impeccable-3.9.4.tgz",
-				"sha256": "2a50b72eafbf642025fd2e67227d4d459fd6b7edc5b29eb25544a0d48164674d",
-				"size": 627786
+				"url": "https://github.com/insodimension/dimension-community/releases/download/impeccable-v3.9.5/impeccable-3.9.5.tgz",
+				"sha256": "7821db6ecf7cf52299eb2e73359ffe43d587d6cd07dc39e444baf6901e3b75dc",
+				"size": 628754
 			},
 			"pluginId": "impeccable",
 			"title": "Impeccable",
 			"icon": "packs/impeccable/assets/icon.svg",
 			"description": "Design guidance for your agent: commands to craft, polish, critique and audit a design, plus rules that keep it from producing generic-looking work.",
-			"version": "3.9.4",
+			"version": "3.9.5",
 			"author": {
 				"name": "Paul Bakaus (upstream) / Dimension (port)"
 			},
@@ -1343,15 +1343,15 @@
 			"source": "./packs/last30days",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/last30days-v0.2.2/last30days-0.2.2.tgz",
-				"sha256": "61e5fbdb38532359defd1f405803d9e10555a07f74d36c86eab770bd77655cc3",
-				"size": 942468
+				"url": "https://github.com/insodimension/dimension-community/releases/download/last30days-v0.2.3/last30days-0.2.3.tgz",
+				"sha256": "837f495f00fb6d2f8938dd6f128173e08dd32a9f44cc4ae8d8a3f07db527708f",
+				"size": 942909
 			},
 			"pluginId": "last30days",
 			"title": "last30days",
 			"icon": "packs/last30days/assets/icon.svg",
 			"description": "Research what people actually said about any topic in the last 30 days across Reddit, X, YouTube, TikTok, Hacker News and the web.",
-			"version": "0.2.2",
+			"version": "0.2.3",
 			"author": {
 				"name": "Dimension"
 			},
@@ -2264,15 +2264,15 @@
 			"source": "./packs/watch",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/watch-v0.3.6/watch-0.3.6.tgz",
-				"sha256": "cb608813916c53abc538bbb560986268b5e2c5f92dd5dfa0c11ede5437ae7a0c",
-				"size": 71776
+				"url": "https://github.com/insodimension/dimension-community/releases/download/watch-v0.3.7/watch-0.3.7.tgz",
+				"sha256": "0efd5218299e97dbcb1d81e1a47c85040af662806f67d1e00714603e4518360e",
+				"size": 71844
 			},
 			"pluginId": "watch",
 			"title": "Watch",
 			"icon": "packs/watch/assets/icon.svg",
 			"description": "Let your agent watch a video from a link or a file: it samples frames and reads a transcript with timestamps.",
-			"version": "0.3.6",
+			"version": "0.3.7",
 			"author": {
 				"name": "Dimension"
 			},

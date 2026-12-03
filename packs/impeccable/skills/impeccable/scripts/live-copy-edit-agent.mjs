@@ -166,7 +166,7 @@ export function runCopyEditPostApplyChecks({ cwd = process.cwd(), files = [] } =
     if (syntaxCheck?.failure) failures.push(syntaxCheck.failure);
     if (syntaxCheck?.warning) warnings.push(syntaxCheck.warning);
     if (/\.(mjs|cjs|js)$/.test(relativeFile)) {
-      const check = spawnSync(process.execPath, ['--check', file], { cwd, encoding: 'utf-8' });
+      const check = spawnSync(process.execPath, ['--check', file], { cwd, encoding: 'utf-8', windowsHide: true });
       if (check.status !== 0) {
         failures.push({
           file: relativeFile,
@@ -255,6 +255,7 @@ function runManualEditValidationScript(cwd) {
     encoding: 'utf-8',
     shell: true,
     timeout: 30_000,
+    windowsHide: true,
   });
   if (validation.error) {
     return {
@@ -485,6 +486,7 @@ function runAgentProcess(command, args, stdin, { cwd, env, logPath, timeoutMs, m
       cwd,
       env,
       stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
     });
     let output = '';
     let settled = false;
@@ -549,7 +551,7 @@ function truncate(value, max) {
 }
 
 function commandExists(command) {
-  const result = spawnSync(command, ['--version'], { stdio: 'ignore' });
+  const result = spawnSync(command, ['--version'], { stdio: 'ignore', windowsHide: true });
   return !result.error && result.status === 0;
 }
 
@@ -666,6 +668,7 @@ function computeCommandAuthed(command) {
       encoding: 'utf-8',
       timeout: 10000,
       env: process.env,
+      windowsHide: true,
     });
   } catch {
     return false;
