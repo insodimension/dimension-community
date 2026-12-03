@@ -1,0 +1,36 @@
+{
+	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+	"name": "room-work",
+	"version": "0.1.0",
+	"description": "The Work tab for rooms: what needs you, what got done since you looked, what was decided while you were away, and who is doing what.",
+	"author": {
+		"name": "Dimension"
+	},
+	"keywords": [
+		"component",
+		"dock",
+		"rooms"
+	],
+	"extensions": {
+		"ai.insodimension.dimension": {
+			"contractVersion": 1,
+			"requires": { "dimension": ">=0.12.23" },
+			"title": "Room Work",
+			"icon": "list",
+			"category": "component",
+			"entry": "dist/index.mjs",
+			"type": "component",
+			"components": [
+				{
+					"id": "room-work",
+					"slot": "dock",
+					"export": "default",
+					"label": "Work",
+					"icon": "list",
+					"listed": true,
+					"order": 20
+				}
+			]
+		}
+	}
+}

@@ -1,0 +1,28 @@
+{
+	"name": "@dimension/room-work",
+	"author": "Dimension",
+	"version": "0.1.0",
+	"description": "Room Work - the Work tab of a rooms space as Dimension ships it, delivered as a marketplace component (re-exports the shipped implementation from @fraym/ui; no reimplementation).",
+	"type": "module",
+	"main": "./src/index.ts",
+	"types": "./src/index.ts",
+	"private": true,
+	"scripts": {
+		"build": "vite build"
+	},
+	"peerDependencies": {
+		"react": ">=19"
+	},
+	"keywords": [
+		"component",
+		"dock",
+		"rooms",
+		"assembly"
+	],
+	"dimension": {
+		"name": "room-work"
+	},
+	"devDependencies": {
+		"vite": "8.1.5"
+	}
+}
