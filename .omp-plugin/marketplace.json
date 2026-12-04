@@ -651,8 +651,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/dopamine-debt-v0.7.3/dopamine-debt-0.7.3.tgz",
-				"sha256": "0edecccb00753683e115e99bed76843aae0f8c14a5591e34a7eda537385c8b5b",
-				"size": 183655
+				"sha256": "84c8c19bf210d7d4ffbeea0e6b4a9b53f13e12565e0b4fcece8b7fc2f812cb19",
+				"size": 183423
 			},
 			"pluginId": "dopamine-debt",
 			"title": "Dopamine Debt",
