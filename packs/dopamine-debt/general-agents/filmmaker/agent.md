@@ -8,6 +8,7 @@ identity:
   prompt: append
   personality: none
 capabilities:
+  plugins: ["@space", youtube, image]
   autoloadSkills: [filmmaker-core]
   optIn: [autonomy, watch]
   control: []
