@@ -7139,6 +7139,10 @@ function buildScope(aliases, options) {
 
 // ../../../omp/packages/coding-agent/src/config/agent-baseline.ts
 var SPACE_PLUGINS_TOKEN = "@space";
+var USER_SOURCES_TOKEN = "@user";
+var PROJECT_SOURCES_TOKEN = "@project";
+var FOLDER_SOURCE_TOKENS = [USER_SOURCES_TOKEN, PROJECT_SOURCES_TOKEN];
+var PLUGIN_LIST_TOKENS = [SPACE_PLUGINS_TOKEN, ...FOLDER_SOURCE_TOKENS];
 
 // ../../../omp/packages/tui/src/model-role-ids.ts
 var CHAT_MODEL_ROLE_IDS = [
@@ -7236,6 +7240,7 @@ var capabilitiesSchema = type({
   "autoloadSkills?": `'*' | ${stringList}`,
   "slashCommands?": `'*' | ${stringList}`,
   "optIn?": stringList,
+  "resident?": stringList,
   "ignore?": ignoreSchema,
   "control?": "unknown",
   "+": "reject"
@@ -7416,18 +7421,23 @@ function narrowWorkspacePolicy(section, filePath) {
   if (reach !== void 0) resolved.reach = reach;
   return resolved;
 }
-function narrowOptIn(raw, filePath) {
+var NAME_LISTS = {
+  optIn: { name: "a plugin name", thing: "an opt-in plugin", ask: "list the opt-in plugins this agent carries" },
+  resident: { name: "a tool name", thing: "a tool", ask: "list the tools this agent holds in full" }
+};
+function narrowNameList(raw, field, filePath) {
+  const { name: what, thing, ask } = NAME_LISTS[field];
   const names2 = [];
   for (const entry2 of toStringList(raw) ?? []) {
     const name = entry2.trim();
     if (name === "" || name === "*") {
       throw new AgentManifestError(
         filePath,
-        `capabilities.optIn: ${JSON.stringify(entry2)} is not a plugin name \u2014 list the opt-in plugins this agent carries`
+        `capabilities.${field}: ${JSON.stringify(entry2)} is not ${what} \u2014 ${ask}`
       );
     }
-    if (name === SPACE_PLUGINS_TOKEN) {
-      throw new AgentManifestError(filePath, `"@space" is not an opt-in plugin; remove it from capabilities.optIn.`);
+    if (PLUGIN_LIST_TOKENS.includes(name)) {
+      throw new AgentManifestError(filePath, `"${name}" is not ${thing}; remove it from capabilities.${field}.`);
     }
     if (!names2.includes(name)) names2.push(name);
   }
@@ -7553,22 +7563,27 @@ function parseAgentManifest(frontmatter, filePath) {
     };
     for (const field of ["tools", "mcp", "skills", "autoloadSkills", "slashCommands"]) {
       const list2 = manifest.capabilities[field];
-      if (Array.isArray(list2) && list2.includes(SPACE_PLUGINS_TOKEN)) {
+      const token = Array.isArray(list2) ? PLUGIN_LIST_TOKENS.find((entry2) => list2.includes(entry2)) : void 0;
+      if (token !== void 0) {
         throw new AgentManifestError(
           filePath,
-          `"@space" only has a meaning in capabilities.plugins; remove it from capabilities.${field}.`
+          `"${token}" only has a meaning in capabilities.plugins; remove it from capabilities.${field}.`
         );
       }
     }
     const plugins = manifest.capabilities.plugins;
-    if (Array.isArray(plugins) && plugins.includes(SPACE_PLUGINS_TOKEN) && plugins.includes("*")) {
+    const besideStar = Array.isArray(plugins) && plugins.includes("*") ? PLUGIN_LIST_TOKENS.find((entry2) => plugins.includes(entry2)) : void 0;
+    if (besideStar !== void 0) {
       throw new AgentManifestError(
         filePath,
-        `capabilities.plugins lists "@space" beside "*", which already admits every plugin; remove "@space".`
+        `capabilities.plugins lists "${besideStar}" beside "*", which already admits every plugin; remove "${besideStar}".`
       );
     }
     if (sections.capabilities.optIn !== void 0) {
-      manifest.capabilities.optIn = narrowOptIn(sections.capabilities.optIn, filePath);
+      manifest.capabilities.optIn = narrowNameList(sections.capabilities.optIn, "optIn", filePath);
+    }
+    if (sections.capabilities.resident !== void 0) {
+      manifest.capabilities.resident = narrowNameList(sections.capabilities.resident, "resident", filePath);
     }
     if (rawIgnore !== void 0 && typeof rawIgnore === "object" && rawIgnore !== null) {
       manifest.capabilities.ignore = {
@@ -7579,10 +7594,11 @@ function parseAgentManifest(frontmatter, filePath) {
         slashCommands: toStringList("slashCommands" in rawIgnore ? rawIgnore.slashCommands : void 0)
       };
       for (const [field, list2] of Object.entries(manifest.capabilities.ignore)) {
-        if (!list2?.includes(SPACE_PLUGINS_TOKEN)) continue;
+        const token = PLUGIN_LIST_TOKENS.find((entry2) => list2?.includes(entry2));
+        if (token === void 0) continue;
         throw new AgentManifestError(
           filePath,
-          field === "plugins" ? `"@space" admits plugins and cannot be denied; remove it from capabilities.ignore.plugins.` : `"@space" only has a meaning in capabilities.plugins; remove it from capabilities.ignore.${field}.`
+          field === "plugins" ? `"${token}" admits plugins and cannot be denied; remove it from capabilities.ignore.plugins.` : `"${token}" only has a meaning in capabilities.plugins; remove it from capabilities.ignore.${field}.`
         );
       }
     }
