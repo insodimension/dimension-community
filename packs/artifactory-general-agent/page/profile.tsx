@@ -21,7 +21,9 @@ import { CapabilitiesSection } from "./sections-capabilities";
 import { CharterSection, IdentitySection, InstructionsSection } from "./sections-identity";
 import { AdvancedSection, BrainSection, HomeSection, LineageSection, MemorySection, SafetySection } from "./sections-settings";
 import { VoiceSection } from "./sections-voice";
-import type { BridgedPresences, CatalogFact, FaceBinding, ModelFact, UsageFact } from "./types";
+import { profileNav } from "./profile-nav";
+import { ContextSection } from "./sections-context";
+import type { BridgedPresences, CatalogFact, ContextDoor, FaceBinding, ModelFact, UsageFact } from "./types";
 import type { VoiceKit } from "./voice";
 
 /** Everything a section is handed: the draft, how to change it, and whether it may. */
@@ -30,19 +32,6 @@ export interface SectionProps {
 	readonly set: (patch: Partial<AgentDraft>) => void;
 	readonly editable: boolean;
 }
-
-const NAV: readonly { readonly id: string; readonly label: string }[] = [
-	{ id: "identity", label: "Identity" },
-	{ id: "voice", label: "Voice" },
-	{ id: "charter", label: "Charter" },
-	{ id: "capabilities", label: "Capabilities" },
-	{ id: "memory", label: "Memory" },
-	{ id: "home", label: "Home" },
-	{ id: "brain", label: "Brain" },
-	{ id: "safety", label: "Safety" },
-	{ id: "lineage", label: "Lineage" },
-	{ id: "advanced", label: "Advanced" },
-];
 
 /** A face the human just picked shows as picked; otherwise the host's answer. */
 export function previewFace(state: ProfileState, faceOf: (name: string) => FaceBinding): FaceBinding {
@@ -113,6 +102,7 @@ export function AgentProfile({
 	notice,
 	voice,
 	hasWorkspace,
+	context,
 }: {
 	readonly state: ProfileState;
 	readonly onChange: (state: ProfileState) => void;
@@ -138,11 +128,13 @@ export function AgentProfile({
 	readonly voice: VoiceKit;
 	/** A project is open: its workspace can hold a voice choice of its own. */
 	readonly hasWorkspace: boolean;
+	readonly context: ContextDoor | undefined;
 }) {
 	const { draft } = state;
 	const creating = isNew(state);
 	const editable = state.readOnly === undefined;
 	const agentName = state.agent?.name;
+	const contextTarget = context !== undefined && agentName !== undefined && !creating ? { door: context, agent: agentName } : null;
 	const rosterAgent = roster.find(agent => agent.name === agentName);
 	const fact = rosterAgent?.fact;
 	const set = useCallback((patch: Partial<AgentDraft>) => onChange({ ...state, draft: { ...state.draft, ...patch } }), [onChange, state]);
@@ -349,7 +341,7 @@ export function AgentProfile({
 			) : null}
 
 			<nav aria-label="Profile sections" className="sticky top-0 z-[5] -mx-1 -my-2 flex flex-wrap gap-1 border-b border-fr-border-soft bg-fr-bg px-1 py-2">
-				{NAV.map(entry => (
+				{profileNav(contextTarget !== null).map(entry => (
 					<button
 						key={entry.id}
 						type="button"
@@ -384,6 +376,7 @@ export function AgentProfile({
 			<CharterSection draft={draft} set={set} editable={editable} errors={errors} agent={state.agent} marked={marked} />
 			<InstructionsSection home={home.value} error={home.error} creating={creating} text={instructionsText} onText={setInstructions} editable={editable} />
 			<CapabilitiesSection draft={draft} set={set} editable={editable} catalog={catalog} marked={marked} />
+			{contextTarget !== null ? <ContextSection door={contextTarget.door} agent={contextTarget.agent} /> : null}
 			<MemorySection draft={draft} set={set} editable={editable} homeId={homeId} marked={marked} />
 			<HomeSection draft={draft} home={home.value} homeId={homeId} />
 			<BrainSection draft={draft} set={set} editable={editable} models={models} marked={marked} />

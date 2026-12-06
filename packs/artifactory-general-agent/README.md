@@ -79,6 +79,12 @@ under `voice`: `sampler` (hear a profile; one speaker at a time, app-wide) and `
 engine says (`speech/agents`) and the page labels it. A build without a door leaves it absent, and the
 control that would use it says so; a build without `speech/profiles` shows "no voice engine" and nothing else changes.
 
+The Context section comes the same way, through one more fill prop, `context`: `{ Section }`, a component the host owns that
+takes `{ agent }`, measures that agent through the engine and draws the section's body; the page adds only the heading
+and the nav entry. The page never reads the measurement and has no second path to it. A host that does not lend `context`
+(an engine that cannot measure, an older build) leaves it absent: the page then draws no Context section and no nav entry,
+so there is never a broken one. A new, unsaved agent has no section either, since there is nothing to measure yet.
+
 The KPI rules (`page/kpis.ts`): a row belongs to its `profile`, a row with none
 to the Code space's default agent (`coding`); a session is a non-room,
 unarchived row an autonomy did not start; a handoff chain (`continuedFrom` /
@@ -113,6 +119,7 @@ the thing it is:
 | Charter | an editor under the `agent.md` file card |
 | Standing instructions | the in-force `AGENTS.md` as a file card, every candidate tier as a chip, and an editor for the file a save writes |
 | Capabilities | Skills, Plugins, MCP and Tools tabs; each a searchable grid of mark cards, checked for its allowlist, with *Every X* as its own state |
+| Context | what it starts every session with, measured: a verdict in plain words (`Starts with 28,544 tokens, within its 33,000 budget`), one meter of always-loaded and loaded-when-used tokens against the budget, the items grouped by kind (tools, devices, skills, rules) and collapsed until opened, and a *Never used in 30 days* group that says what taking those items out would save. The measurement is the engine's `resources/contextCost` for this agent as a lead in its space; the page draws nothing of it itself |
 | Memory | what it reads as connected tiles (this project, its home, shared notes, other projects), the engine as choice cards, and the recall switch |
 | Home | its folder card: id, path, whether it works there, its `AGENTS.md` |
 | Brain | the model stack as model cards (ordered, first available wins) and thinking as a stepped meter |
@@ -210,4 +217,7 @@ its utilities. Every value reads a `--fr-*` token.
 (a Store with every fact above and a `call` door answering the server's tools
 from memory; nothing is written). `?state=` picks what it meets: `home`,
 `empty`, `loading`, `error`, `proposal`; `&call=off` is a host that grants no
-`artifactory:call`.
+`artifactory:call`. `&open=<agent>` opens that agent's profile, as a click on its card in Capabilities does. `&context=` picks
+what the lent Context door answers: `ready` (the default, with a start budget), `over`, `plain` (no budget), `indexing`
+(usage not counted yet), `error`, `measuring`; `&context=off` is a host that lends nothing. `&report=<url>` answers with
+a report you measured yourself in place of the synthetic one.
