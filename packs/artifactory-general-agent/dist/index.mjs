@@ -5010,8 +5010,8 @@ function VoiceSection({ draft, set, editable, agentName, savedVoice, creating, k
 	});
 }
 //#endregion
-//#region page/profile.tsx
-var NAV = [
+//#region page/profile-nav.ts
+var BEFORE_CONTEXT = [
 	{
 		id: "identity",
 		label: "Identity"
@@ -5027,7 +5027,13 @@ var NAV = [
 	{
 		id: "capabilities",
 		label: "Capabilities"
-	},
+	}
+];
+var CONTEXT_ENTRY = {
+	id: "context",
+	label: "Context"
+};
+var AFTER_CONTEXT = [
 	{
 		id: "memory",
 		label: "Memory"
@@ -5053,6 +5059,26 @@ var NAV = [
 		label: "Advanced"
 	}
 ];
+function profileNav(showContext) {
+	return showContext ? [
+		...BEFORE_CONTEXT,
+		CONTEXT_ENTRY,
+		...AFTER_CONTEXT
+	] : [...BEFORE_CONTEXT, ...AFTER_CONTEXT];
+}
+//#endregion
+//#region page/sections-context.tsx
+function ContextSection({ door, agent }) {
+	const Body = door.Section;
+	return /* @__PURE__ */ jsx(Section, {
+		id: "agent-context",
+		title: "Context",
+		lede: "What it starts every session with, what loads only when it is used, and what it has never touched.",
+		children: /* @__PURE__ */ jsx(Body, { agent })
+	});
+}
+//#endregion
+//#region page/profile.tsx
 /** A face the human just picked shows as picked; otherwise the host's answer. */
 function previewFace(state, faceOf) {
 	const opened = state.agent?.draft.vibr;
@@ -5119,11 +5145,15 @@ function SwitchField({ label, checked, disabled, onChange, locked }) {
 		})]
 	});
 }
-function AgentProfile({ state, onChange, onClose, onExtend, onDecide, onSaved, forge, roster, listed, activity, usage, catalog, models, now, faceOf, bridged, onDock, configure, busy, notice, voice, hasWorkspace }) {
+function AgentProfile({ state, onChange, onClose, onExtend, onDecide, onSaved, forge, roster, listed, activity, usage, catalog, models, now, faceOf, bridged, onDock, configure, busy, notice, voice, hasWorkspace, context }) {
 	const { draft } = state;
 	const creating = isNew(state);
 	const editable = state.readOnly === void 0;
 	const agentName = state.agent?.name;
+	const contextTarget = context !== void 0 && agentName !== void 0 && !creating ? {
+		door: context,
+		agent: agentName
+	} : null;
 	const rosterAgent = roster.find((agent) => agent.name === agentName);
 	const fact = rosterAgent?.fact;
 	const set = useCallback((patch) => onChange({
@@ -5439,7 +5469,7 @@ function AgentProfile({ state, onChange, onClose, onExtend, onDecide, onSaved, f
 			/* @__PURE__ */ jsxs("nav", {
 				"aria-label": "Profile sections",
 				className: "sticky top-0 z-[5] -mx-1 -my-2 flex flex-wrap gap-1 border-b border-fr-border-soft bg-fr-bg px-1 py-2",
-				children: [NAV.map((entry) => /* @__PURE__ */ jsx("button", {
+				children: [profileNav(contextTarget !== null).map((entry) => /* @__PURE__ */ jsx("button", {
 					type: "button",
 					onClick: () => document.getElementById(`agent-${entry.id}`)?.scrollIntoView({
 						behavior: "smooth",
@@ -5500,6 +5530,10 @@ function AgentProfile({ state, onChange, onClose, onExtend, onDecide, onSaved, f
 				catalog,
 				marked
 			}),
+			contextTarget !== null ? /* @__PURE__ */ jsx(ContextSection, {
+				door: contextTarget.door,
+				agent: contextTarget.agent
+			}) : null,
 			/* @__PURE__ */ jsx(MemorySection, {
 				draft,
 				set,
@@ -5737,6 +5771,7 @@ function GeneralAgentsPage(props) {
 			configure: canConfigure ? configure : void 0,
 			voice: voiceKit,
 			hasWorkspace: workspace != null,
+			context: props.context,
 			busy,
 			notice
 		}, profile.draft.key) : /* @__PURE__ */ jsx(AgentsHome, {

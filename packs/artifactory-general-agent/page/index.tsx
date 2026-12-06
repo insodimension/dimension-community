@@ -195,6 +195,7 @@ export function GeneralAgentsPage(props: GeneralAgentsPageProps) {
 					configure={canConfigure ? configure : undefined}
 					voice={voiceKit}
 					hasWorkspace={workspace != null}
+					context={props.context}
 					busy={busy}
 					notice={notice}
 				/>

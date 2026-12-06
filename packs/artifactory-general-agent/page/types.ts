@@ -2,7 +2,7 @@
 // bundle imports only the granted `@fraym/ui` surface at runtime, so the host's
 // own fact types (packages/app `GeneralAgentFact`, the driver's snapshots) are
 // mirrored here field for field, and only the fields the page reads.
-import type { ComponentProps } from "react";
+import type { ComponentProps, ComponentType } from "react";
 import type { PresenceSurface } from "@fraym/ui";
 import type { VoiceAssigner, VoiceSampler } from "./voice";
 
@@ -34,6 +34,10 @@ export interface PageSubject {
 	readonly id: string;
 }
 
+export interface ContextDoor {
+	readonly Section: ComponentType<{ readonly agent: string }>;
+}
+
 /** The workspace-surface fill props the page reads (the rest are ignored). */
 export interface GeneralAgentsPageProps {
 	readonly subject?: PageSubject;
@@ -51,6 +55,7 @@ export interface GeneralAgentsPageProps {
 	/** The doors the voice lane lends this seat: a sample to hear and a write for the agent's voice.
 	 *  Each is absent on a build that does not have it (the section then says so). */
 	readonly voice?: { readonly sampler?: VoiceSampler; readonly assigner?: VoiceAssigner };
+	readonly context?: ContextDoor;
 }
 
 export type CapabilityCount = number | "all";
