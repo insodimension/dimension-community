@@ -46,15 +46,15 @@
 			"source": "./packs/artifactory-general-agent",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/artifactory-general-agent-v0.5.5/artifactory-general-agent-0.5.5.tgz",
-				"sha256": "5c0836ce5c3a4633a5f44fb0c8856d0b36e0bfcc530414c0a305260d5e367045",
-				"size": 290671
+				"url": "https://github.com/insodimension/dimension-community/releases/download/artifactory-general-agent-v0.5.6/artifactory-general-agent-0.5.6.tgz",
+				"sha256": "25a6114a24bda16b535206aa3fb56f2d49ef445e95aad046aa284a626750a17e",
+				"size": 291486
 			},
 			"pluginId": "artifactory-general-agent",
 			"title": "General Agents",
 			"icon": "bot",
 			"description": "See every agent you can run as a card with its face and its week at a glance, open one to edit it, or ask the Machinist to draft a new one.",
-			"version": "0.5.5",
+			"version": "0.5.6",
 			"author": {
 				"name": "Dimension"
 			},
