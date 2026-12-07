@@ -19,6 +19,7 @@
 	"packs/last30days/setup.ts": { "count": 2, "why": "Bun extension pack: its config file moves to the host's pi-utils durable writer after 0.12.0 ships, board card mw8dnhzszc42j1." },
 	"packs/reddit/index.ts": { "count": 2, "why": "Bun extension pack: its config file moves to the host's pi-utils durable writer after 0.12.0 ships, board card mw8dnhzszc42j1." },
 	"packs/slack/credential.ts": { "count": 2, "why": "Bun extension pack: its credential file moves to the host's pi-utils durable writer after 0.12.0 ships, board card mw8dnhzszc42j1." },
+	"packs/slack/local-file.ts": { "count": 1, "why": "A handoff copy of a file Slack sent, created once (flag wx) under a fresh folder in the system temp folder for the agent's read tool in the same turn: not state anything reads after a restart." },
 	"packs/speech-elevenlabs/src/agents.ts": { "count": 2, "why": "Bun extension pack: its agent record moves to the host's pi-utils durable writer after 0.12.0 ships, board card mw8dnhzszc42j1." },
 	"packs/speech-voice-clone/src/install.ts": { "count": 1, "why": "The install marker is a re-derivable stamp written after a model's environment and weights are complete: a torn or missing marker only makes the next use reinstall over the same files, never loses state." },
 	"packs/x/index.ts": { "count": 1, "why": "Bun extension pack: the refreshed OAuth config moves to the host's pi-utils durable writer after 0.12.0 ships, board card mw8dnhzszc42j1." },
