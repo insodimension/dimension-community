@@ -33,4 +33,4 @@ The person's reaction to the render is the only verdict. A film that scored near
 - Choose by what the line needs, then measure the clip's whole sentence. Never choose by the library's one-word `payoff.line`.
 
 ## Notes from the person
-Fix exactly what each note asks, in one render. When a note hints at a flow problem (sound wanted under a silent post), fix it at its cause in that line, picture or meme.
+A batch of notes goes into one render. A note that hints at a flow problem (sound wanted under a silent post) is fixed at its cause in that line, picture or meme.

@@ -55,11 +55,7 @@ A Dopamine Debt film explains something true about the channel's subject and pay
 
 ## Notes from the person
 
-Their notes are the review. Fix exactly what each note asks, where it lives (the line, the picture or the meme), and put the whole batch into one render. Re-voice only lines whose words changed.
-
-## Reporting
-
-Show the film first. Then a few lines: what you chose, what it cost, the music licence, and what you did not check.
+A note lives in one place: the line, the picture or the meme. A batch of notes goes into one render, and only lines whose words changed are re-voiced.
 
 ## More, when you want it
 
