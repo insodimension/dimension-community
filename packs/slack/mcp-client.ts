@@ -22,7 +22,8 @@ export interface McpTool {
 
 export type McpContent =
 	| { readonly type: "text"; readonly text: string }
-	| { readonly type: "image"; readonly data: string; readonly mimeType: string };
+	| { readonly type: "image"; readonly data: string; readonly mimeType: string }
+	| { readonly type: "file"; readonly uri: string; readonly data: string; readonly mimeType: string };
 
 export interface McpToolResult {
 	readonly content: readonly McpContent[];
@@ -129,21 +130,22 @@ function toTool(raw: unknown): McpTool[] {
 	];
 }
 
-function imageOf(block: unknown): Extract<McpContent, { type: "image" }> | undefined {
+type McpMedia = Extract<McpContent, { type: "image" | "file" }>;
+
+function mediaOf(block: unknown): McpMedia | undefined {
 	if (!isRecord(block)) return undefined;
 	if (block.type === "image" && typeof block.data === "string" && typeof block.mimeType === "string") {
 		return { type: "image", data: block.data, mimeType: block.mimeType };
 	}
 	if (block.type !== "resource" || !isRecord(block.resource)) return undefined;
-	const { blob, mimeType } = block.resource;
-	if (typeof blob === "string" && typeof mimeType === "string" && mimeType.startsWith("image/")) {
-		return { type: "image", data: blob, mimeType };
-	}
-	return undefined;
+	const { blob, mimeType, uri } = block.resource;
+	if (typeof blob !== "string" || typeof mimeType !== "string") return undefined;
+	if (mimeType.startsWith("image/")) return { type: "image", data: blob, mimeType };
+	return { type: "file", uri: typeof uri === "string" ? uri : "without uri", data: blob, mimeType };
 }
 
-function renderBlock(block: unknown): string {
-	if (!isRecord(block) || (block.type === "image" && imageOf(block))) return "";
+function renderBlock(block: unknown, media: McpMedia | undefined): string {
+	if (!isRecord(block) || media?.type === "file" || (block.type === "image" && media)) return "";
 	if (block.type === "text" && typeof block.text === "string") return block.text;
 	if (block.type === "resource" && isRecord(block.resource)) {
 		const { text, uri } = block.resource;
@@ -163,12 +165,12 @@ function contentOf(content: unknown): McpContent[] {
 		lines = [];
 	};
 	for (const block of content) {
-		const line = renderBlock(block);
+		const media = mediaOf(block);
+		const line = renderBlock(block, media);
 		if (line) lines.push(line);
-		const image = imageOf(block);
-		if (!image) continue;
+		if (!media) continue;
 		flushText();
-		blocks.push(image);
+		blocks.push(media);
 	}
 	flushText();
 	return blocks;

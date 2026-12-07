@@ -119,7 +119,10 @@ sign-in. Whatever the user can see in Slack, this can read. Whatever it sends ap
   a channel or thread, read a canvas or list. Refuses anything not marked `[read]`.
   An image Slack returns, such as a screenshot read with its file tool, comes back as
   an image you can see, in the place Slack put it among the text. A file Slack sends as
-  a resource is named by a `[resource <uri>]` line just before its image.
+  a resource is named by a `[resource <uri>]` line just before its image. Any other
+  file Slack sends with its bytes, such as a PDF, is saved to a temporary folder and
+  its line names the path: open that path with your read tool to see its text. Do not
+  read the `slack://` uri as an MCP resource; no server serves it.
 - `slack_act`: runs a `[write]` tool: send, schedule or draft a message, add a
   reaction, create a channel, canvas or list entry, upload a file.
 

@@ -1,5 +1,5 @@
-import { lstat, open, realpath, stat } from "node:fs/promises";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { lstat, mkdir, mkdtemp, open, realpath, stat, writeFile } from "node:fs/promises";
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 
@@ -66,4 +66,54 @@ export async function readUploadable(root: string, requested: string, forbidden:
 	} finally {
 		await handle.close();
 	}
+}
+
+export interface SlackFileBlob {
+	readonly uri: string;
+	readonly mimeType: string;
+	readonly data: string;
+}
+
+export interface SavedSlackFile {
+	readonly path: string;
+	readonly bytes: number;
+}
+
+export type SlackFileSaver = (file: SlackFileBlob) => Promise<SavedSlackFile>;
+
+const EXTENSION_BY_MIME: Readonly<Record<string, string>> = {
+	"application/msword": ".doc",
+	"application/vnd.ms-excel": ".xls",
+	"application/vnd.ms-powerpoint": ".ppt",
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+	"application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+	"application/octet-stream": ".bin",
+};
+
+function extensionOf(mimeType: string): string {
+	const known = EXTENSION_BY_MIME[mimeType];
+	if (known) return known;
+	const subtype = mimeType.split("/")[1] ?? "";
+	return /^[a-z0-9]{1,8}$/.test(subtype) ? `.${subtype}` : ".bin";
+}
+
+function fileNameOf(file: SlackFileBlob): string {
+	const last = file.uri.split(/[/:]/).filter(Boolean).pop() ?? "";
+	const safe = last.replace(/[^\w.-]/g, "_").replace(/^\.+/, "") || "slack-file";
+	return extname(safe) ? safe : `${safe}${extensionOf(file.mimeType)}`;
+}
+
+const PRIVATE_FOLDER_MODE = 0o700;
+const PRIVATE_FILE_MODE = 0o600;
+
+export function createSlackFileSaver(root: string): SlackFileSaver {
+	return async file => {
+		const bytes = Buffer.from(file.data, "base64");
+		await mkdir(root, { recursive: true, mode: PRIVATE_FOLDER_MODE });
+		const folder = await mkdtemp(join(root, "file-"));
+		const path = join(folder, fileNameOf(file));
+		await writeFile(path, bytes, { mode: PRIVATE_FILE_MODE, flag: "wx" });
+		return { path, bytes: bytes.length };
+	};
 }
