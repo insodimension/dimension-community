@@ -1192,15 +1192,15 @@
 			"source": "./packs/image",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/image-v0.1.2/image-0.1.2.tgz",
-				"sha256": "6a7abc8b7bd327ac9586d64864bb5dd02b56b1b517fdc9f905a27ec6c0132ad6",
-				"size": 3457
+				"url": "https://github.com/insodimension/dimension-community/releases/download/image-v0.1.3/image-0.1.3.tgz",
+				"sha256": "b32e088adf6f10582da3b2e51f8c1fd039243a8fdc446cee0815a5b76b5d403d",
+				"size": 3705
 			},
 			"pluginId": "image",
 			"title": "Image",
 			"icon": "packs/image/assets/icon.svg",
 			"description": "Make and edit images, and cut out transparent backgrounds on your computer. Pick any model for a single picture.",
-			"version": "0.1.2",
+			"version": "0.1.3",
 			"author": {
 				"name": "Dimension"
 			},
