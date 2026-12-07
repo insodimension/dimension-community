@@ -1671,8 +1671,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/slack-v0.3.5/slack-0.3.5.tgz",
-				"sha256": "be62be941d9bb9520b272ed6a3fd29cafc20d6f65c808b301300bc18ad6974b1",
-				"size": 68039
+				"sha256": "563d0566d995ca8ada8afb322bbd02d8a238e4e44c2829c8a1ce8bff86130d73",
+				"size": 68327
 			},
 			"pluginId": "slack",
 			"title": "Slack",
