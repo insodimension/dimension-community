@@ -79,11 +79,15 @@ under `voice`: `sampler` (hear a profile; one speaker at a time, app-wide) and `
 engine says (`speech/agents`) and the page labels it. A build without a door leaves it absent, and the
 control that would use it says so; a build without `speech/profiles` shows "no voice engine" and nothing else changes.
 
+The page declares `voice:sample` on its component to receive `voice` from the host; without that grant neither the sampler nor the assigner is lent.
+
 The Context section comes the same way, through one more fill prop, `context`: `{ Section }`, a component the host owns that
 takes `{ agent }`, measures that agent through the engine and draws the section's body; the page adds only the heading
 and the nav entry. The page never reads the measurement and has no second path to it. A host that does not lend `context`
 (an engine that cannot measure, an older build) leaves it absent: the page then draws no Context section and no nav entry,
 so there is never a broken one. A new, unsaved agent has no section either, since there is nothing to measure yet.
+
+The page declares `agents:context` on its component to receive `context`; removing it removes the section and its nav entry.
 
 The KPI rules (`page/kpis.ts`): a row belongs to its `profile`, a row with none
 to the Code space's default agent (`coding`); a session is a non-room,
