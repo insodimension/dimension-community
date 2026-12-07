@@ -83,14 +83,14 @@ async function saveFiles(saveFile: SlackFileSaver, content: readonly McpContent[
 	return kept;
 }
 
-function boundText(content: readonly ModelContent[], limit: number): ModelContent[] {
+function boundText(content: readonly McpContent[], limit: number): McpContent[] {
 	const total = content.reduce((sum, block) => sum + (block.type === "text" ? block.text.length : 0), 0);
 	if (total <= limit) return [...content];
-	const kept: ModelContent[] = [];
+	const kept: McpContent[] = [];
 	let remaining = limit;
 	let cut = false;
 	for (const block of content) {
-		if (block.type === "image") {
+		if (block.type !== "text") {
 			kept.push(block);
 			continue;
 		}
@@ -229,7 +229,7 @@ async function invoke(deps: SlackToolDeps, wanted: ToolAccess, params: typeof ca
 		? await route.run(args, deps.api, signal)
 		: await withSlackErrors(() => deps.client.callTool(tool.name, args, signal));
 	if (result.isError) throw new Error(`Slack ${tool.name} failed: ${textOfResult(result) || "no detail given"}`);
-	const content = boundText(await saveFiles(deps.saveFile, result.content), RESULT_CHARS);
+	const content = await saveFiles(deps.saveFile, boundText(result.content, RESULT_CHARS));
 	return { content: content.length > 0 ? content : [{ type: "text" as const, text: "(no output)" }] };
 }
 

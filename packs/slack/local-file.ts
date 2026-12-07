@@ -1,5 +1,4 @@
-import { randomUUID } from "node:crypto";
-import { lstat, mkdir, open, realpath, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, open, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
@@ -105,13 +104,16 @@ function fileNameOf(file: SlackFileBlob): string {
 	return extname(safe) ? safe : `${safe}${extensionOf(file.mimeType)}`;
 }
 
+const PRIVATE_FOLDER_MODE = 0o700;
+const PRIVATE_FILE_MODE = 0o600;
+
 export function createSlackFileSaver(root: string): SlackFileSaver {
 	return async file => {
 		const bytes = Buffer.from(file.data, "base64");
-		const folder = join(root, randomUUID());
-		await mkdir(folder, { recursive: true });
+		await mkdir(root, { recursive: true, mode: PRIVATE_FOLDER_MODE });
+		const folder = await mkdtemp(join(root, "file-"));
 		const path = join(folder, fileNameOf(file));
-		await writeFile(path, bytes);
+		await writeFile(path, bytes, { mode: PRIVATE_FILE_MODE, flag: "wx" });
 		return { path, bytes: bytes.length };
 	};
 }

@@ -249,6 +249,25 @@ test("a result longer than the cap keeps every image and cuts only the text that
 	]);
 });
 
+test("a file that comes after the text cap is still saved and named, and only Slack's own text is cut", async () => {
+	const { deps } = harness({
+		tools: [READ_FILE],
+		callTool: async () => ({
+			content: [
+				{ type: "text", text: "a".repeat(130_000) },
+				{ type: "file", uri: "slack://file/F0PDF", data: "JVBERi0=", mimeType: "application/pdf" },
+			],
+			isError: false,
+		}),
+		saveFile: async () => ({ path: "/saved/F0PDF.pdf", bytes: 5 }),
+	});
+
+	const result = await run(createSlackReadTool(deps), { tool: "slack_read_file", arguments: { file_id: "F0PDF" } });
+
+	expect(result.content).toHaveLength(1);
+	expect(textOf(result)).toStartWith(`${"a".repeat(120_000)}[...10000 more chars]\n[resource slack://file/F0PDF: application/pdf, 5 bytes, saved to /saved/F0PDF.pdf;`);
+});
+
 test("a result with no content at all says so instead of returning nothing", async () => {
 	const { deps } = harness({ callTool: async () => ({ content: [], isError: false }) });
 
