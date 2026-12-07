@@ -14,7 +14,7 @@ This pack replaces the separate `slack-user` pack. If you had `slack-user` insta
 ## What it contains
 
 - Bot tools: `slack_list_channels`, `slack_read_messages`, `slack_post_message`, `slack_read_thread`, `slack_reply_thread`, `slack_add_reaction`, `slack_edit_message`, `slack_delete_message`, `slack_list_users`, `slack_upload_file`. Posting, replying, editing, deleting and uploading are write-tier: your permission mode decides whether you are asked. `slack_upload_file` shares a file from the session's folder (hidden files, anything outside the folder or reached through a link, the saved Slack tokens, and files over 25 MB are refused) and needs the `files:write` bot scope; without it the error says what to add.
-- As-you tools: `slack_tools` (what Slack offers, straight from Slack), `slack_read` (read-only calls), `slack_act` (calls that change Slack; write-tier). An image in Slack's answer, such as a screenshot read with Slack's file tool, reaches the agent as an image it can see.
+- As-you tools: `slack_tools` (what Slack offers, straight from Slack), `slack_read` (read-only calls), `slack_act` (calls that change Slack; write-tier). An image in Slack's answer, such as a screenshot read with Slack's file tool, reaches the agent as an image it can see. Any other file Slack sends with its bytes, such as a PDF, is saved under the system temp folder (`dimension-slack-files`) and the result names the path for the agent's read tool.
 - Skill: `slack`, covering both identities and how to choose between them.
 - Rule: `slack-context`, always on, saying which identity a call acts as, to send only what was asked for, and how to choose when both are connected.
 - Connect flows:

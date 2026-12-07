@@ -155,7 +155,7 @@ test("a tool result flagged as an error keeps its text and resource blocks", asy
 	expect(result.content).toEqual([{ type: "text", text: "channel_not_found\n# Canvas" }]);
 });
 
-test("an image Slack returns for a file, as an image block or an image resource blob, reaches the caller as image data", async () => {
+test("a file Slack returns as an image block or a resource blob reaches the caller with its bytes: images as image data, a PDF as a file", async () => {
 	const fileRead = serverWith("tools/call", message =>
 		rpcResult(message.id, {
 			content: [
@@ -175,7 +175,7 @@ test("an image Slack returns for a file, as an image block or an image resource 
 		{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
 		{ type: "text", text: "[resource slack://file/F0456]" },
 		{ type: "image", data: "/9j/4AAQ", mimeType: "image/jpeg" },
-		{ type: "text", text: "[resource slack://file/F0789]" },
+		{ type: "file", uri: "slack://file/F0789", data: "JVBERi0=", mimeType: "application/pdf" },
 	]);
 });
 

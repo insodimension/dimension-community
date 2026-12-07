@@ -1,7 +1,11 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ToolDefinition } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { resolveApproval } from "@oh-my-pi/pi-coding-agent/tools/approval";
 import { type CredentialStore, SlackSignInError, type StoredCredential } from "../credential";
+import { createSlackFileSaver, type SlackFileSaver } from "../local-file";
 import { createMcpClient, type McpClient, McpRequestError, type McpTool, type McpToolResult } from "../mcp-client";
 import { createNativeRoutes, type NativeRoutes } from "../native-routes";
 import {
@@ -28,6 +32,9 @@ const READ_FILE: McpTool = { name: "slack_read_file", description: "Read a file"
 
 const NO_CONTEXT = {} as Parameters<ToolDefinition["execute"]>[4];
 
+const SAVED_FILES = mkdtempSync(join(tmpdir(), "dimension-slack-files-test-"));
+afterAll(() => rmSync(SAVED_FILES, { recursive: true, force: true }));
+
 interface Harness {
 	readonly calls: { readonly name: string; readonly args: Record<string, unknown> }[];
 	readonly web: { readonly method: string; readonly params: Record<string, unknown> }[];
@@ -43,6 +50,7 @@ function harness(
 		readonly callTool?: McpClient["callTool"];
 		readonly web?: WebApiClient["call"];
 		readonly routes?: NativeRoutes;
+		readonly saveFile?: SlackFileSaver;
 	} = {},
 ): Harness {
 	const calls: Harness["calls"] = [];
@@ -85,6 +93,7 @@ function harness(
 				},
 			},
 			routes: options.routes ?? new Map(),
+			saveFile: options.saveFile ?? createSlackFileSaver(SAVED_FILES),
 		},
 	};
 }
@@ -167,6 +176,49 @@ test("slack_read hands the model two images with the text between them, in the o
 		{ type: "text", text: "F0456 second.jpg\n[resource slack://file/F0456]" },
 		{ type: "image", data: "/9j/4AAQ", mimeType: "image/jpeg" },
 		{ type: "text", text: "2 files" },
+	]);
+});
+
+test("slack_read saves a PDF Slack returns as a resource blob and names the saved path, whose bytes are the PDF", async () => {
+	const pdf = Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n");
+	const client = clientReturning([
+		{ type: "text", text: "File ID: F0PDF\nTitle: Q3 plan.pdf\nMIME Type: application/pdf" },
+		{ type: "resource", resource: { uri: "slack://file/F0PDF", mimeType: "application/pdf", blob: pdf.toString("base64") } },
+	]);
+	const { deps } = harness({ tools: [READ_FILE], callTool: client.callTool });
+
+	const result = await run(createSlackReadTool(deps), { tool: "slack_read_file", arguments: { file_id: "F0PDF" } });
+
+	expect(result.content).toHaveLength(1);
+	const text = textOf(result);
+	expect(text).toStartWith("File ID: F0PDF\nTitle: Q3 plan.pdf\nMIME Type: application/pdf\n[resource slack://file/F0PDF: application/pdf, ");
+	const path = /saved to (.+\.pdf);/.exec(text)?.[1];
+	expect(path?.startsWith(SAVED_FILES)).toBe(true);
+	expect(readFileSync(path ?? "")).toEqual(pdf);
+});
+
+test("a file Slack sent that cannot be saved is named with the reason, and the rest of the result still arrives", async () => {
+	const client = clientReturning([
+		{ type: "text", text: "File ID: F0PDF" },
+		{ type: "resource", resource: { uri: "slack://file/F0PDF", mimeType: "application/pdf", blob: "JVBERi0=" } },
+		{ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
+	]);
+	const { deps } = harness({
+		tools: [READ_FILE],
+		callTool: client.callTool,
+		saveFile: async () => {
+			throw new Error("disk full");
+		},
+	});
+
+	const result = await run(createSlackReadTool(deps), { tool: "slack_read_file", arguments: { file_id: "F0PDF" } });
+
+	expect(result.content).toEqual([
+		{
+			type: "text",
+			text: "File ID: F0PDF\n[resource slack://file/F0PDF: application/pdf; Slack sent the file but it could not be saved (disk full)]",
+		},
+		{ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
 	]);
 });
 

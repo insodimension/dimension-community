@@ -2,6 +2,7 @@ import type { ToolDefinition } from "@oh-my-pi/pi-coding-agent/extensibility/ext
 import { type } from "arktype";
 import { CONNECT_PATH, type CredentialStore, SlackSignInError } from "./credential";
 import type { SlackIdentity } from "./identity";
+import type { SlackFileBlob, SlackFileSaver } from "./local-file";
 import { type McpClient, type McpContent, McpRequestError, type McpTool, textOfResult } from "./mcp-client";
 import type { NativeRoutes } from "./native-routes";
 import { isRecord } from "./type-guards";
@@ -27,7 +28,10 @@ export interface SlackToolDeps {
 	readonly identity: SlackIdentity;
 	readonly api: WebApiClient;
 	readonly routes: NativeRoutes;
+	readonly saveFile: SlackFileSaver;
 }
+
+type ModelContent = Extract<McpContent, { type: "text" | "image" }>;
 
 const toolsSchema = type({
 	"tool?": type("string").describe(
@@ -51,10 +55,38 @@ function truncate(text: string, limit: number): string {
 	return text.length > limit ? `${text.slice(0, limit)}[...${text.length - limit} more chars]` : text;
 }
 
-function boundText(content: readonly McpContent[], limit: number): McpContent[] {
+function sizeLabel(bytes: number): string {
+	return bytes < 1024 ? `${bytes} bytes` : `${Math.round(bytes / 1024)} KB`;
+}
+
+async function fileLine(saveFile: SlackFileSaver, file: SlackFileBlob): Promise<string> {
+	try {
+		const saved = await saveFile(file);
+		return `[resource ${file.uri}: ${file.mimeType}, ${sizeLabel(saved.bytes)}, saved to ${saved.path}; open that path with the read tool to see its contents]`;
+	} catch (cause) {
+		return `[resource ${file.uri}: ${file.mimeType}; Slack sent the file but it could not be saved (${cause instanceof Error ? cause.message : String(cause)})]`;
+	}
+}
+
+async function saveFiles(saveFile: SlackFileSaver, content: readonly McpContent[]): Promise<ModelContent[]> {
+	const kept: ModelContent[] = [];
+	for (const block of content) {
+		if (block.type !== "file") {
+			kept.push(block);
+			continue;
+		}
+		const text = await fileLine(saveFile, block);
+		const previous = kept.at(-1);
+		if (previous?.type === "text") kept[kept.length - 1] = { type: "text", text: `${previous.text}\n${text}` };
+		else kept.push({ type: "text", text });
+	}
+	return kept;
+}
+
+function boundText(content: readonly ModelContent[], limit: number): ModelContent[] {
 	const total = content.reduce((sum, block) => sum + (block.type === "text" ? block.text.length : 0), 0);
 	if (total <= limit) return [...content];
-	const kept: McpContent[] = [];
+	const kept: ModelContent[] = [];
 	let remaining = limit;
 	let cut = false;
 	for (const block of content) {
@@ -197,7 +229,7 @@ async function invoke(deps: SlackToolDeps, wanted: ToolAccess, params: typeof ca
 		? await route.run(args, deps.api, signal)
 		: await withSlackErrors(() => deps.client.callTool(tool.name, args, signal));
 	if (result.isError) throw new Error(`Slack ${tool.name} failed: ${textOfResult(result) || "no detail given"}`);
-	const content = boundText(result.content, RESULT_CHARS);
+	const content = boundText(await saveFiles(deps.saveFile, result.content), RESULT_CHARS);
 	return { content: content.length > 0 ? content : [{ type: "text" as const, text: "(no output)" }] };
 }
 
