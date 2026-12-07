@@ -1,7 +1,7 @@
 {
 	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
 	"name": "example-agents",
-	"version": "0.1.6",
+	"version": "0.1.7",
 	"description": "An example of how to share an agent: one space with a sample marketing lead that starts switched off.",
 	"author": {
 		"name": "Dimension"
@@ -63,12 +63,6 @@
 						],
 						"start": "session",
 						"session": "session",
-						"actions": [
-							"jobs",
-							"environment",
-							"dock",
-							"sound"
-						],
 						"sections": {
 							"thread": "independent-thread",
 							"composer": "independent-composer",
@@ -103,6 +97,12 @@
 						]
 					}
 				}
+			],
+			"railActions": [
+				{ "id": "jobs", "label": "Jobs", "icon": "layers", "order": 0, "placement": "topBar", "target": "jobs", "spaces": ["example-hub"] },
+				{ "id": "environment", "label": "Environment", "icon": "layers", "order": 2, "placement": "topBar", "target": "environment", "spaces": ["example-hub"] },
+				{ "id": "sound", "label": "Sound", "icon": "speaker", "order": 3, "placement": "topBar", "target": "sound", "spaces": ["example-hub"] },
+				{ "id": "dock", "label": "Dock", "icon": "panel", "order": 4, "placement": "topBar", "target": "dock", "spaces": ["example-hub"] }
 			]
 		}
 	}
