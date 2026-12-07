@@ -650,15 +650,15 @@
 			"source": "./packs/dopamine-debt",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/dopamine-debt-v0.7.3/dopamine-debt-0.7.3.tgz",
-				"sha256": "84c8c19bf210d7d4ffbeea0e6b4a9b53f13e12565e0b4fcece8b7fc2f812cb19",
-				"size": 183423
+				"url": "https://github.com/insodimension/dimension-community/releases/download/dopamine-debt-v0.7.4/dopamine-debt-0.7.4.tgz",
+				"sha256": "d64b1c7016647cc5cc01b76c5596dd09183075c2b77d56a21eae2b62d0ebefab",
+				"size": 183194
 			},
 			"pluginId": "dopamine-debt",
 			"title": "Dopamine Debt",
 			"icon": "packs/dopamine-debt/assets/icon.svg",
 			"description": "Makes deadpan, meme-led comedy explainer films about your channel's subject, with the house style as guidance and an optional score you can run on the script and the cut.",
-			"version": "0.7.3",
+			"version": "0.7.4",
 			"author": {
 				"name": "Dimension"
 			},
@@ -1192,15 +1192,15 @@
 			"source": "./packs/image",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/image-v0.1.2/image-0.1.2.tgz",
-				"sha256": "6a7abc8b7bd327ac9586d64864bb5dd02b56b1b517fdc9f905a27ec6c0132ad6",
-				"size": 3457
+				"url": "https://github.com/insodimension/dimension-community/releases/download/image-v0.1.3/image-0.1.3.tgz",
+				"sha256": "93d27272f119b98be686c9547b2b479843e4a4a4a8c8f3762423af27166aaad7",
+				"size": 3734
 			},
 			"pluginId": "image",
 			"title": "Image",
 			"icon": "packs/image/assets/icon.svg",
 			"description": "Make and edit images, and cut out transparent backgrounds on your computer. Pick any model for a single picture.",
-			"version": "0.1.2",
+			"version": "0.1.3",
 			"author": {
 				"name": "Dimension"
 			},
