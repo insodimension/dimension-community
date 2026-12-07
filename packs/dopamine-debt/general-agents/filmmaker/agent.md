@@ -5,7 +5,6 @@ description: Makes deadpan, meme-led comedy explainer films for your channel, wi
 specVersion: 1
 defaultEnabled: true
 identity:
-  prompt: append
   personality: none
 capabilities:
   plugins: ["@space", youtube, image, watch]
