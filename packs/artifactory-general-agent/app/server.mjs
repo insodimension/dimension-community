@@ -7138,11 +7138,16 @@ function buildScope(aliases, options) {
 }
 
 // ../../../omp/packages/coding-agent/src/config/agent-baseline.ts
+var BASELINE_PLUGINS_TOKEN = "@baseline";
 var SPACE_PLUGINS_TOKEN = "@space";
 var USER_SOURCES_TOKEN = "@user";
 var PROJECT_SOURCES_TOKEN = "@project";
 var FOLDER_SOURCE_TOKENS = [USER_SOURCES_TOKEN, PROJECT_SOURCES_TOKEN];
-var PLUGIN_LIST_TOKENS = [SPACE_PLUGINS_TOKEN, ...FOLDER_SOURCE_TOKENS];
+var PLUGIN_LIST_TOKENS = [
+  SPACE_PLUGINS_TOKEN,
+  BASELINE_PLUGINS_TOKEN,
+  ...FOLDER_SOURCE_TOKENS
+];
 
 // ../../../omp/packages/tui/src/model-role-ids.ts
 var CHAT_MODEL_ROLE_IDS = [
