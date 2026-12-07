@@ -1193,8 +1193,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/image-v0.1.3/image-0.1.3.tgz",
-				"sha256": "b32e088adf6f10582da3b2e51f8c1fd039243a8fdc446cee0815a5b76b5d403d",
-				"size": 3705
+				"sha256": "93d27272f119b98be686c9547b2b479843e4a4a4a8c8f3762423af27166aaad7",
+				"size": 3734
 			},
 			"pluginId": "image",
 			"title": "Image",
