@@ -191,15 +191,15 @@
 			"source": "./packs/browser",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/browser-v0.9.28/browser-0.9.28.tgz",
-				"sha256": "c5a121a12f958fa6d176dac3a99b55da4116a35389e6672b07382bf013f89475",
-				"size": 1998294
+				"url": "https://github.com/insodimension/dimension-community/releases/download/browser-v0.9.29/browser-0.9.29.tgz",
+				"sha256": "d957ec8291647c1457778e4d4e6050c76a447185cd1ea7fa91ffddf327e61c65",
+				"size": 1998383
 			},
 			"pluginId": "browser",
 			"title": "Browser",
 			"icon": "globe",
 			"description": "A real browser beside your chat that your agent drives while you watch. Tabs, persistent logged-in profiles, circle-to-annotate, and an optional fast task agent (jev).",
-			"version": "0.9.28",
+			"version": "0.9.29",
 			"author": {
 				"name": "Dimension"
 			},
@@ -1868,15 +1868,15 @@
 			"source": "./packs/swiss-knife",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/swiss-knife-v0.7.8/swiss-knife-0.7.8.tgz",
-				"sha256": "0ff6e21eee11330007cba313d667a764740897c776f644c8109e5327d58d58d0",
-				"size": 2279060
+				"url": "https://github.com/insodimension/dimension-community/releases/download/swiss-knife-v0.7.9/swiss-knife-0.7.9.tgz",
+				"sha256": "84d87f82bdc6e8ea8a4e81cfb620a4d6d8b9d7c3fa5d6045e5dfe6810080e9e9",
+				"size": 2287839
 			},
 			"pluginId": "swiss-knife",
 			"title": "Swiss Knife",
 			"icon": "packs/swiss-knife/assets/icon.webp",
 			"description": "A few small helpers in one switch: your agent can show you files as cards you can open and mark up, a library finds every file you have made, and it stops the agent adding code comments.",
-			"version": "0.7.8",
+			"version": "0.7.9",
 			"author": {
 				"name": "Dimension"
 			},
