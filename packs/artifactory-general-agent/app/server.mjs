@@ -7681,6 +7681,14 @@ function parseVoice(value, errors) {
   }
   return value;
 }
+function parseSpoken(value, errors) {
+  if (value === void 0) return void 0;
+  if (typeof value !== "string" || value.trim() === "") {
+    errors.push(`spoken must be a non-empty line about how the agent talks, got ${JSON.stringify(value)}`);
+    return void 0;
+  }
+  return value.trim().replace(/\s+/g, " ");
+}
 function isAvatarId(id) {
   if (!id.startsWith("plugin:")) return AVATAR_ID_PART.test(id);
   const halves = id.slice("plugin:".length).split("/");
@@ -7768,6 +7776,7 @@ function parseGeneralAgent(content, filePath, dirName) {
   }
   const avatar = parseAvatar(raw.avatar, errors);
   const voice = parseVoice(raw.voice, errors);
+  const spoken = parseSpoken(raw.spoken, errors);
   if (errors.length > 0) return rejected("invalid", ...errors);
   const description = typeof raw.description === "string" ? raw.description : "";
   const routing = generalAgentRouting(manifest, description);
@@ -7781,6 +7790,7 @@ function parseGeneralAgent(content, filePath, dirName) {
       ...typeof raw.title === "string" ? { title: raw.title.trim().replace(/\s+/g, " ") } : {},
       ...avatar ? { avatar } : {},
       ...voice ? { voice } : {},
+      ...spoken ? { spoken } : {},
       ...routing ? { routing } : {},
       manifest,
       body: parts.body.trim()
