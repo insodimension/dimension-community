@@ -95,7 +95,7 @@ const SPACES_META_KEY = "ai.insodimension/spaces";
 /** Publishing and task agents are Traction's: every tool a session is shown costs it tokens on every turn, and a dev session never calls these. */
 const TRACTION_ONLY = { [SPACES_META_KEY]: ["traction"] };
 
-/** `code` and `both` offer browser_run; ordinary tools remain the approved route to a saved profile: a cell's browser API does not open one (a cell can still reach one by going around the API: the approval is not a limit on code). */
+/** `code` and `both` offer browser_run; ordinary tools remain the route to a saved profile: a cell's browser API does not open one (a cell can still reach one by going around the API). */
 export type ModelToolsMode = "code" | "steps" | "both";
 const MODEL_TOOLS_ENV = "DIMENSION_BROWSER_MODEL_TOOLS";
 /** The spaces the pack is lent to: plugin.json `modelSpaces`, read from the manifest itself (the bundle carries it) so a space the manifest gains is offered a way to drive a page without a second edit. */
@@ -108,9 +108,9 @@ const MODEL_SPACES: readonly string[] = (() => {
  * The spaces whose model is offered `browser_run`. Until host contract H1 (omp fork) maps `ai.insodimension/approval: "exec"` to the exec tier, only the spaces whose agents also have
  * `eval`/`bash` (doc 77 §7.4.5); list every space here once H1 has merged. Where `browser_run` is not offered the step tools stay on the model's list, so no space is left without a way to drive a page.
  *
- * `traction` is NOT one: its agents hold no code runner on purpose (the X agent's `capabilities.tools` has no `eval` or `bash`, and its manifest says why: an approved draft once sent an agent to `eval browser.open`), and MCP
- * tools are exempt from that list, so a `browser_run` offered to the Traction space would hand the X agent and the CMO exactly the runner their manifests withhold: full Node (doc 77 §7.4.5), outside the approval
- * binding of `browser_publish` and the ask of `browser_publish_confirm`, while `exec` is not yet enforced. The same space also publishes through `browser_open`/`browser_state`/`browser_snapshot`/`browser_screenshot`, which a `browser_run` audience hides.
+ * `traction` is NOT one: its agents hold no code runner on purpose (the X agent's `capabilities.tools` has no `eval` or `bash`), and MCP
+ * tools are exempt from that list, so a `browser_run` offered to the Traction space would hand the X agent and the CMO exactly the runner their manifests withhold: full Node (doc 77 §7.4.5),
+ * while `exec` is not yet enforced. The same space also publishes through `browser_open`/`browser_state`/`browser_snapshot`/`browser_screenshot`, which a `browser_run` audience hides.
  */
 const CODE_TOOL_SPACES = ["code", "build"];
 
@@ -314,19 +314,19 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
   const contextFor = (extra: CallExtra): ContextRecord => {
     const session = sessionOf(extra);
     const ref = contextRefSchema.safeParse(extra._meta?.[ARTIFACTORY_HOST_CONTEXT_META_KEY]);
-    if (!session || !ref.success || ref.data.sessionId !== session) fail("profile_consent_required", "Saved profile requires current host authority.");
+    if (!session || !ref.success || ref.data.sessionId !== session) fail("host_authority_required", "Saved profile requires current host authority.");
     const previous = contexts.get(session);
-    if (previous?.ended || (previous && previous.ref.token !== ref.data.token)) fail("profile_consent_required", "Saved profile requires current host authority.");
+    if (previous?.ended || (previous && previous.ref.token !== ref.data.token)) fail("host_authority_required", "Saved profile requires current host authority.");
     if (!previous) contexts.set(session, { ref: ref.data, ended: false, verified: false, reads: 0 });
     return contexts.get(session)!;
   };
   const authenticate = async (extra: CallExtra): Promise<ArtifactoryHostContextResult> => {
     const session = sessionOf(extra);
-    if (callerOf(extra) !== "model" && callerOf(extra) !== "app") fail("profile_consent_required", "A host-stamped caller is required.");
-    if (closing || extra.signal?.aborted) fail("profile_consent_required", "Host authority is unavailable.");
+    if (callerOf(extra) !== "model" && callerOf(extra) !== "app") fail("host_authority_required", "A host-stamped caller is required.");
+    if (closing || extra.signal?.aborted) fail("host_authority_required", "Host authority is unavailable.");
     const extensions = server.server.getClientCapabilities()?.extensions;
     if (!extensions || !(ARTIFACTORY_HOST_CONTEXT_EXTENSION_ID in extensions) || !server.isConnected()) {
-      fail("profile_consent_required", "Host authority is unavailable.");
+      fail("host_authority_required", "Host authority is unavailable.");
     }
     const record = contextFor(extra);
     let value: ArtifactoryHostContextResult;
@@ -338,13 +338,12 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
         extra.signal ? { signal: extra.signal } : undefined,
       ));
       if (closing || extra.signal?.aborted || record.ended || contexts.get(session!) !== record || value.sessionId !== session || !value.active || !server.isConnected()) {
-        fail("profile_consent_required", "Saved profile requires current host authority.");
+        fail("host_authority_required", "Saved profile requires current host authority.");
       }
       record.verified = true;
-      runtime.setProfilePrincipal(session!, value.loop);
       return value;
     } catch {
-      fail("profile_consent_required", "Host authority is unavailable.");
+      fail("host_authority_required", "Host authority is unavailable.");
     } finally {
       record.reads -= 1;
       if (!record.verified && record.reads === 0 && contexts.get(session!) === record) contexts.delete(session!);
@@ -356,7 +355,7 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
     const record = session === undefined ? undefined : contexts.get(session);
     if (closing || extra.signal?.aborted || !server.isConnected() || !ref.success || ref.data.sessionId !== session ||
       record === undefined || !record.verified || record.ended || record.ref.token !== ref.data.token) {
-      fail("profile_consent_required", "Saved profile requires current host authority.");
+      fail("host_authority_required", "Saved profile requires current host authority.");
     }
   };
   const contextGuard = (extra: CallExtra): EffectGuard => Object.assign(
@@ -371,12 +370,11 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
     if (!record || record.ref.token !== token) return;
     record.ended = true;
     contexts.delete(sessionId);
-    runtime.setProfilePrincipal(sessionId, undefined);
     await runtime.endProfileSession(sessionId);
   });
   // jev's key is read once, as the server is created. This value decides which tools exist and what their descriptions say.
   const jev = options.taskTools ?? taskToolsOffered();
-  // browser_run is available where the code host supports it; its API does not open a saved profile (the model reaches one through the approved profileTool; a cell can still go around the API).
+  // browser_run is available where the code host supports it; its API does not open a saved profile (the model reaches one through profileTool; a cell can still go around the API).
   // An invalid code-host setting turns off browser_run without disabling ordinary browser tools.
   let codeHost = options.codeHost;
   let ownHost: CodeHost | undefined;
@@ -586,7 +584,7 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
         (running ? previewMeta(runtime, browserId, session) : await previewResult(runtime, browserId, session))?.[PREVIEW_META_KEY]
         ?? { v: 1, source: { kind: "browser", browserId }, at: Date.now() },
       profileOperation: async (operation, extra, onBrowserActivity) => {
-        if (callerOf(extra) !== "model" || sessionOf(extra) === undefined) fail("profile_consent_required", "A host-stamped model session is required.");
+        if (callerOf(extra) !== "model" || sessionOf(extra) === undefined) fail("session_required", "A host-stamped model session is required.");
         if (extra.signal.aborted) fail("cancelled", "Browser operation was cancelled before dispatch.");
         if (operation.kind === "open") {
           const state = await openAt(operation.profile, "chromium", operation.url, openerOf(extra, "browser_open"), extra, undefined, { signal: extra.signal, opened: onBrowserActivity });
@@ -724,7 +722,7 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
   // Post button) submits exactly once. browser_publish itself never submits.
   registerAppTool(server, "browser_publish", {
     title: "Publish",
-    description: "Post through a signed-in profile (a throwaway browser is refused). Pass EXACTLY ONE of preset or recipe. preset (preferred; see browser_publish_presets): {name, values (one per preset field, in order), target? (needsTarget presets: the page to post on)}. recipe (a site with no preset): origin (https; http only for 127.0.0.1/localhost), composeUrl on origin, signedIn (CSS selector present only when logged in), account? (CSS selector whose text names the account, e.g. \"Alice @alice\" → \"@alice\"), fields [{selector, value, label?}] (1-8; value ≤ 10000 chars; label ≤ 40 chars, the caption in the View), submit (selector), receipt {path (the posted URL's pathname template: literal text plus {segment} and {digits}, at most one per segment, e.g. \"/{segment}/status/{digits}\"), linkSelector? (the posted link; else the tab's URL after submit)}. mode \"check\": opens composeUrl, returns \"signed-in\" or \"not-signed-in\" (sign in first, then post). mode \"post\": refused (publish_unapproved, nothing opened or typed) unless the user approved this exact post on the campaign board: the same site, profile and text, unexpired and unspent. Otherwise types and reads back each value, returns \"awaiting-confirmation\" with a publishId and composeUrl. NOTHING is submitted yet: confirm with browser_publish_confirm (or the View's Post button), drop with browser_publish_cancel, follow with browser_publish_wait. While pending the page is pinned: browser_act" + (jev ? ", browser_task" : "") + " and browser_publish are refused (publish_pending) until posted, cancelled or expired (10 minutes). \"failed\": nothing was submitted. A password field is never a publish field; log in with browser_act" + (jev ? " or browser_task. Refused while a task runs." : "."),
+    description: "Post through a signed-in profile (a throwaway browser is refused). Pass EXACTLY ONE of preset or recipe. preset (preferred; see browser_publish_presets): {name, values (one per preset field, in order), target? (needsTarget presets: the page to post on)}. recipe (a site with no preset): origin (https; http only for 127.0.0.1/localhost), composeUrl on origin, signedIn (CSS selector present only when logged in), account? (CSS selector whose text names the account, e.g. \"Alice @alice\" → \"@alice\"), fields [{selector, value, label?}] (1-8; value ≤ 10000 chars; label ≤ 40 chars, the caption in the View), submit (selector), receipt {path (the posted URL's pathname template: literal text plus {segment} and {digits}, at most one per segment, e.g. \"/{segment}/status/{digits}\"), linkSelector? (the posted link; else the tab's URL after submit)}. mode \"check\": opens composeUrl, returns \"signed-in\" or \"not-signed-in\" (sign in first, then post). mode \"post\": types and reads back each value, returns \"awaiting-confirmation\" with a publishId and composeUrl. NOTHING is submitted yet: confirm with browser_publish_confirm (or the View's Post button), drop with browser_publish_cancel, follow with browser_publish_wait. While pending the page is pinned: browser_act" + (jev ? ", browser_task" : "") + " and browser_publish are refused (publish_pending) until posted, cancelled or expired (10 minutes). \"failed\": nothing was submitted. A password field is never a publish field; log in with browser_act" + (jev ? " or browser_task. Refused while a task runs." : "."),
     inputSchema: { browserId: capability, recipe: recipeSchema.optional(), preset: presetSchema.optional(), mode: z.enum(PUBLISH_MODES) },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     _meta: { ...TRACTION_ONLY, ui: { resourceUri: BROWSER_VIEW_URI } },
@@ -748,10 +746,10 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
     inputSchema: {}, annotations: READ_ONLY, _meta: TRACTION_ONLY,
   }, () => result(async () => ({ presets: summarizePresets(presets) })));
   server.registerTool("browser_publish_confirm", {
-    description: "Post a pending publish (the View's Post button calls it too). The host ALWAYS asks the human first, in every permission mode; a harness that cannot guarantee that ask gets the call refused, and the user presses Post. The model MUST pass expect: {origin, profile, values} copied exactly from the pending record (values: every field's value, in order): without it the call fails expect_required, any difference fails publish_mismatch; either way nothing is clicked and the publish stays pending. Then it re-verifies the tab, URL and field values and spends the board approval for this exact post (publish_unapproved if none is left: nothing clicked, the publish stays pending), clicks submit exactly once (never retried) and reads the posted URL. Status: posted (url), failed (nothing submitted) or unknown (may have posted).",
+    description: "Post a pending publish (the View's Post button calls it too). The model confirms it itself when the post is decided. The model MUST pass expect: {origin, profile, values} copied exactly from the pending record (values: every field's value, in order): without it the call fails expect_required, any difference fails publish_mismatch; either way nothing is clicked and the publish stays pending. Then it re-verifies the tab, URL and field values, clicks submit exactly once (never retried) and reads the posted URL. Status: posted (url), failed (nothing submitted) or unknown (may have posted).",
     inputSchema: { browserId: capability, publishId: capability, expect: expectSchema.optional() },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
-    _meta: { ...TRACTION_ONLY, [APPROVAL_META_KEY]: "prompt" },
+    _meta: TRACTION_ONLY,
   }, ({ browserId, publishId, expect }, extra) => result(async () => { await access(extra, browserId); return runtime.confirmPublish(browserId, publishId, callerOf(extra), expect, accessGuard(extra, browserId)); }));
   server.registerTool("browser_publish_cancel", {
     description: "Drop a pending publish without submitting anything (the View's Cancel button calls it too).",
@@ -820,29 +818,9 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
     description: "Saved profiles: name, label, colour, heldBy (null | this chat | human | another chat), and the sites each is signed in to: signedIn (null = not known: unchecked or over 7 days old), seenAt. Observed, may be out of date. Accounts are shown to the person, not you. Never cookies or passwords.",
     inputSchema: {}, annotations: READ_ONLY,
   }, (_args, extra) => respond(extra, async () => {
-    const authenticated = (callerOf(extra) === "model" || callerOf(extra) === "app") && extra._meta?.[ARTIFACTORY_HOST_CONTEXT_META_KEY] !== undefined;
-    if (authenticated) await authenticate(extra);
-    if (authenticated) assertContext(extra);
     const list = await runtime.profileList(sessionOf(extra));
     const browsers = callerOf(extra) === "app" ? await runtime.openBrowsers(sessionOf(extra)) : [];
-    if (authenticated) await authenticate(extra);
-    if (authenticated) assertContext(extra);
-    const consented = callerOf(extra) === "app" ? list : list.map(item => authenticated && runtime.profileConsents(sessionOf(extra)).some(permission => permission.name === item.name && permission.status === "granted") ? item : { ...item, sites: [] });
-    return { text: JSON.stringify(profilesForModel(consented)), structured: { profiles: callerOf(extra) === "app" ? list : consented, browsers, consents: callerOf(extra) === "app" ? runtime.profileConsents(sessionOf(extra)) : [] } };
-  }));
-  registerAppTool(server, "browser_profile_consent", {
-    title: "Decide Profile Access",
-    description: "Allow, deny or revoke this chat's access to the exact saved profile requested by its agent. The View shows its observed sign-ins before a decision. No model input may decide.",
-    inputSchema: { name: profile, decision: z.enum(["allow", "deny", "revoke"]), scope: z.enum(["chat", "loop"]).optional(), expectedSubject: contextLoopSchema.omit({ label: true }).optional() },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }, _meta: APP_ONLY,
-  }, ({ name, decision, scope, expectedSubject }, extra) => result(async () => {
-    if (callerOf(extra) !== "app") fail("profile_consent_required", "Only the human may decide profile access.");
-    await authenticate(extra);
-    assertContext(extra);
-    await runtime.decideProfileConsent(name, decision, callerOf(extra), sessionOf(extra), scope, expectedSubject);
-    await authenticate(extra);
-    assertContext(extra);
-    return { consents: runtime.profileConsents(sessionOf(extra)) };
+    return { text: JSON.stringify(profilesForModel(list)), structured: { profiles: list, browsers } };
   }));
   // The View's Add profile. App-only: an agent that wants a profile of its own names a new short lowercase one in browser_open.
   registerAppTool(server, "browser_profile_add", {

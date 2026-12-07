@@ -1,8 +1,6 @@
 import type { ConnectionObservations } from "./connection.js";
 import type { LiveFrame } from "./engines/types.js";
 import type { ProfileColour, ResolvedProfileMeta } from "./profile-meta.js";
-import type { ArtifactoryLoopPrincipal } from "@dimension/sdk/artifactory";
-export type { ArtifactoryLoopPrincipal } from "@dimension/sdk/artifactory";
 
 /** Refresh externally, then assert local authority synchronously in the effect's dispatch continuation. */
 export interface EffectGuard {
@@ -270,7 +268,6 @@ export interface PublishRecord {
 /**
  * What a confirm says it is posting: the pending record's `origin`, `profile`
  * and every field's `value` in field order, exactly as the record showed them.
- * The host's Allow card shows these args, so the human approves exactly this.
  */
 export interface PublishExpectation {
   origin: string;
@@ -415,8 +412,6 @@ export interface ProfileHold { by: "person" | "agent"; task: boolean; takenOver:
  * an id is a capability) so the View can reach it and close it.
  */
 export interface ProfileListing { name: string; label: string; colour: ProfileColour; avatar?: string; heldBy: ProfileHolder; hold?: ProfileHold; browserId?: string; sites: ProfileSiteListing[] }
-/** A saved-profile request belongs to one host-stamped chat, not to a browser id. */
-export interface ProfileConsent { name: string; label: string; sites: ProfileSiteListing[]; status: "pending" | "granted"; scope: "chat" | "loop"; subject?: Pick<ArtifactoryLoopPrincipal, "workspaceId" | "id" | "origin">; loopLabel?: string; expiresAt?: number }
 /** A browser this chat holds that is not a saved profile: a Private one, or the person's own Chrome. Only the View is sent these. */
 export interface OpenBrowserListing { browserId: string; kind: "private" | "chrome"; hold: ProfileHold }
 /** What leaving a browser did to it: closed, or kept because something of an agent's (or the person's) still depends on it. */
@@ -523,14 +518,7 @@ export interface BrowserRuntimePort {
   requireSavedProfileAccess(browserId: string, caller?: ToolCaller, session?: string, allowClosed?: boolean): void;
   /** Synchronous metadata only, including a saved browser whose close is retryable. */
   needsProfileAuthority(browserId: string): boolean;
-  /** Install only the principal returned by an authenticated host authority read; undefined denies standing access. */
-  setProfilePrincipal(sessionId: string, principal: ArtifactoryLoopPrincipal | undefined): void;
-  /** Clear this chat's ephemeral authority and grants before stopping its matching task. */
   endProfileSession(sessionId: string): Promise<void>;
-  /** Pending requests and active grants for the View's host-stamped chat. */
-  profileConsents(session?: string): ProfileConsent[];
-  /** Human-only decision bound to the displayed stable subject; the expectation never selects authority. */
-  decideProfileConsent(name: string, decision: "allow" | "deny" | "revoke", caller?: ToolCaller, session?: string, scope?: "chat" | "loop", expectedSubject?: ProfileConsent["subject"]): Promise<void>;
   /** The browsers this chat holds that are not saved profiles (Private ones, the person's own Chrome), for the View's menu; never another chat's. */
   openBrowsers(asker?: string): Promise<OpenBrowserListing[]>;
   /** The label, colour and avatar of every saved profile that has any observation, for the connection report. */
