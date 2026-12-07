@@ -12,8 +12,9 @@ Generate and edit images in any Dimension session, whatever the harness.
 - **Edits, masks and transparency.** Reference and edit images, masked repaints, transparent backgrounds, and local
   cut-outs, crops, resizes and format changes that cost nothing.
 
-The pack names Dimension's image server in its manifest (`hostedServers`), so every harness gets these tools while the
-pack is on and none while it is off: `image_generate`, `image_models`, `image_process`, `image_mask`.
+The pack names Dimension's image server in its manifest (`hostedServers`). While an enabled pack names it, every session
+of every harness gets `image_generate`, `image_models`, `image_process` and `image_mask`. Turn this pack off and they go,
+unless another enabled pack names the same server.
 Pictures are saved under Dimension's images folder, one subfolder per session, unless a call names `outDir`.
 Design: `docs/design/101-image-generation.md` in the Dimension repo.
 
