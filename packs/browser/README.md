@@ -903,8 +903,8 @@ site's page and tested against copies of it, not yet seen on the live sites.
 
 ## Browser dock entry
 
-Installing the pack adds **Browser** to the dock's switch menu (component `browser`,
-a dock **launcher**: `launch: { tool: "browser_view", args: { profile: "default" } }`).
+Installing the pack adds **Browser** to the dock's switch menu (a declared action
+`browser` with `"placement": "dock"` that opens `browser_view` with `{ "profile": "default" }`).
 It is not a panel. Choosing it seats nothing in the dock and leaves the dock's current
 panel as it was; it opens the live Browser View as a tab with the Browser icon in the
 artifact column beside the chat, or selects that tab when it is already open. In a
