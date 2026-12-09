@@ -191,9 +191,9 @@
 			"source": "./packs/browser",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/browser-v0.9.29/browser-0.9.29.tgz",
-				"sha256": "d957ec8291647c1457778e4d4e6050c76a447185cd1ea7fa91ffddf327e61c65",
-				"size": 1998383
+				"url": "https://github.com/insodimension/dimension-community/releases/download/browser-v0.9.30/browser-0.9.30.tgz",
+				"sha256": "ed4cd7ef2ad2a164d8809749738218f729ec3c93a296f08b08b1815c18fd23e1",
+				"size": 1998361
 			},
 			"pluginId": "browser",
 			"title": "Browser",
@@ -213,7 +213,7 @@
 				"annotations"
 			],
 			"requires": {
-				"dimension": ">=0.12.14"
+				"dimension": ">=0.12.26"
 			}
 		},
 		{
@@ -221,14 +221,14 @@
 			"source": "./packs/build",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/build-v0.1.9/build-0.1.9.tgz",
-				"sha256": "14fe99249abf266a13723d9e37dd4ea5ab2fe4833a3c58309d37bfb17bd0249a",
-				"size": 172490
+				"url": "https://github.com/insodimension/dimension-community/releases/download/build-v0.1.10/build-0.1.10.tgz",
+				"sha256": "7cd5c3c707977be70b7105fdb19271119cd33583620cc055cb04324069aee30c",
+				"size": 172624
 			},
 			"pluginId": "build",
 			"title": "Build",
 			"description": "A workspace for coding put together entirely from plugins. Install it beside Code and swap any part without touching the app.",
-			"version": "0.1.9",
+			"version": "0.1.10",
 			"author": {
 				"name": "Dimension"
 			},
@@ -242,7 +242,7 @@
 				"build"
 			],
 			"requires": {
-				"dimension": ">=0.10.5"
+				"dimension": ">=0.12.26"
 			},
 			"channel": "canary",
 			"spaces": [
@@ -281,14 +281,14 @@
 			"source": "./packs/chat",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/chat-v0.2.10/chat-0.2.10.tgz",
-				"sha256": "18a68db147f520e7e3dfe66f65a1fb108a2ebdfee966f3dbdf7a23267868fe26",
-				"size": 786109
+				"url": "https://github.com/insodimension/dimension-community/releases/download/chat-v0.2.11/chat-0.2.11.tgz",
+				"sha256": "9c29830fc0f8de20eb25107a30c8007318c31a0cc8bce616592964ddcc38f631",
+				"size": 786167
 			},
 			"pluginId": "chat",
 			"title": "Chat",
 			"description": "A calm space for talking to Aether, with no code or branches in sight, your past sessions listed and a viewer for the documents, slides and images it makes.",
-			"version": "0.2.10",
+			"version": "0.2.11",
 			"author": {
 				"name": "Dimension"
 			},
@@ -303,7 +303,7 @@
 				"chat"
 			],
 			"requires": {
-				"dimension": ">=0.11.23"
+				"dimension": ">=0.12.26"
 			},
 			"spaces": [
 				{
@@ -687,14 +687,14 @@
 			"source": "./packs/example-agents",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/example-agents-v0.1.6/example-agents-0.1.6.tgz",
-				"sha256": "ce07811850bf2d1dbbd02653cdbd6c37aadd433c1444301f011850afb1d81146",
-				"size": 1629
+				"url": "https://github.com/insodimension/dimension-community/releases/download/example-agents-v0.1.7/example-agents-0.1.7.tgz",
+				"sha256": "23fed9c1a051566d032a1a6b556b135766728ad140b20def781411825ea72b94",
+				"size": 1728
 			},
 			"pluginId": "example-agents",
 			"title": "Example Agents",
 			"description": "An example of how to share an agent: one space with a sample marketing lead that starts switched off.",
-			"version": "0.1.6",
+			"version": "0.1.7",
 			"author": {
 				"name": "Dimension"
 			},
@@ -707,7 +707,7 @@
 				"example"
 			],
 			"requires": {
-				"dimension": ">=0.10.5"
+				"dimension": ">=0.12.26"
 			},
 			"channel": "canary",
 			"spaces": [
@@ -1868,9 +1868,9 @@
 			"source": "./packs/swiss-knife",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/swiss-knife-v0.7.9/swiss-knife-0.7.9.tgz",
-				"sha256": "84d87f82bdc6e8ea8a4e81cfb620a4d6d8b9d7c3fa5d6045e5dfe6810080e9e9",
-				"size": 2287839
+				"url": "https://github.com/insodimension/dimension-community/releases/download/swiss-knife-v0.7.10/swiss-knife-0.7.10.tgz",
+				"sha256": "cc4512fe9f7f59a8ced09e60149af81afd3d58572254ad0765b0d16706b07f2d",
+				"size": 2287843
 			},
 			"pluginId": "swiss-knife",
 			"title": "Swiss Knife",
@@ -1908,7 +1908,7 @@
 				"tools"
 			],
 			"requires": {
-				"dimension": ">=0.10.24"
+				"dimension": ">=0.12.26"
 			}
 		},
 		{
