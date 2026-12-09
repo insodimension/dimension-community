@@ -1,7 +1,7 @@
 {
 	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
 	"name": "swiss-knife",
-	"version": "0.7.9",
+	"version": "0.7.10",
 	"description": "A few small helpers in one switch: your agent can show you files as cards you can open and mark up, a library finds every file you have made, and it stops the agent adding code comments.",
 	"author": {
 		"name": "Dimension"
@@ -41,7 +41,7 @@
 			"category": "tools",
 			"toolLoading": "eager",
 			"requires": {
-				"dimension": ">=0.10.24"
+				"dimension": ">=0.12.26"
 			},
 			"supersedes": ["viewer", "ban-comments"],
 			"toolRenderer": [
@@ -196,16 +196,14 @@
 					]
 				}
 			],
-			"type": "component",
-			"components": [
+			"railActions": [
 				{
 					"id": "library",
-					"slot": "dock",
 					"label": "Library",
 					"icon": "grid",
-					"grants": ["artifactory:open"],
-					"launch": { "tool": "open_library" },
-					"order": 20
+					"order": 20,
+					"placement": "dock",
+					"session": { "artifactory": { "server": "viewer", "tool": "open_library" } }
 				}
 			]
 		}
