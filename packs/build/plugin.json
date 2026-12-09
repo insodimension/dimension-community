@@ -19,7 +19,7 @@
 			"category": "layout",
 			"defaultEnabled": true,
 			"requires": {
-				"dimension": ">=0.10.5"
+				"dimension": ">=0.12.26"
 			},
 			"channel": "canary",
 			"spaces": [

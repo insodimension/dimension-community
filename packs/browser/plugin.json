@@ -13,7 +13,7 @@
 		"ai.insodimension.dimension": {
 			"contractVersion": 1,
 			"agentBaseline": true,
-			"requires": { "dimension": ">=0.12.14" },
+			"requires": { "dimension": ">=0.12.26" },
 			"title": "Browser",
 			"icon": "globe",
 			"artifactories": [

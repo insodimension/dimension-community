@@ -41,7 +41,7 @@
 			"category": "tools",
 			"toolLoading": "eager",
 			"requires": {
-				"dimension": ">=0.10.24"
+				"dimension": ">=0.12.26"
 			},
 			"supersedes": ["viewer", "ban-comments"],
 			"toolRenderer": [

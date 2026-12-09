@@ -16,7 +16,7 @@
 	"extensions": {
 		"ai.insodimension.dimension": {
 			"contractVersion": 1,
-			"requires": { "dimension": ">=0.11.23" },
+			"requires": { "dimension": ">=0.12.26" },
 			"title": "Chat",
 			"category": "layout",
 			"defaultEnabled": true,
