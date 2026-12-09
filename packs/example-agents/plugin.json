@@ -1,7 +1,7 @@
 {
 	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
 	"name": "example-agents",
-	"version": "0.1.6",
+	"version": "0.1.7",
 	"description": "An example of how to share an agent: one space with a sample marketing lead that starts switched off.",
 	"author": {
 		"name": "Dimension"
@@ -18,7 +18,7 @@
 			"category": "layout",
 			"defaultEnabled": true,
 			"requires": {
-				"dimension": ">=0.10.5"
+				"dimension": ">=0.12.26"
 			},
 			"channel": "canary",
 			"spaces": [
@@ -39,36 +39,13 @@
 						"ca-workspace": "classic-workspace",
 						"ca-dock": "classic-dock"
 					},
-					"rail": {
-						"actions": [
-							{
-								"id": "new-session",
-								"label": "New session",
-								"icon": "plus",
-								"target": "new-session",
-								"kbd": "Cmd+N",
-								"primary": true
-							},
-							{
-								"id": "plugins",
-								"label": "Capabilities",
-								"icon": "box",
-								"target": "plugins"
-							}
-						]
-					},
+					"rail": {},
 					"workspace": {
 						"surfaces": [
 							"session"
 						],
 						"start": "session",
 						"session": "session",
-						"actions": [
-							"jobs",
-							"environment",
-							"dock",
-							"sound"
-						],
 						"sections": {
 							"thread": "independent-thread",
 							"composer": "independent-composer",
@@ -103,6 +80,14 @@
 						]
 					}
 				}
+			],
+			"railActions": [
+				{ "id": "new-session", "label": "New session", "icon": "plus", "order": 0, "target": "new-session", "kbd": "Cmd+N", "primary": true, "spaces": ["example-hub"] },
+				{ "id": "plugins", "label": "Capabilities", "icon": "box", "order": 1, "target": "plugins", "spaces": ["example-hub"] },
+				{ "id": "jobs", "label": "Jobs", "icon": "layers", "order": 0, "placement": "topBar", "target": "jobs", "spaces": ["example-hub"] },
+				{ "id": "environment", "label": "Environment", "icon": "layers", "order": 2, "placement": "topBar", "target": "environment", "spaces": ["example-hub"] },
+				{ "id": "sound", "label": "Sound", "icon": "speaker", "order": 3, "placement": "topBar", "target": "sound", "spaces": ["example-hub"] },
+				{ "id": "dock", "label": "Dock", "icon": "panel", "order": 4, "placement": "topBar", "target": "dock", "spaces": ["example-hub"] }
 			]
 		}
 	}

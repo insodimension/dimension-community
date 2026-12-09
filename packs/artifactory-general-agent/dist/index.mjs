@@ -4854,7 +4854,7 @@ function VoiceCard({ card, held, inUse, disabled, sampler, onPick }) {
 }
 function VoiceSection({ draft, set, editable, agentName, savedVoice, creating, kit, hasWorkspace, marked }) {
 	const { profiles, agents, sampler, assigner } = kit;
-	const lede = "How it sounds when it speaks. How it talks is its Spoken line, in Standing instructions.";
+	const lede = "How it sounds when it speaks. How it talks is the `spoken` key in its agent file.";
 	const aside = marked.has("voice") ? /* @__PURE__ */ jsx(ProposedBadge, {}) : void 0;
 	const [picked, setPicked] = useState(void 0);
 	const [inflight, setInflight] = useState(0);

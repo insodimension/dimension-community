@@ -2,7 +2,7 @@
 // project, you, the agent's own file; the most specific wins), and every voice profile visible from
 // the project as a card you can HEAR before you choose. Which profile resolves is the engine's word
 // (`speech/agents`); this section labels it and writes the layer you pick. How the agent TALKS is its
-// `Spoken:` line in Standing instructions: a separate thing, and the section says so.
+// `spoken:` key in its own file: a separate thing, and the section says so.
 import { Badge, cn, Icon } from "@fraym/ui";
 import { useState } from "react";
 import { heldByExtra } from "../src/agent-md";
@@ -294,7 +294,7 @@ export function VoiceSection({
 	readonly marked: ReadonlySet<string>;
 }) {
 	const { profiles, agents, sampler, assigner } = kit;
-	const lede = "How it sounds when it speaks. How it talks is its Spoken line, in Standing instructions.";
+	const lede = "How it sounds when it speaks. How it talks is the `spoken` key in its agent file.";
 	const aside = marked.has("voice") ? <ProposedBadge /> : undefined;
 	const [picked, setPicked] = useState<AssignScope | undefined>(undefined);
 	const [inflight, setInflight] = useState(0);
