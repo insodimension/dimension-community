@@ -39,24 +39,7 @@
 						"ca-workspace": "classic-workspace",
 						"ca-dock": "classic-dock"
 					},
-					"rail": {
-						"actions": [
-							{
-								"id": "new-session",
-								"label": "New session",
-								"icon": "plus",
-								"target": "new-session",
-								"kbd": "Cmd+N",
-								"primary": true
-							},
-							{
-								"id": "plugins",
-								"label": "Capabilities",
-								"icon": "box",
-								"target": "plugins"
-							}
-						]
-					},
+					"rail": {},
 					"workspace": {
 						"surfaces": [
 							"session"
@@ -99,6 +82,8 @@
 				}
 			],
 			"railActions": [
+				{ "id": "new-session", "label": "New session", "icon": "plus", "order": 0, "target": "new-session", "kbd": "Cmd+N", "primary": true, "spaces": ["example-hub"] },
+				{ "id": "plugins", "label": "Capabilities", "icon": "box", "order": 1, "target": "plugins", "spaces": ["example-hub"] },
 				{ "id": "jobs", "label": "Jobs", "icon": "layers", "order": 0, "placement": "topBar", "target": "jobs", "spaces": ["example-hub"] },
 				{ "id": "environment", "label": "Environment", "icon": "layers", "order": 2, "placement": "topBar", "target": "environment", "spaces": ["example-hub"] },
 				{ "id": "sound", "label": "Sound", "icon": "speaker", "order": 3, "placement": "topBar", "target": "sound", "spaces": ["example-hub"] },

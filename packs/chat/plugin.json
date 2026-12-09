@@ -65,24 +65,7 @@
 						]
 					},
 					"rail": {
-						"admits": ["calendar", "chat"],
-						"actions": [
-							{
-								"id": "new-session",
-								"label": "New session",
-								"icon": "plus",
-								"target": "new-session",
-								"kbd": "Cmd+N",
-								"primary": true
-							},
-							{
-								"id": "face",
-								"label": "Face to face",
-								"icon": "waveform",
-								"target": "surface",
-								"surface": "face"
-							}
-						]
+						"admits": ["calendar", "chat"]
 					},
 					"workspace": {
 						"surfaces": [
@@ -139,6 +122,8 @@
 				}
 			],
 			"railActions": [
+				{ "id": "new-session", "label": "New session", "icon": "plus", "order": 0, "target": "new-session", "kbd": "Cmd+N", "primary": true, "spaces": ["chat"] },
+				{ "id": "face", "label": "Face to face", "icon": "waveform", "order": 1, "target": "page", "surface": "face", "spaces": ["chat"] },
 				{ "id": "sound", "label": "Sound", "icon": "speaker", "order": 3, "placement": "topBar", "target": "sound", "spaces": ["chat"] }
 			],
 			"type": "layout",
