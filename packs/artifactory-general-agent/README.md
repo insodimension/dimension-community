@@ -79,7 +79,7 @@ under `voice`: `sampler` (hear a profile; one speaker at a time, app-wide) and `
 engine says (`speech/agents`) and the page labels it. A build without a door leaves it absent, and the
 control that would use it says so; a build without `speech/profiles` shows "no voice engine" and nothing else changes.
 
-The page declares `voice:sample` on its component to receive `voice` from the host; without that grant neither the sampler nor the assigner is lent.
+The page declares `voice:sample` on its component to receive `voice.sampler` and `voice:assign` to receive `voice.assigner` from the host; each door is lent only under its own grant, so the manifest shows that the page can write `voice.agents.<agent>`.
 
 The Context section comes the same way, through one more fill prop, `context`: `{ Section }`, a component the host owns that
 takes `{ agent }`, measures that agent through the engine and draws the section's body; the page adds only the heading

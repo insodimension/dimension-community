@@ -7165,14 +7165,19 @@ var CHAT_MODEL_ROLE_IDS = [
 var KIND_ROLE_IDS = ["image", "web", "speech", "dictation", "judge"];
 
 // ../../../omp/packages/coding-agent/src/config/model-role-ids.ts
-var CHAT_MODEL_ROLE_IDS2 = CHAT_MODEL_ROLE_IDS.flatMap(
-  (role) => role === "plan" ? [role, "designer"] : [role]
-);
+var CHAT_MODEL_ROLE_IDS2 = [...CHAT_MODEL_ROLE_IDS];
 var KIND_ROLE_IDS2 = [...KIND_ROLE_IDS, "live"];
 var MODEL_ROLE_IDS = [...CHAT_MODEL_ROLE_IDS2, ...KIND_ROLE_IDS2];
 var SEAT_MODEL_ROLE_IDS = CHAT_MODEL_ROLE_IDS2.filter(
   (role) => role !== "tiny" && role !== "memory"
 );
+
+// ../../../omp/packages/coding-agent/src/capability/prompt-block-id.ts
+var ID_WORD = "[a-z0-9_]+(?:-[a-z0-9_]+)*";
+var ID_PATTERN = new RegExp(`^${ID_WORD}(?:\\.${ID_WORD})+$`);
+function isPromptBlockId(value) {
+  return ID_PATTERN.test(value);
+}
 
 // ../../../omp/packages/coding-agent/src/config/agent-manifest.ts
 var REACH_WORDS = { none: true, all: true, space: true };
@@ -7203,7 +7208,8 @@ var SECTION_KEYS = [
   "workspace",
   "loop",
   "subagents",
-  "routing"
+  "routing",
+  "blocks"
 ];
 var FLAT_ALIASES2 = [
   { flat: ["tools"], section: "capabilities", nested: "tools" },
@@ -7301,6 +7307,7 @@ var subagentsSchema = type({
   "readSummarize?": "boolean",
   "+": "reject"
 });
+var blocksSchema = type("Record<string, string>");
 var SECTION_SCHEMAS = {
   identity: identitySchema,
   engine: engineSchema,
@@ -7310,7 +7317,8 @@ var SECTION_SCHEMAS = {
   workspace: workspaceSchema,
   loop: loopSchema,
   subagents: subagentsSchema,
-  routing: routingSchema
+  routing: routingSchema,
+  blocks: blocksSchema
 };
 function toStringList(value) {
   if (value === void 0) return void 0;
@@ -7447,6 +7455,22 @@ function narrowNameList(raw, field, filePath) {
     if (!names2.includes(name)) names2.push(name);
   }
   return names2;
+}
+function narrowBlockChoices(section, filePath) {
+  const choices = {};
+  for (const [id, plugin] of Object.entries(section)) {
+    if (!isPromptBlockId(id)) {
+      throw new AgentManifestError(
+        filePath,
+        `blocks.${id} is not a prompt block id (lowercase dot-joined words, e.g. harness.floor)`
+      );
+    }
+    if (typeof plugin !== "string" || plugin.trim() === "") {
+      throw new AgentManifestError(filePath, `blocks.${id} must name the plugin whose text this agent uses`);
+    }
+    choices[id] = plugin.trim();
+  }
+  return choices;
 }
 function narrowRouting(section, filePath) {
   const routing = {};
@@ -7640,6 +7664,7 @@ function parseAgentManifest(frontmatter, filePath) {
     };
   }
   if (sections.routing) manifest.routing = narrowRouting(sections.routing, filePath);
+  if (sections.blocks) manifest.blocks = narrowBlockChoices(sections.blocks, filePath);
   return { manifest, enrichedFrontmatter, diagnostics };
 }
 
