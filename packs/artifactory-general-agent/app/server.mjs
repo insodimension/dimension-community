@@ -7137,6 +7137,9 @@ function buildScope(aliases, options) {
   return scopeValue.current;
 }
 
+// ../../../omp/packages/coding-agent/src/capability/personality-id.ts
+var PERSONALITY_ID_SHAPE = /^[a-z][a-z0-9-]*$/;
+
 // ../../../omp/packages/coding-agent/src/config/agent-baseline.ts
 var BASELINE_PLUGINS_TOKEN = "@baseline";
 var SPACE_PLUGINS_TOKEN = "@space";
@@ -7222,7 +7225,7 @@ var FLAT_ALIASES2 = [
 ];
 var stringList = "string | string[]";
 var identitySchema = type({
-  "personality?": "'default' | 'friendly' | 'pragmatic' | 'none'",
+  "personality?": PERSONALITY_ID_SHAPE,
   "prompt?": "'replace' | 'append'",
   "self?": "'agent' | 'harness'",
   "+": "reject"
