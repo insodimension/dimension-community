@@ -860,6 +860,12 @@ var EMBER_RAIL_CSS = `
 	flex-direction: column;
 	padding: 10px 0 6px;
 }
+[data-slot="chat-rail"][data-compact] {
+	overflow: hidden;
+}
+[data-slot="chat-rail"][data-compact] .rail-label {
+	display: none;
+}
 [data-slot="chat-rail"] .er-compact-list {
 	display: flex;
 	flex-direction: column;
