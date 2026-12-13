@@ -1,4 +1,4 @@
-import { ActivityDot, FraymRailActions, Icon, IconButton, Input, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, VoicemailMark, sessionGroupsFromCatalog, useObservable, useRailActionSet, useRailSessionPresence, useStandardRootFacts } from "@fraym/ui";
+import { ActivityDot, FraymRailActions, FraymRailBrand, FraymRailFooter, Icon, IconButton, Input, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, VoicemailMark, sessionGroupsFromCatalog, useObservable, useRailActionSet, useRailSessionPresence, useStandardRootFacts } from "@fraym/ui";
 import { isValidElement, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
@@ -1491,6 +1491,31 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 	const spaceActions = useRailActionSet(facts.spaces, facts.mode.app);
 	const contributed = facts.contributedActions;
 	const extraActions = useMemo(() => [...spaceActions.filter((action) => action.target !== "new-session"), ...contributed ?? []], [spaceActions, contributed]);
+	const { identity } = facts;
+	const brand = useMemo(() => /* @__PURE__ */ jsx(FraymRailBrand, {
+		version: identity.version,
+		compact,
+		onToggle: actions.toggleCompact
+	}), [
+		identity.version,
+		compact,
+		actions.toggleCompact
+	]);
+	const footer = useMemo(() => /* @__PURE__ */ jsx(FraymRailFooter, {
+		userName: identity.userName,
+		userAvatarUrl: identity.userAvatarUrl,
+		planLabel: identity.planLabel,
+		productLabel: identity.productLabel,
+		compact,
+		onOpenUserMenu: actions.openUserMenu
+	}), [
+		identity.userName,
+		identity.userAvatarUrl,
+		identity.planLabel,
+		identity.productLabel,
+		compact,
+		actions.openUserMenu
+	]);
 	const [menu, setMenu] = useState(null);
 	const closeMenu = useCallback(() => setMenu(null), []);
 	const [renamingId, setRenamingId] = useState(null);
@@ -1586,18 +1611,10 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 			"data-compact": "",
 			className: "er-rail",
 			children: [
-				/* @__PURE__ */ jsxs("div", {
+				brand,
+				canCreate ? /* @__PURE__ */ jsx("div", {
 					className: "er-head",
-					children: [/* @__PURE__ */ jsx(IconButton, {
-						"aria-label": "Expand rail",
-						onClick: actions.toggleCompact,
-						children: /* @__PURE__ */ jsx(Icon, {
-							name: "panel",
-							size: 15,
-							strokeWidth: 1.8,
-							"aria-hidden": "true"
-						})
-					}), canCreate ? /* @__PURE__ */ jsx(IconButton, {
+					children: /* @__PURE__ */ jsx(IconButton, {
 						"aria-label": "New session",
 						onClick: onNewSession,
 						children: /* @__PURE__ */ jsx(Icon, {
@@ -1606,8 +1623,8 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 							strokeWidth: 2,
 							"aria-hidden": "true"
 						})
-					}) : null]
-				}),
+					})
+				}) : null,
 				switcher,
 				/* @__PURE__ */ jsx("div", {
 					className: "er-list er-compact-list",
@@ -1633,7 +1650,8 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 						side: "right",
 						children: item.title
 					})] }, item.id))
-				})
+				}),
+				footer
 			]
 		})
 	});
@@ -1651,6 +1669,7 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 			"data-slot": "chat-rail",
 			className: "er-rail",
 			children: [
+				brand,
 				switcher,
 				/* @__PURE__ */ jsxs("div", {
 					className: "er-head",
@@ -1810,6 +1829,7 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 						}) : fold.sections.map((section) => /* @__PURE__ */ jsx("div", { children: renderRows(section) }, section.id))
 					]
 				}),
+				footer,
 				menuNode
 			]
 		})

@@ -2,7 +2,7 @@
 
 ## What it is
 
-The Chat space's session rail: only your conversations, newest first, with a search box, a New session button and collections you make yourself to group them. No repos, branches, PR chips or recaps. It is built from `@fraym/ui` primitives and the rail slot's channels only, with no shipped rail inside.
+The Chat space's session rail: only your conversations, newest first, with a search box, a New session button and collections you make yourself to group them. No repos, branches, PR chips or recaps. It wears the same frame as the Code rail: the kit's brand row on top (`FraymRailBrand`, which also collapses the rail) and your account at the bottom (`FraymRailFooter`). It is built from `@fraym/ui` primitives and the rail slot's channels only, with no shipped rail inside.
 
 ## What it contains
 
@@ -10,7 +10,7 @@ One component, `chat-rail`, filling the `rail` slot (`dist/index.mjs`). No tools
 
 ## Who can use it
 
-Anyone on Dimension 0.11.19 or later, on either release ring (`requires.dimension` `>=0.11.19`), on by default. It loads in the Chat space, which requires it.
+Anyone on Dimension 0.11.23 or later, on either release ring (`requires.dimension` `>=0.11.23`), on by default. It loads in the Chat space, which requires it.
 
 ## Limits and risks
 

@@ -23,6 +23,8 @@
 import {
 	ActivityDot,
 	FraymRailActions,
+	FraymRailBrand,
+	FraymRailFooter,
 	Icon,
 	IconButton,
 	Input,
@@ -100,7 +102,16 @@ type Presence = (item: RailRow) => ReactNode;
 
 type PresenceFacts = Parameters<typeof useRailSessionPresence>[0];
 
+interface RailIdentity {
+	readonly version: string;
+	readonly productLabel: string;
+	readonly userName: string;
+	readonly userAvatarUrl?: string;
+	readonly planLabel: string;
+}
+
 interface RailFacts {
+	readonly identity: RailIdentity;
 	readonly mode: {
 		readonly app: string;
 		readonly rail: "expanded" | "compact" | "hidden";
@@ -128,6 +139,7 @@ interface RailActions {
 	readonly setSearch: Verb<[value: string]>;
 	readonly setSearchOpen: Verb<[open: boolean]>;
 	readonly sessionContextMenu: Verb<[item: RailRow, event: MouseEvent<HTMLButtonElement>]>;
+	readonly openUserMenu: Verb<[event: MouseEvent<HTMLButtonElement>]>;
 	readonly newSession?: Verb<[]>;
 	readonly newSessionAs?: Verb<[agentName: string]>;
 	readonly selectSession?: Verb<[item: RailRow]>;
@@ -767,6 +779,24 @@ export const ChatRailSection = memo(function ChatRailSection({ rail, actions, ca
 		() => [...spaceActions.filter(action => action.target !== "new-session"), ...(contributed ?? [])],
 		[spaceActions, contributed],
 	);
+	const { identity } = facts;
+	const brand = useMemo(
+		() => <FraymRailBrand version={identity.version} compact={compact} onToggle={actions.toggleCompact} />,
+		[identity.version, compact, actions.toggleCompact],
+	);
+	const footer = useMemo(
+		() => (
+			<FraymRailFooter
+				userName={identity.userName}
+				userAvatarUrl={identity.userAvatarUrl}
+				planLabel={identity.planLabel}
+				productLabel={identity.productLabel}
+				compact={compact}
+				onOpenUserMenu={actions.openUserMenu}
+			/>
+		),
+		[identity.userName, identity.userAvatarUrl, identity.planLabel, identity.productLabel, compact, actions.openUserMenu],
+	);
 
 	// ── Interaction state ──
 	const [menu, setMenu] = useState<MenuState | null>(null);
@@ -879,16 +909,14 @@ export const ChatRailSection = memo(function ChatRailSection({ rail, actions, ca
 		return (
 			<TooltipProvider delayDuration={350}>
 				<aside data-slot="chat-rail" data-compact="" className="er-rail">
-					<div className="er-head">
-						<IconButton aria-label="Expand rail" onClick={actions.toggleCompact}>
-							<Icon name="panel" size={15} strokeWidth={1.8} aria-hidden="true" />
-						</IconButton>
-						{canCreate ? (
+					{brand}
+					{canCreate ? (
+						<div className="er-head">
 							<IconButton aria-label="New session" onClick={onNewSession}>
 								<Icon name="plus" size={15} strokeWidth={2} aria-hidden="true" />
 							</IconButton>
-						) : null}
-					</div>
+						</div>
+					) : null}
 					{switcher}
 					<div className="er-list er-compact-list">
 						{clipRows(flat, COMPACT_ROWS).map(item => (
@@ -913,6 +941,7 @@ export const ChatRailSection = memo(function ChatRailSection({ rail, actions, ca
 							</Tooltip>
 						))}
 					</div>
+					{footer}
 				</aside>
 			</TooltipProvider>
 		);
@@ -932,6 +961,7 @@ export const ChatRailSection = memo(function ChatRailSection({ rail, actions, ca
 	return (
 		<TooltipProvider delayDuration={700}>
 			<aside data-slot="chat-rail" className="er-rail">
+				{brand}
 				{switcher}
 				<div className="er-head">
 					<div className="er-search">
@@ -1058,6 +1088,7 @@ export const ChatRailSection = memo(function ChatRailSection({ rail, actions, ca
 							})
 						: fold.sections.map(section => <div key={section.id}>{renderRows(section)}</div>)}
 				</div>
+				{footer}
 				{menuNode}
 			</aside>
 		</TooltipProvider>

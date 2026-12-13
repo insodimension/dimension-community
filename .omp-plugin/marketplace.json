@@ -346,15 +346,15 @@
 			"source": "./packs/chat-rail",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/chat-rail-v0.1.9/chat-rail-0.1.9.tgz",
-				"sha256": "371935daa7d9ec5123e09edac257b67f2ee3405da48973c1f326527e202c496e",
-				"size": 53565
+				"url": "https://github.com/insodimension/dimension-community/releases/download/chat-rail-v0.1.10/chat-rail-0.1.10.tgz",
+				"sha256": "0493cbe444d7895a4daa09958087537256454abfd6769fee15293695b2f9f106",
+				"size": 54119
 			},
 			"pluginId": "chat-rail",
 			"title": "Chat Rail",
 			"icon": "panel",
 			"description": "The session list for the Chat space: only your conversations, newest first, with search, a New session button and collections you make yourself.",
-			"version": "0.1.9",
+			"version": "0.1.10",
 			"author": {
 				"name": "Dimension"
 			},
