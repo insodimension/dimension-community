@@ -1,0 +1,34 @@
+{
+	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+	"name": "chat-mark",
+	"version": "0.1.0",
+	"description": "The Chat icon in the space switcher: a speech bubble with a voice in it that speaks while Aether is working.",
+	"author": {
+		"name": "Dimension"
+	},
+	"keywords": [
+		"component",
+		"mark",
+		"chat"
+	],
+	"extensions": {
+		"ai.insodimension.dimension": {
+			"contractVersion": 1,
+			"requires": { "dimension": ">=0.12.26" },
+			"title": "Chat Mark",
+			"icon": "waveform",
+			"category": "component",
+			"defaultEnabled": true,
+			"entry": "dist/index.mjs",
+			"type": "component",
+			"components": [
+				{
+					"id": "chat-mark",
+					"label": "Chat Mark",
+					"slot": "mark",
+					"export": "ChatMark"
+				}
+			]
+		}
+	}
+}

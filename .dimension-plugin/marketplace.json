@@ -281,14 +281,14 @@
 			"source": "./packs/chat",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/chat-v0.2.11/chat-0.2.11.tgz",
-				"sha256": "9c29830fc0f8de20eb25107a30c8007318c31a0cc8bce616592964ddcc38f631",
-				"size": 786167
+				"url": "https://github.com/insodimension/dimension-community/releases/download/chat-v0.2.12/chat-0.2.12.tgz",
+				"sha256": "7b0568476af9e68cc69be31c228b9fe7a0850bf8730c4d219e47dcae3a29f1c3",
+				"size": 786302
 			},
 			"pluginId": "chat",
 			"title": "Chat",
 			"description": "A calm space for talking to Aether, with no code or branches in sight, your past sessions listed and a viewer for the documents, slides and images it makes.",
-			"version": "0.2.11",
+			"version": "0.2.12",
 			"author": {
 				"name": "Dimension"
 			},
@@ -323,7 +323,8 @@
 						"generative-ui",
 						"face-to-face",
 						"general-chat",
-						"calendar"
+						"calendar",
+						"chat-mark"
 					],
 					"showcase": {
 						"tagline": "Your assistant in a room of its own, with a face you can talk to.",
@@ -340,6 +341,35 @@
 					}
 				}
 			]
+		},
+		{
+			"name": "chat-mark",
+			"source": "./packs/chat-mark",
+			"release": {
+				"source": "release",
+				"url": "https://github.com/insodimension/dimension-community/releases/download/chat-mark-v0.1.0/chat-mark-0.1.0.tgz",
+				"sha256": "bb4ebc9c3306834013431d43dbc3c3fe90199c45611617dbfb2dc093808b9113",
+				"size": 4308
+			},
+			"pluginId": "chat-mark",
+			"title": "Chat Mark",
+			"icon": "waveform",
+			"description": "The Chat icon in the space switcher: a speech bubble with a voice in it that speaks while Aether is working.",
+			"version": "0.1.0",
+			"author": {
+				"name": "Dimension"
+			},
+			"repository": "https://github.com/insodimension/dimension-community",
+			"license": "MIT",
+			"category": "component",
+			"tags": [
+				"component",
+				"mark",
+				"chat"
+			],
+			"requires": {
+				"dimension": ">=0.12.26"
+			}
 		},
 		{
 			"name": "chat-rail",
