@@ -564,7 +564,7 @@
 			"title": "Clients",
 			"icon": "user",
 			"description": "A space for winning and keeping enterprise customers: offerings, campaigns, prospects, warm paths, the pipeline, meetings and customers in one local database. Agents draft; nothing is sent or promised without your click. Enter the license key from your invite email to open it.",
-			"version": "0.1.0",
+			"version": "0.1.1",
 			"author": {
 				"name": "Dimension"
 			},
@@ -580,13 +580,13 @@
 				"license"
 			],
 			"requires": {
-				"dimension": ">=0.11.27"
+				"dimension": ">=0.12.26"
 			},
 			"source": {
 				"source": "release",
-				"url": "https://get.insodimension.ai/spaces/clients-space/clients-space-0.1.0.tgz",
-				"sha256": "be6748ac0f7fc1ee2620c619bd5a0fbdf7bd909631fa11b53dd8b8029acc2adc",
-				"size": 1432481
+				"url": "https://get.insodimension.ai/spaces/clients-space/clients-space-0.1.1.tgz",
+				"sha256": "33743d82c9cd24bac5579c8a817063c14f7fe03530b8249f45e97080890e2a70",
+				"size": 1432559
 			},
 			"spaces": [
 				{
@@ -2005,8 +2005,8 @@
 			"pluginId": "traction-space",
 			"title": "Traction",
 			"icon": "packs/traction-space/assets/icon.svg",
-			"description": "A space for getting your product noticed: a marketing agent writes your positioning, picks the platforms worth testing and runs a team of agents for each one. Nothing is sent without your click. Enter the license key from your invite email to open it.",
-			"version": "0.1.6",
+			"description": "A space for getting your product noticed: a marketing agent writes your positioning, picks the platforms worth testing and runs a team of agents for each one. Turn on approval and nothing is sent without your click. Enter the license key from your invite email to open it.",
+			"version": "0.1.11",
 			"author": {
 				"name": "Dimension"
 			},
@@ -2020,13 +2020,13 @@
 				"traction"
 			],
 			"requires": {
-				"dimension": ">=0.11.27"
+				"dimension": ">=0.12.26"
 			},
 			"source": {
 				"source": "release",
-				"url": "https://get.insodimension.ai/spaces/traction-space/traction-space-0.1.6.tgz",
-				"sha256": "b8e0f91864c724bbecd99afc57a259693ce47d25bd2c464a1771ce105c96aa99",
-				"size": 2051272
+				"url": "https://get.insodimension.ai/spaces/traction-space/traction-space-0.1.11.tgz",
+				"sha256": "2b5d3c19d5da77c6b1385a7de69e5c69a0bd0715f395a0499c77495b5d9e1e8d",
+				"size": 2051463
 			},
 			"spaces": [
 				{
@@ -2036,6 +2036,7 @@
 					"accent": "#8e8e93",
 					"requires": [
 						"rooms-rail",
+						"room-work",
 						"brand-marks",
 						"browser",
 						"discord",
@@ -2062,7 +2063,7 @@
 							"packs/traction-space/assets/showcase/new-channel.webp"
 						],
 						"tagline": "A CMO agent and a team of media agents.",
-						"summary": "Traction is a marketing team of agents. Tell the CMO what you want; it plans the work and opens a campaign, a room for one goal, with one seat for each platform's agent. Channels are rooms for topics: invite an agent and name it to hand it the work. Every draft waits for your pick, and nothing is posted until you choose it. Traction is in private alpha: install it, then enter the license key from your invite.",
+						"summary": "Traction is a marketing team of agents. Tell the CMO what you want; it plans the work and opens a campaign, a room for one goal, with one seat for each platform's agent. Channels are rooms for topics: invite an agent and name it to hand it the work. A campaign posts its pieces as written at their time; turn on approval and every draft waits for your pick. Traction is in private alpha: install it, then enter the license key from your invite.",
 						"video": {
 							"src": "packs/traction-space/assets/showcase/traction-tour.mp4",
 							"poster": "packs/traction-space/assets/showcase/cmo.webp"
@@ -2142,7 +2143,7 @@
 			"title": "Unreal",
 			"icon": "packs/unreal/assets/icon.svg",
 			"description": "A space for Unreal game development: find your Unreal projects, browse all your assets in one place and start a new project. Enter the license key from your invite to open it.",
-			"version": "0.1.7",
+			"version": "0.1.12",
 			"author": {
 				"name": "Dimension"
 			},
@@ -2157,13 +2158,13 @@
 				"license"
 			],
 			"requires": {
-				"dimension": ">=0.11.21"
+				"dimension": ">=0.12.26"
 			},
 			"source": {
 				"source": "release",
-				"url": "https://get.insodimension.ai/spaces/unreal/unreal-0.1.7.tgz",
-				"sha256": "29bd944aa05fe5deb5648c152eaebfc20a24ad5f26616763a1e41e5fd8c63aca",
-				"size": 2111260
+				"url": "https://get.insodimension.ai/spaces/unreal/unreal-0.1.12.tgz",
+				"sha256": "2897f044ea520f8ac5ac300f2bfccf47f8a0c1b07324c34c904c890c0ac41201",
+				"size": 2112010
 			},
 			"spaces": [
 				{
@@ -2173,11 +2174,12 @@
 					"accent": "#b78cff",
 					"requires": [
 						"unreal-space-ui",
-						"rooms-rail"
+						"rooms-rail",
+						"room-work"
 					],
 					"showcase": {
 						"tagline": "Your Unreal projects, with agents that know them.",
-						"summary": "Unreal is a space for game development over your own Unreal projects. Each project sits in the rail as a UProject with its splash image, its channels and its sessions. Unreal is the lead agent, with Animation, VFX, Modeling, Cinematics and Performance beside it; message one directly, or name it in a channel to hand it the work. Assets lists your Megascans, Fab and project Content in one browser. Unreal is in private alpha: install it, then enter the license key from your invite.",
+						"summary": "Unreal is a space for game development over your own Unreal projects. Each project sits in the rail as a UProject with its splash image, its channels and its sessions. Six agents work there: Unreal, Animation, VFX, Modeling, Cinematics and Performance. Message one directly, or name it in a channel to hand it the work; whichever agent leads a project routes it. Assets lists your Megascans, Fab and project Content in one browser. Unreal is in private alpha: install it, then enter the license key from your invite.",
 						"screenshots": [
 							"packs/unreal/assets/showcase/agents.webp",
 							"packs/unreal/assets/showcase/uprojects.webp",
@@ -2198,7 +2200,7 @@
 			"title": "Video",
 			"icon": "play",
 			"description": "Make films for your brands, from the first idea to the upload. A brand is a folder with its logo, intro, fonts, voice and music; each film is a production inside it, with its own room where the Video agent researches, plans, voices, builds the picture and cuts it. Enter the license key from your invite to open it.",
-			"version": "0.1.23",
+			"version": "0.1.27",
 			"author": {
 				"name": "Dimension"
 			},
@@ -2212,13 +2214,13 @@
 				"media"
 			],
 			"requires": {
-				"dimension": ">=0.12.12"
+				"dimension": ">=0.12.26"
 			},
 			"source": {
 				"source": "release",
-				"url": "https://get.insodimension.ai/spaces/video-space/video-space-0.1.23.tgz",
-				"sha256": "64f96ccab20ce622b9649ce70ab590046a1ffa0639176d52a897d1f9bb6debad",
-				"size": 1701272
+				"url": "https://get.insodimension.ai/spaces/video-space/video-space-0.1.27.tgz",
+				"sha256": "a6476ed00cf15139d534449c82a1fef9ee4bf39017583abd890fa3adddb2c7f6",
+				"size": 1698502
 			},
 			"spaces": [
 				{
