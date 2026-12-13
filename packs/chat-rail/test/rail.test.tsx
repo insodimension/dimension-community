@@ -79,6 +79,8 @@ mock.module("@fraym/ui", () => ({
 			{ "data-slot": "rail-actions" },
 			actions.map(action => createElement("button", { key: action.id, type: "button", "data-action": action.id }, action.label)),
 		),
+	FraymRailBrand: () => createElement("header", { "data-slot": "rail-brand" }),
+	FraymRailFooter: () => createElement("footer", { "data-slot": "rail-footer" }),
 	// Reshapes snapshots into the row fields the rail reads; decides nothing.
 	sessionGroupsFromCatalog: (rows: readonly RawRow[], active: { sessionId: string } | null) => {
 		kitInputs.push(rows);
@@ -185,6 +187,7 @@ interface SpaceAction {
 function facts(query = "", spaceActions: readonly SpaceAction[] = [], activeSession?: SessionRefShape) {
 	return {
 		activeSession,
+		identity: { version: "0.0.0", productLabel: "Dimension", userName: "Inso", planLabel: "local" },
 		mode: { app: "chat", rail: "expanded" },
 		sessions: [{ items: [] }],
 		spaces: [{ id: "chat", rail: { actions: spaceActions }, workspace: { scope: { workspace: "inso-personal" } } }],
