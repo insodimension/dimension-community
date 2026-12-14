@@ -43,7 +43,8 @@ const point = { x: coordinate, y: coordinate };
 const onePasswordSource = (value: { text?: string; useSavedPassword?: true; generatePassword?: true }): boolean =>
   [value.text, value.useSavedPassword, value.generatePassword].filter(given => given !== undefined).length === 1;
 const PASSWORD_SOURCE_MESSAGE = "Pass exactly one of text, useSavedPassword: true or generatePassword: true";
-const navigateStep = z.object({ kind: z.literal("navigate"), url: z.url().max(2048).refine(value => ["http:", "https:"].includes(new URL(value).protocol), "Only HTTP and HTTPS navigation is supported") }).strict();
+export const HTTP_ONLY_MESSAGE = "The Browser View opens http and https pages only; serve the folder on 127.0.0.1 or open a web address.";
+const navigateStep = z.object({ kind: z.literal("navigate"), url: z.url().max(2048).refine(value => ["http:", "https:"].includes(new URL(value).protocol), HTTP_ONLY_MESSAGE) }).strict();
 /** One `browser_act` step: a page action, or a wait for the page to show something. */
 const stepSchema = z.discriminatedUnion("kind", [
   navigateStep,
@@ -128,7 +129,8 @@ const contextRefSchema = z.object({
 const PREVIEW_META_KEY = "ai.insodimension/preview";
 
 function failure(error: unknown): CallToolResult {
-  return { isError: true, content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }] };
+  const text = error instanceof z.ZodError ? error.issues.map(issue => issue.message).join(" ") : error instanceof Error ? error.message : String(error);
+  return { isError: true, content: [{ type: "text", text }] };
 }
 
 async function result(run: () => Promise<object>): Promise<CallToolResult> {
