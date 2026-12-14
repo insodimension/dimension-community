@@ -653,8 +653,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/discord-v0.2.4/discord-0.2.4.tgz",
-				"sha256": "6023b907a73b37cdb7320302fa7f801cf85aeda4b2a41a83417d0ac65bcdd161",
-				"size": 26667
+				"sha256": "ea1efe497d237eb1f519a833347ab88c32c8bb87a89b5e930f02bdfa453b89ea",
+				"size": 26766
 			},
 			"pluginId": "discord",
 			"title": "Discord",
@@ -1047,8 +1047,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/gmail-v0.4.1/gmail-0.4.1.tgz",
-				"sha256": "fab51c7b3c5847dd6743378ed5f1165d401540622c8d7a99d7be4207a5a3ad12",
-				"size": 57865
+				"sha256": "1c156e2020c3932bc0439fdce61e484549e56c420071acf65855a2afa495b0e0",
+				"size": 57941
 			},
 			"pluginId": "gmail",
 			"title": "Gmail",
@@ -2355,8 +2355,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/x-v0.3.4/x-0.3.4.tgz",
-				"sha256": "987f3625b5cb58bb936bca50a6084c3402f4dad9de9bc2e4506d5a54339a9232",
-				"size": 35481
+				"sha256": "1de0d91e585448d735c1bbf03eb7874e8ac607cc73b16f58b5d778f5a084c66c",
+				"size": 35572
 			},
 			"pluginId": "x",
 			"title": "X",

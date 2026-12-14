@@ -16,9 +16,8 @@ and pass the flags it returns.
   (`x_mentions`, `x_my_posts`, `x_bookmarks`), $0.005 per post for `x_search`,
   `x_read_thread`, `x_home_timeline`, `x_get_post`. Set limits deliberately;
   `x_usage` shows reads against the monthly cap.
-- **Never read the browser's cookies for X** and never ask for
-  `auth_token`/`ct0`. Posts older than 7 days and analytics are read on x.com
-  in the Browser pack's signed-in profile, a few page loads per task.
+- Posts older than 7 days and analytics are read on x.com in the Browser
+  pack's signed-in profile, a few page loads per task.
 - `x_post`, `x_thread`, `x_delete` and `x_dm` are public or sent for real,
   immediate, attributed to the user, and cannot be silently undone.
 - **Programmatic replies are restricted by X policy**: only reply via `x_post

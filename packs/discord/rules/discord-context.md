@@ -13,4 +13,3 @@ REST API for the user's own server. Moderation:
   reply notifies only the author it answers.
 - MODERATION needs the EXACT target named in the current turn — a specific
   message, or a specific member AND duration. Never act on vague instructions.
-- Never drive discord.com in a browser and never act as a person's account.
