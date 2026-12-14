@@ -652,15 +652,15 @@
 			"source": "./packs/discord",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/discord-v0.2.3/discord-0.2.3.tgz",
-				"sha256": "98fbe47e002fa967b0935573dd678015ef138630137108cda065825b8c02052f",
-				"size": 26676
+				"url": "https://github.com/insodimension/dimension-community/releases/download/discord-v0.2.4/discord-0.2.4.tgz",
+				"sha256": "6023b907a73b37cdb7320302fa7f801cf85aeda4b2a41a83417d0ac65bcdd161",
+				"size": 26667
 			},
 			"pluginId": "discord",
 			"title": "Discord",
 			"icon": "packs/discord/assets/icon.svg",
 			"description": "Let your agent read, answer and run your own Discord server through a bot you create: messages, forum posts, search, invites, events and announcements.",
-			"version": "0.2.3",
+			"version": "0.2.4",
 			"author": {
 				"name": "Dimension"
 			},
@@ -982,15 +982,15 @@
 			"source": "./packs/generative-ui",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/generative-ui-v0.1.3/generative-ui-0.1.3.tgz",
-				"sha256": "0f9399229b092c51e80f974e3afe3fedc2ec0a1293c0363f50871a4e81725c90",
-				"size": 16580
+				"url": "https://github.com/insodimension/dimension-community/releases/download/generative-ui-v0.1.4/generative-ui-0.1.4.tgz",
+				"sha256": "3d8da88f91818ad5c25ae129bd89390306c47b38c812fd82d2a19a5c1d3921a6",
+				"size": 16561
 			},
 			"pluginId": "generative-ui",
 			"title": "Generative UI",
 			"icon": "grid",
 			"description": "Generative UI: the assistant shows you a designed interface (a trip plan, a comparison, a checklist, a schedule, a summary with numbers) instead of a wall of text. A closed palette of blocks, drawn in your theme, with buttons that answer back.",
-			"version": "0.1.3",
+			"version": "0.1.4",
 			"author": {
 				"name": "Dimension"
 			},
@@ -1046,15 +1046,15 @@
 			"source": "./packs/gmail",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/gmail-v0.4.0/gmail-0.4.0.tgz",
-				"sha256": "21ad1b8e1a0a0516080060fdcff5a3981d5e8f7817fd7643733855ef0183241a",
-				"size": 57859
+				"url": "https://github.com/insodimension/dimension-community/releases/download/gmail-v0.4.1/gmail-0.4.1.tgz",
+				"sha256": "fab51c7b3c5847dd6743378ed5f1165d401540622c8d7a99d7be4207a5a3ad12",
+				"size": 57865
 			},
 			"pluginId": "gmail",
 			"title": "Gmail",
 			"icon": "packs/gmail/assets/icon.svg",
 			"description": "Let your agent read and search your email, and send messages from your mailbox.",
-			"version": "0.4.0",
+			"version": "0.4.1",
 			"author": {
 				"name": "Dimension"
 			},
@@ -1075,15 +1075,15 @@
 			"source": "./packs/google-calendar",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/google-calendar-v0.1.10/google-calendar-0.1.10.tgz",
-				"sha256": "80b04a7d013928f4e9b6ae6c2ef862ba45f3df2ba7dab0839a476dbb97363295",
-				"size": 42900
+				"url": "https://github.com/insodimension/dimension-community/releases/download/google-calendar-v0.1.11/google-calendar-0.1.11.tgz",
+				"sha256": "e874e018e5408f406a728f8e6b11453169310fa972916bbe813c7561fe4d84e3",
+				"size": 42891
 			},
 			"pluginId": "google-calendar",
 			"title": "Google Calendar",
 			"icon": "packs/google-calendar/assets/icon.png",
 			"description": "Let your agent manage your Google Calendar events and schedule.",
-			"version": "0.1.10",
+			"version": "0.1.11",
 			"author": {
 				"name": "Dimension"
 			},
@@ -1104,15 +1104,15 @@
 			"source": "./packs/google-drive",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/google-drive-v0.1.6/google-drive-0.1.6.tgz",
-				"sha256": "0b7d004d9e80fbec01b7cafef8f8190b30f10ace53fb880ee186460620a3271b",
-				"size": 11327
+				"url": "https://github.com/insodimension/dimension-community/releases/download/google-drive-v0.1.7/google-drive-0.1.7.tgz",
+				"sha256": "02c62aeaec90b373c17e9e3c8664a8d51d70fbef4532de0496fef5547b3af7dd",
+				"size": 11330
 			},
 			"pluginId": "google-drive",
 			"title": "Google Drive",
 			"icon": "packs/google-drive/assets/icon.svg",
 			"description": "Let your agent list, search and read the files in your Google Drive.",
-			"version": "0.1.6",
+			"version": "0.1.7",
 			"author": {
 				"name": "Dimension"
 			},
@@ -1132,15 +1132,15 @@
 			"source": "./packs/google-meet",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/google-meet-v0.1.9/google-meet-0.1.9.tgz",
-				"sha256": "d65993a90b3099658c2c312d5410adbfacc96942fde096e8c94623362992734b",
-				"size": 26880
+				"url": "https://github.com/insodimension/dimension-community/releases/download/google-meet-v0.1.10/google-meet-0.1.10.tgz",
+				"sha256": "282abad4a113818742ee31e3ef7df4313f852015dfe23e6c87f7881846fc2d4a",
+				"size": 26871
 			},
 			"pluginId": "google-meet",
 			"title": "Google Meet",
 			"icon": "packs/google-meet/assets/icon.svg",
 			"description": "Create Google Meet meetings, read their recordings and transcripts, and transcribe a call as it happens.",
-			"version": "0.1.9",
+			"version": "0.1.10",
 			"author": {
 				"name": "Dimension"
 			},
@@ -1162,15 +1162,15 @@
 			"source": "./packs/google-workspace",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/google-workspace-v0.1.7/google-workspace-0.1.7.tgz",
-				"sha256": "845618d61a2349b09f8cf7116cc64164afebc74c846cc4eb9c6bc0355552f79e",
-				"size": 12639
+				"url": "https://github.com/insodimension/dimension-community/releases/download/google-workspace-v0.1.8/google-workspace-0.1.8.tgz",
+				"sha256": "14aab5e2affb095cd75dec020d52aa132e008a02dcb05b89fa4653d9bf8f4a96",
+				"size": 12645
 			},
 			"pluginId": "google-workspace",
 			"title": "Google Workspace",
 			"icon": "packs/google-workspace/assets/icon.svg",
 			"description": "Let your agent read and edit your Google Sheets, Docs and Slides.",
-			"version": "0.1.7",
+			"version": "0.1.8",
 			"author": {
 				"name": "Dimension"
 			},
@@ -1433,15 +1433,15 @@
 			"source": "./packs/newsletter",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/newsletter-v0.1.1/newsletter-0.1.1.tgz",
-				"sha256": "addf4794d88b0d898e3feef78681690648ea08b23d7bde06304a46ebe3b9ba68",
-				"size": 21744
+				"url": "https://github.com/insodimension/dimension-community/releases/download/newsletter-v0.1.2/newsletter-0.1.2.tgz",
+				"sha256": "1a5784033842c186a71cb273a1f477c24bcd0fa7395bfd0a956537de25d490a7",
+				"size": 21750
 			},
 			"pluginId": "newsletter",
 			"title": "Newsletter",
 			"icon": "packs/newsletter/assets/icon.svg",
 			"description": "Let your agent save the newsletter issues you choose as unsent drafts in your beehiiv, Kit, Buttondown or Ghost account, and read how each issue did. You always press Send yourself.",
-			"version": "0.1.1",
+			"version": "0.1.2",
 			"author": {
 				"name": "Dimension"
 			},
@@ -1555,15 +1555,15 @@
 			"source": "./packs/reddit",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/reddit-v0.2.2/reddit-0.2.2.tgz",
-				"sha256": "623ed716fdb130ec1f3385995e3ee4a9f3c63df766854ef9eadc436809429821",
-				"size": 14203
+				"url": "https://github.com/insodimension/dimension-community/releases/download/reddit-v0.2.3/reddit-0.2.3.tgz",
+				"sha256": "f73ad367cc6786987394f02916e6efa583be748879f3b1c8420819156b560129",
+				"size": 14192
 			},
 			"pluginId": "reddit",
 			"title": "Reddit",
 			"icon": "packs/reddit/assets/icon.svg",
 			"description": "Let your agent read Reddit: a subreddit's posts and rules, a thread's comments, search and your public profile. Read-only.",
-			"version": "0.2.2",
+			"version": "0.2.3",
 			"author": {
 				"name": "Dimension"
 			},
@@ -1700,15 +1700,15 @@
 			"source": "./packs/slack",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/slack-v0.3.5/slack-0.3.5.tgz",
-				"sha256": "563d0566d995ca8ada8afb322bbd02d8a238e4e44c2829c8a1ce8bff86130d73",
-				"size": 68327
+				"url": "https://github.com/insodimension/dimension-community/releases/download/slack-v0.3.6/slack-0.3.6.tgz",
+				"sha256": "b4df8349cf9550cd98956348cf5d1513c179c4375280d3ef52e2d342b176df59",
+				"size": 68324
 			},
 			"pluginId": "slack",
 			"title": "Slack",
 			"icon": "packs/slack/assets/icon.svg",
 			"description": "Let your agent use Slack two ways: as a bot app you add to channels, or as you through your own account. Connect one or both.",
-			"version": "0.3.5",
+			"version": "0.3.6",
 			"author": {
 				"name": "Dimension"
 			},
@@ -1898,15 +1898,15 @@
 			"source": "./packs/swiss-knife",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/swiss-knife-v0.7.10/swiss-knife-0.7.10.tgz",
-				"sha256": "cc4512fe9f7f59a8ced09e60149af81afd3d58572254ad0765b0d16706b07f2d",
-				"size": 2287843
+				"url": "https://github.com/insodimension/dimension-community/releases/download/swiss-knife-v0.7.11/swiss-knife-0.7.11.tgz",
+				"sha256": "8f00b1fd35fbef6595af98d0f586f9ca9129e01088d394a233b144f9b9915429",
+				"size": 2287829
 			},
 			"pluginId": "swiss-knife",
 			"title": "Swiss Knife",
 			"icon": "packs/swiss-knife/assets/icon.webp",
 			"description": "A few small helpers in one switch: your agent can show you files as cards you can open and mark up, a library finds every file you have made, and it stops the agent adding code comments.",
-			"version": "0.7.10",
+			"version": "0.7.11",
 			"author": {
 				"name": "Dimension"
 			},
@@ -1978,15 +1978,15 @@
 			"source": "./packs/teams",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/teams-v0.1.9/teams-0.1.9.tgz",
-				"sha256": "d1e8808e92c10aec5e0d6f9645bc8655fe6633c405f80397b5844e2ab33881bc",
-				"size": 13625
+				"url": "https://github.com/insodimension/dimension-community/releases/download/teams-v0.1.10/teams-0.1.10.tgz",
+				"sha256": "1340782858db1aa26626b5c503dc4275ff0a7a9a8ced6c3f9b529af4e9c42434",
+				"size": 13614
 			},
 			"pluginId": "teams",
 			"title": "Microsoft Teams",
 			"icon": "packs/teams/assets/icon.svg",
 			"description": "Let your agent list your Microsoft Teams teams and channels and post messages to a channel.",
-			"version": "0.1.9",
+			"version": "0.1.10",
 			"author": {
 				"name": "Dimension"
 			},
@@ -2007,15 +2007,15 @@
 			"source": "./packs/telegram",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/telegram-v0.1.9/telegram-0.1.9.tgz",
-				"sha256": "881ee1be739f95d37a490b54a12eb7610078e8cb995debfb373322f9de15cca3",
-				"size": 10013
+				"url": "https://github.com/insodimension/dimension-community/releases/download/telegram-v0.1.10/telegram-0.1.10.tgz",
+				"sha256": "199f2644cf9d4e8b625a8d8f1bd45ba53f5d2a1d9885fde0db12a0396c63fd9e",
+				"size": 10003
 			},
 			"pluginId": "telegram",
 			"title": "Telegram",
 			"icon": "packs/telegram/assets/icon.svg",
 			"description": "Let your agent send Telegram messages, read new ones and look at chats, using a bot you create.",
-			"version": "0.1.9",
+			"version": "0.1.10",
 			"author": {
 				"name": "Dimension"
 			},
@@ -2296,15 +2296,15 @@
 			"source": "./packs/watch",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/watch-v0.3.7/watch-0.3.7.tgz",
-				"sha256": "0efd5218299e97dbcb1d81e1a47c85040af662806f67d1e00714603e4518360e",
-				"size": 71844
+				"url": "https://github.com/insodimension/dimension-community/releases/download/watch-v0.3.8/watch-0.3.8.tgz",
+				"sha256": "868b6beab0b54ee232bdf7773a93d386a623ade9d40dee0c2b35f1018bd7022a",
+				"size": 71834
 			},
 			"pluginId": "watch",
 			"title": "Watch",
 			"icon": "packs/watch/assets/icon.svg",
 			"description": "Let your agent watch a video from a link or a file: it samples frames and reads a transcript with timestamps.",
-			"version": "0.3.7",
+			"version": "0.3.8",
 			"author": {
 				"name": "Dimension"
 			},
@@ -2326,15 +2326,15 @@
 			"source": "./packs/whatsapp",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/whatsapp-v0.1.8/whatsapp-0.1.8.tgz",
-				"sha256": "48c7544de145bedd27d5ae84fa2d69f96370ddeaab0b34467fe6eada2cc06042",
-				"size": 8653
+				"url": "https://github.com/insodimension/dimension-community/releases/download/whatsapp-v0.1.9/whatsapp-0.1.9.tgz",
+				"sha256": "3deb40d4e312bcebb4698616214ab32eb6146e60ed0303fe852d3398ec91de72",
+				"size": 8646
 			},
 			"pluginId": "whatsapp",
 			"title": "WhatsApp",
 			"icon": "packs/whatsapp/assets/icon.svg",
 			"description": "Let your agent send WhatsApp text messages and message templates through your WhatsApp Business account.",
-			"version": "0.1.8",
+			"version": "0.1.9",
 			"author": {
 				"name": "Dimension"
 			},
@@ -2354,15 +2354,15 @@
 			"source": "./packs/x",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/x-v0.3.3/x-0.3.3.tgz",
-				"sha256": "0aa433fe9c044b62c035b4815071cef6b78d37771e9d673c12aead4ffcf82b61",
-				"size": 35488
+				"url": "https://github.com/insodimension/dimension-community/releases/download/x-v0.3.4/x-0.3.4.tgz",
+				"sha256": "987f3625b5cb58bb936bca50a6084c3402f4dad9de9bc2e4506d5a54339a9232",
+				"size": 35481
 			},
 			"pluginId": "x",
 			"title": "X",
 			"icon": "packs/x/assets/icon.svg",
 			"description": "Let your agent read your X (Twitter) mentions and timelines, search, and post.",
-			"version": "0.3.3",
+			"version": "0.3.4",
 			"author": {
 				"name": "Dimension"
 			},
@@ -2383,15 +2383,15 @@
 			"source": "./packs/youtube",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/youtube-v0.6.3/youtube-0.6.3.tgz",
-				"sha256": "510289b51765fdece7810a676ebc27de75702ec017b503a727ee8b6eb410d9e6",
-				"size": 127819
+				"url": "https://github.com/insodimension/dimension-community/releases/download/youtube-v0.6.4/youtube-0.6.4.tgz",
+				"sha256": "36090d62b0dad973b1073329e28610708222cc5aca1eecebdc6cce4a087410c1",
+				"size": 127811
 			},
 			"pluginId": "youtube",
 			"title": "YouTube",
 			"icon": "packs/youtube/assets/icon.svg",
 			"description": "Let your agent search YouTube, look at videos and channels, manage playlists, read or post comments, read analytics and reach for every channel you connect, upload a video, change a posted video's title or thumbnail, and get a finished film ready to upload.",
-			"version": "0.6.3",
+			"version": "0.6.4",
 			"author": {
 				"name": "Dimension"
 			},

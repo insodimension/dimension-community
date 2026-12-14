@@ -1,5 +1,5 @@
 ---
-alwaysApply: true
+onUse: ["google_drive_*"]
 description: Google Drive connector context
 ---
 

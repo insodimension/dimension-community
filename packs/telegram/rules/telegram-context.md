@@ -1,5 +1,5 @@
 ---
-alwaysApply: true
+onUse: ["telegram_*"]
 description: Telegram bot connector context
 ---
 

@@ -1,5 +1,5 @@
 ---
-alwaysApply: true
+onUse: ["reddit_*"]
 description: Reddit connector context
 ---
 

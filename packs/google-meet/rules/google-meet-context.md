@@ -1,5 +1,5 @@
 ---
-alwaysApply: true
+onUse: ["google_meet_*"]
 description: Google Meet connector context
 ---
 

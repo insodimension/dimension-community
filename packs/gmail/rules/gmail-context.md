@@ -1,5 +1,5 @@
 ---
-alwaysApply: true
+onUse: ["gmail_*"]
 description: Gmail / email connector context
 ---
 

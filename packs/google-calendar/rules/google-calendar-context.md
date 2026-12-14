@@ -1,5 +1,5 @@
 ---
-alwaysApply: true
+onUse: ["google_calendar_*"]
 description: Google Calendar connector context
 ---
 

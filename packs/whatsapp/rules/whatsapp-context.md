@@ -1,5 +1,5 @@
 ---
-alwaysApply: true
+onUse: ["whatsapp_*"]
 description: WhatsApp connector context
 ---
 

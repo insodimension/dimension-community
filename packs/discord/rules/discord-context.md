@@ -1,5 +1,5 @@
 ---
-alwaysApply: true
+onUse: ["discord_*"]
 description: Discord connector context
 ---
 

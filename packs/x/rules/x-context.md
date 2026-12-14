@@ -1,5 +1,5 @@
 ---
-alwaysApply: true
+onUse: ["x_*"]
 description: X (Twitter) connector context
 ---
 

@@ -1,5 +1,5 @@
 ---
-alwaysApply: true
+onUse: ["slack_*"]
 description: Slack connector context, with two identities
 ---
 

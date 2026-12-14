@@ -1,7 +1,7 @@
 {
 	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
 	"name": "watch",
-	"version": "0.3.7",
+	"version": "0.3.8",
 	"description": "Let your agent watch a video from a link or a file: it samples frames and reads a transcript with timestamps.",
 	"author": {
 		"name": "Dimension"
@@ -23,7 +23,6 @@
 			"icon": "assets/icon.svg",
 			"category": "connector",
 			"defaultEnabled": true,
-			"toolLoading": "eager",
 			"examples": [
 				"Watch https://youtu.be/dQw4w9WgXcQ and tell me what happens at the 30 second mark",
 				"Watch this screen recording and find where the error appears",
