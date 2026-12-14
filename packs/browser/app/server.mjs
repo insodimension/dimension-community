@@ -17654,7 +17654,8 @@ var selector2 = z3.string();
 var point = { x: coordinate, y: coordinate };
 var onePasswordSource = (value) => [value.text, value.useSavedPassword, value.generatePassword].filter((given) => given !== void 0).length === 1;
 var PASSWORD_SOURCE_MESSAGE = "Pass exactly one of text, useSavedPassword: true or generatePassword: true";
-var navigateStep = z3.object({ kind: z3.literal("navigate"), url: z3.url().max(2048).refine((value) => ["http:", "https:"].includes(new URL(value).protocol), "Only HTTP and HTTPS navigation is supported") }).strict();
+var HTTP_ONLY_MESSAGE = "The Browser View opens http and https pages only; serve the folder on 127.0.0.1 or open a web address.";
+var navigateStep = z3.object({ kind: z3.literal("navigate"), url: z3.url().max(2048).refine((value) => ["http:", "https:"].includes(new URL(value).protocol), HTTP_ONLY_MESSAGE) }).strict();
 var stepSchema = z3.discriminatedUnion("kind", [
   navigateStep,
   z3.object({ kind: z3.literal("click"), selector: selector2.optional(), x: coordinate.optional(), y: coordinate.optional(), button: z3.enum(["left", "right", "middle"]).optional(), clickCount: z3.number().int().min(1).max(3).optional() }).strict().refine((value) => value.selector !== void 0 ? value.x === void 0 && value.y === void 0 : value.x !== void 0 && value.y !== void 0, "Choose a selector OR both coordinates"),
@@ -17722,7 +17723,8 @@ var contextRefSchema = z3.object({
 }).strict();
 var PREVIEW_META_KEY = "ai.insodimension/preview";
 function failure(error) {
-  return { isError: true, content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }] };
+  const text2 = error instanceof z3.ZodError ? error.issues.map((issue) => issue.message).join(" ") : error instanceof Error ? error.message : String(error);
+  return { isError: true, content: [{ type: "text", text: text2 }] };
 }
 async function result(run) {
   try {
