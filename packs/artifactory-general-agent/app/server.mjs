@@ -7799,6 +7799,9 @@ function parseGeneralAgent(content, filePath, dirName) {
   if (raw.defaultEnabled !== void 0 && typeof raw.defaultEnabled !== "boolean") {
     errors.push("defaultEnabled must be a boolean");
   }
+  if (raw.standingReview !== void 0 && typeof raw.standingReview !== "boolean") {
+    errors.push("standingReview must be a boolean");
+  }
   if (raw.title !== void 0 && (typeof raw.title !== "string" || raw.title.trim() === "")) {
     errors.push("title must be a non-empty string");
   }
@@ -7814,6 +7817,7 @@ function parseGeneralAgent(content, filePath, dirName) {
       name,
       description,
       defaultEnabled: typeof raw.defaultEnabled === "boolean" ? raw.defaultEnabled : true,
+      standingReview: raw.standingReview === true,
       // One line on every surface that shows it (a chip, a menu row).
       ...typeof raw.title === "string" ? { title: raw.title.trim().replace(/\s+/g, " ") } : {},
       ...avatar ? { avatar } : {},
