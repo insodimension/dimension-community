@@ -2036,7 +2036,7 @@
 			"title": "Traction",
 			"icon": "packs/traction-space/assets/icon.svg",
 			"description": "A space for getting your product noticed: a marketing agent writes your positioning, picks the platforms worth testing and runs a team of agents for each one. Turn on approval and nothing is sent without your click. Enter the license key from your invite email to open it.",
-			"version": "0.1.11",
+			"version": "0.1.12",
 			"author": {
 				"name": "Dimension"
 			},
@@ -2054,9 +2054,9 @@
 			},
 			"source": {
 				"source": "release",
-				"url": "https://get.insodimension.ai/spaces/traction-space/traction-space-0.1.11.tgz",
-				"sha256": "2b5d3c19d5da77c6b1385a7de69e5c69a0bd0715f395a0499c77495b5d9e1e8d",
-				"size": 2051463
+				"url": "https://get.insodimension.ai/spaces/traction-space/traction-space-0.1.12.tgz",
+				"sha256": "f828e5d7a9f63f07dbadb41e1ebc0a2df868aa23231254fd44ada1b2b2f162aa",
+				"size": 2051475
 			},
 			"spaces": [
 				{
