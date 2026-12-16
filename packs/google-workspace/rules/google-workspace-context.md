@@ -1,5 +1,5 @@
 ---
-alwaysApply: true
+onUse: ["sheets_*", "docs_*", "slides_*"]
 description: Google Workspace connector context
 ---
 

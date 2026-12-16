@@ -1,5 +1,5 @@
 ---
-alwaysApply: true
+onUse: ["teams_*"]
 description: Microsoft Teams connector context
 ---
 

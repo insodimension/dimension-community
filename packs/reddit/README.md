@@ -8,7 +8,8 @@ A read-only Reddit connector for your agent: a subreddit's posts and rules, a th
 
 - **Five native tools**: `reddit_subreddit_posts`, `reddit_subreddit_rules`, `reddit_read_post`, `reddit_search`, `reddit_my_profile`.
 - **Skill `reddit`**: the tools, Reddit's search operators, the state of the Reddit API, and where to read the rest in the Browser.
-- **Rule `reddit-context`**: always-on guidance: what the connector can and cannot do, subreddit rules before drafting, and reading Reddit without an app.
+- **Rule `reddit-browser`**: always on: without a working app, read Reddit through the Browser pack at human pace, and never ask for a password.
+- **Rule `reddit-context`**: shown on the first Reddit tool call: what the connector can and cannot do, and subreddit rules before drafting.
 - **Rule `reddit-tool`**: the operating detail for the tools. Dimension 0.12.8 and later show it on the first Reddit tool call. An older Dimension lists it in the rulebook, where the agent reads it before using the tools.
 
 ## Who can use it

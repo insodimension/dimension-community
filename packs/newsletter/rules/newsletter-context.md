@@ -1,5 +1,5 @@
 ---
-alwaysApply: true
+onUse: ["newsletter_*"]
 description: Newsletter connector context
 ---
 

@@ -1,5 +1,5 @@
 ---
-alwaysApply: true
+onUse: ["reddit_*"]
 description: Reddit connector context
 ---
 
@@ -11,6 +11,3 @@ account and cannot post, comment, vote, or read their feed or inbox.
 
 - Read a subreddit's rules with `reddit_subreddit_rules` before drafting
   anything for it.
-- Reddit closed new app creation on 2025-11-11 and its public Data API ends in
-  March 2027. Without a working app, read Reddit through the Browser pack on
-  the signed-in profile (new Reddit), at human pace; never ask for a password.

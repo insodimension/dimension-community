@@ -1,5 +1,5 @@
 ---
-alwaysApply: true
+onUse: ["youtube_*"]
 description: YouTube connector context
 ---
 
