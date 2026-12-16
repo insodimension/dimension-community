@@ -278,6 +278,11 @@ export interface PublishCheck {
 /** Which browser a `chromium` View launched: the installed Chrome, else Edge, else a Chromium; `custom` is DIMENSION_BROWSER_EXECUTABLE. */
 export const BROWSER_APPS = ["chrome", "msedge", "chromium", "custom"] as const;
 export type BrowserApp = (typeof BROWSER_APPS)[number];
+export interface SignInWallState {
+  site: string;
+  signedInProfiles: string[];
+}
+
 export interface BrowserState {
   browserId: string;
   /**
@@ -319,6 +324,7 @@ export interface BrowserState {
   signedInTo: string[];
   /** Set by `open` alone, when something a person should know about the profile just opened: the browser build under its logins changed. */
   notice?: string;
+  signInWall?: SignInWallState;
   picker?: NativePicker;
 }
 export const MAX_PICKER_OPTIONS = 1_000;
