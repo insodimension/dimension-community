@@ -13,7 +13,22 @@ const page = (body: string, head = ""): Response =>
 		headers: { "content-type": "text/html; charset=utf-8" },
 	});
 
-const PAGES: Record<string, () => Response> = {
+const MEMBER_COOKIE = "member=1";
+
+function gatedLibrary(request: Request): Response {
+	if ((request.headers.get("cookie") ?? "").includes(MEMBER_COOKIE)) return page("<h1>My library</h1>");
+	const here = new URL(request.url);
+	const login = new URL(request.url);
+	login.hostname = "idp.localhost";
+	login.pathname = "/id/login";
+	login.search = `?client_id=fixture&redirect_uri=${encodeURIComponent(`${here.origin}/oauth/callback`)}`;
+	return Response.redirect(login.href, 302);
+}
+
+const PAGES: Record<string, (request: Request) => Response> = {
+	"/library": gatedLibrary,
+	"/id/login": () => page('<form><input name="email"><button>Sign in</button></form>'),
+	"/join": () => new Response("<!doctype html><p>joined</p>", { headers: { "content-type": "text/html; charset=utf-8", "set-cookie": `${MEMBER_COOKIE}; Path=/; Max-Age=3600` } }),
 	// Signed out: the front page with a sign-in link.
 	"/": () => page('<a id="login" href="/login">Sign in</a>'),
 	"/signed-in": () => page('<div id="me">Alice (CEO @acme) @alice</div>'),
@@ -62,7 +77,7 @@ export function startProfileSite(): ProfileSite {
 		port: 0,
 		fetch(request) {
 			const render = PAGES[new URL(request.url).pathname];
-			return render === undefined ? new Response("not found", { status: 404 }) : render();
+			return render === undefined ? new Response("not found", { status: 404 }) : render(request);
 		},
 	});
 	return {

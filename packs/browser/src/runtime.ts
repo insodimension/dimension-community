@@ -43,6 +43,7 @@ import { DEFAULT_PROFILE, profileSlug, RELAY_PROFILE } from "./profile-name.js";
 import { buildProfileList, profileSites, signedInHosts, type HoldFact } from "./profile-list.js";
 import { probeFor, readProbe, type SiteProbe, type ProbeVerdict } from "./probes.js";
 import { PROBE_DEBOUNCE_MS, RELOOK_MS, SETTLE_MS } from "./probe-timing.js";
+import { signInWallOf } from "./sign-in-wall.js";
 import type {
 	BrowserApp,
 	BrowserOpener,
@@ -83,6 +84,7 @@ import type {
 	ReadRequest,
 	ReadResult,
 	TabRequest,
+	SignInWallState,
 	UploadRequest,
 	TaskRequest,
 	TaskRun,
@@ -286,6 +288,7 @@ interface Seat {
 	key: string;
 	readonly page: EngineSeat;
 	url: string;
+	navigatedTo?: string;
 	title: string;
 	documentId: string;
 	revision: number;
@@ -1839,8 +1842,9 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		if (profile === null || profile === RELAY_PROFILE) return;
 		let looked: string | undefined;
 		try {
-			const page = entry.seats.get(relook?.seat ?? entry.probe.seat)?.page;
-			if (page === undefined) return;
+			const seat = entry.seats.get(relook?.seat ?? entry.probe.seat);
+			const page = seat?.page;
+			if (seat === undefined || page === undefined) return;
 			const before = await page.state();
 			if ((entry.closed && !closing) || before.loading) return;
 			// A re-look is of the page that missed; the person may have switched tabs (which loads nothing) since.
@@ -1849,6 +1853,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 				return;
 			}
 			looked = before.url;
+			this.signInWallAt(entry, seat, before.url, false);
 			const host = siteHost(before.url);
 			if (host === null) return;
 			const probe = probeFor(host, this.options.probes?.table);
@@ -1936,6 +1941,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	private async applyTab(seat: Seat, tab: PlannedTab, guard?: EffectGuard): Promise<void> {
 		switch (tab.op) {
 			case "new":
+				if (tab.url !== undefined) seat.navigatedTo = tab.url;
 				await seat.page.openTab(tab.url, undefined, guard).catch((error: unknown) => {
 					if (error instanceof ActionNotDispatched) throw error;
 					return fail("tab_failed", `opening a new tab${tab.url ? ` at ${tab.url}` : ""} failed: ${describe(error)}`);
@@ -2140,6 +2146,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 					return value;
 				};
 		}
+		if (action.kind === "navigate" && action.url !== undefined) seat.navigatedTo = action.url;
 		let outcome: PerformOutcome;
 		try {
 			outcome = await seat.page.perform(action, password, guard);
@@ -2610,6 +2617,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 
 	private async buildState(entry: Entry, seat: Seat): Promise<BrowserState> {
 		const state = await this.refreshState(entry, seat);
+		const signInWall = this.signInWallAt(entry, seat, state.url, state.loading);
 		return {
 			browserId: entry.browserId, profile: entry.profile, look: entry.look, engine: entry.engine, app: entry.driver.app,
 			url: state.url, title: state.title, revision: seat.revision,
@@ -2619,7 +2627,40 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			publish: this.publishOf(entry, seat),
 			dialogs: state.dialogs,
 			takenOver: entry.takenOver, agentActionAt: agentActionAt(entry), signedInTo: this.signedInTo(entry.profile),
+			...(signInWall === undefined ? {} : { signInWall }),
 		};
+	}
+
+	private signInWallAt(entry: Entry, seat: Seat, url: string, loading: boolean): SignInWallState | undefined {
+		const saved = entry.profile === null || entry.profile === RELAY_PROFILE ? null : entry.profile;
+		const asked = seat.navigatedTo !== undefined && URL.canParse(seat.navigatedTo) ? new URL(seat.navigatedTo) : null;
+		const askedSite = asked === null ? null : siteHost(asked.href);
+		const wall = asked !== null && signInWallOf(asked.href) === null ? signInWallOf(url) : null;
+		if (wall === null) {
+			const landed = URL.canParse(url) ? new URL(url) : null;
+			const reachedGatedPage = !loading && saved !== null && askedSite !== null && landed !== null && siteHost(url) === askedSite && landed.pathname === asked?.pathname && this.store.gatedPaths(askedSite).includes(landed.pathname);
+			if (reachedGatedPage) this.noteSignIn(saved, askedSite, true);
+			return undefined;
+		}
+		if (asked !== null && askedSite === wall.site) {
+			try {
+				this.store.recordGatedPath(wall.site, asked.pathname);
+			} catch (error) {
+				console.error("Browser sign-in wall was not saved:", describe(error));
+			}
+		}
+		if (saved !== null) this.noteSignIn(saved, wall.site, false);
+		const signedInProfiles = Object.entries(this.store.allConnections())
+			.filter(([profile, sites]) => profile !== saved && sites[wall.site]?.signedIn === true)
+			.map(([profile]) => profile);
+		return { site: wall.site, signedInProfiles };
+	}
+
+	private noteSignIn(profile: string, site: string, signedIn: boolean): void {
+		if (probeFor(site, this.options.probes?.table) !== undefined) return;
+		if (this.store.connections(profile)[site]?.signedIn === signedIn) return;
+		if (this.alreadyNoted(profile, site, `wall|${signedIn}`, CHECK_RENOTE_MS)) return;
+		this.observeConnection(profile, `http://${site}/`, signedIn, undefined);
 	}
 
 	private staleState(entry: Entry, seat: Seat): BrowserState {

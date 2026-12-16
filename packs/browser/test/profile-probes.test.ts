@@ -398,3 +398,32 @@ describeWithChrome("a site with no probe", () => {
 		BROWSER_TEST_TIMEOUT_MS,
 	);
 });
+
+describeWithChrome("a sign-in wall, on a site no probe knows", () => {
+	test(
+		"walls the profile that lands on it, signs in the profile that reaches the gated page, and tells every walled browser which profile is signed in",
+		async () => {
+			const { site, runtime } = await setup([]);
+			const library = site.url("gate.localhost", "/library");
+			const member = await runtime.open({ profile: "member", create: true, viewport: VIEWPORT }, HUMAN);
+			await perform(runtime, member.browserId, { kind: "navigate", url: site.url("gate.localhost", "/join") });
+			const outsider = await runtime.open({ profile: "outsider", create: true, viewport: VIEWPORT }, HUMAN);
+
+			const walled = await perform(runtime, outsider.browserId, { kind: "navigate", url: library });
+			expect(new URL(walled.url).hostname).toBe("idp.localhost");
+			expect(walled.signInWall).toEqual({ site: "gate.localhost", signedInProfiles: [] });
+			expect(await sitesOf(runtime, "outsider")).toContainEqual(expect.objectContaining({ site: "gate.localhost", signedIn: false }));
+
+			const reached = await perform(runtime, member.browserId, { kind: "navigate", url: library });
+			expect(reached.signInWall).toBeUndefined();
+			await waitUntil("member's sign-in", () => sitesOf(runtime, "member"), (list) => list.some((seen) => seen.site === "gate.localhost" && seen.signedIn === true));
+
+			const walledAgain = await perform(runtime, outsider.browserId, { kind: "navigate", url: library });
+			expect(walledAgain.signInWall).toEqual({ site: "gate.localhost", signedInProfiles: ["member"] });
+			const throwaway = await runtime.open({ viewport: VIEWPORT }, HUMAN);
+			const throwawayWalled = await perform(runtime, throwaway.browserId, { kind: "navigate", url: library });
+			expect(throwawayWalled.signInWall).toEqual({ site: "gate.localhost", signedInProfiles: ["member"] });
+		},
+		BROWSER_TEST_TIMEOUT_MS,
+	);
+});
