@@ -41,6 +41,7 @@
 		"@aiden0z/pptx-renderer": "1.3.0",
 		"@dimension/artifact-host": "workspace:*",
 		"@dimension/mcp-app-kit": "workspace:*",
+		"@inso/palace-store": "workspace:*",
 		"@dimension/sdk": "workspace:*",
 		"@fraym/ui": "workspace:*",
 		"@oh-my-pi/omptype": "workspace:*",
