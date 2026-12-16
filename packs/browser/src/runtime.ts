@@ -288,7 +288,8 @@ interface Seat {
 	key: string;
 	readonly page: EngineSeat;
 	url: string;
-	navigatedTo?: string;
+	/** A path once walled that this seat's own navigation reached; the settled passive look confirms the sign-in. */
+	reachedGated?: string;
 	title: string;
 	documentId: string;
 	revision: number;
@@ -1853,7 +1854,11 @@ export class BrowserRuntime implements BrowserRuntimePort {
 				return;
 			}
 			looked = before.url;
-			this.signInWallAt(entry, seat, before.url, false);
+			if (seat.reachedGated !== undefined && seat.reachedGated === before.url) {
+				seat.reachedGated = undefined;
+				const site = siteHost(before.url);
+				if (site !== null) this.noteSignIn(profile, site, true);
+			}
 			const host = siteHost(before.url);
 			if (host === null) return;
 			const probe = probeFor(host, this.options.probes?.table);
@@ -1933,15 +1938,17 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		return await this.serialize(entry, async () => {
 			admitCaller(entry, caller);
 			const seat = this.seatOf(entry, session);
-			await this.applyTab(seat, admitTab(request));
-			return this.redact(entry, await this.buildState(entry, seat));
+			const planned = admitTab(request);
+			await this.applyTab(seat, planned);
+			const state = await this.buildState(entry, seat);
+			const judged = planned.op === "new" && planned.url !== undefined ? this.judgeLanding(entry, seat, planned.url, state) : state;
+			return this.redact(entry, judged);
 		});
 	}
 
 	private async applyTab(seat: Seat, tab: PlannedTab, guard?: EffectGuard): Promise<void> {
 		switch (tab.op) {
 			case "new":
-				if (tab.url !== undefined) seat.navigatedTo = tab.url;
 				await seat.page.openTab(tab.url, undefined, guard).catch((error: unknown) => {
 					if (error instanceof ActionNotDispatched) throw error;
 					return fail("tab_failed", `opening a new tab${tab.url ? ` at ${tab.url}` : ""} failed: ${describe(error)}`);
@@ -1969,7 +1976,10 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			} catch (error) {
 				done = { status: "failed", error: describe(error) };
 			}
-			return await this.actionResult(entry, seat, done);
+			const result = await this.actionResult(entry, seat, done);
+			return action.kind === "navigate" && action.url !== undefined && result.status === "completed"
+				? { ...result, state: this.judgeLanding(entry, seat, action.url, result.state) }
+				: result;
 		}, { guard });
 	}
 
@@ -2146,7 +2156,6 @@ export class BrowserRuntime implements BrowserRuntimePort {
 					return value;
 				};
 		}
-		if (action.kind === "navigate" && action.url !== undefined) seat.navigatedTo = action.url;
 		let outcome: PerformOutcome;
 		try {
 			outcome = await seat.page.perform(action, password, guard);
@@ -2617,7 +2626,6 @@ export class BrowserRuntime implements BrowserRuntimePort {
 
 	private async buildState(entry: Entry, seat: Seat): Promise<BrowserState> {
 		const state = await this.refreshState(entry, seat);
-		const signInWall = this.signInWallAt(entry, seat, state.url, state.loading);
 		return {
 			browserId: entry.browserId, profile: entry.profile, look: entry.look, engine: entry.engine, app: entry.driver.app,
 			url: state.url, title: state.title, revision: seat.revision,
@@ -2627,40 +2635,41 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			publish: this.publishOf(entry, seat),
 			dialogs: state.dialogs,
 			takenOver: entry.takenOver, agentActionAt: agentActionAt(entry), signedInTo: this.signedInTo(entry.profile),
-			...(signInWall === undefined ? {} : { signInWall }),
 		};
 	}
 
-	private signInWallAt(entry: Entry, seat: Seat, url: string, loading: boolean): SignInWallState | undefined {
-		const saved = entry.profile === null || entry.profile === RELAY_PROFILE ? null : entry.profile;
-		const asked = seat.navigatedTo !== undefined && URL.canParse(seat.navigatedTo) ? new URL(seat.navigatedTo) : null;
+	private judgeLanding(entry: Entry, seat: Seat, askedUrl: string, state: BrowserState): BrowserState {
+		seat.reachedGated = undefined;
+		const asked = URL.canParse(askedUrl) ? new URL(askedUrl) : null;
 		const askedSite = asked === null ? null : siteHost(asked.href);
-		const wall = asked !== null && signInWallOf(asked.href) === null ? signInWallOf(url) : null;
+		if (asked === null || askedSite === null || signInWallOf(asked.href) !== null) return state;
+		if (!(this.options.probes?.recordVisit ?? isPublicSite)(asked.href)) return state;
+		const saved = entry.profile === null || entry.profile === RELAY_PROFILE ? null : entry.profile;
+		const wall = signInWallOf(state.url);
 		if (wall === null) {
-			const landed = URL.canParse(url) ? new URL(url) : null;
-			const reachedGatedPage = !loading && saved !== null && askedSite !== null && landed !== null && siteHost(url) === askedSite && landed.pathname === asked?.pathname && this.store.gatedPaths(askedSite).includes(landed.pathname);
-			if (reachedGatedPage) this.noteSignIn(saved, askedSite, true);
-			return undefined;
-		}
-		if (asked !== null && askedSite === wall.site) {
-			try {
-				this.store.recordGatedPath(wall.site, asked.pathname);
-			} catch (error) {
-				console.error("Browser sign-in wall was not saved:", describe(error));
+			const landed = URL.canParse(state.url) ? new URL(state.url) : null;
+			if (saved !== null && landed !== null && siteHost(landed.href) === askedSite && landed.pathname === asked.pathname && this.store.gatedPaths(askedSite).includes(landed.pathname)) {
+				seat.reachedGated = landed.href;
 			}
+			return state;
 		}
-		if (saved !== null) this.noteSignIn(saved, wall.site, false);
+		if (wall.site !== askedSite) return state;
+		try {
+			this.store.recordGatedPath(askedSite, asked.pathname);
+		} catch (error) {
+			console.error("Browser sign-in wall was not saved:", describe(error));
+		}
+		if (saved !== null) this.noteSignIn(saved, askedSite, false);
 		const signedInProfiles = Object.entries(this.store.allConnections())
-			.filter(([profile, sites]) => profile !== saved && sites[wall.site]?.signedIn === true)
+			.filter(([profile, sites]) => profile !== saved && sites[askedSite]?.signedIn === true)
 			.map(([profile]) => profile);
-		return { site: wall.site, signedInProfiles };
+		return { ...state, signInWall: { site: askedSite, signedInProfiles } satisfies SignInWallState };
 	}
 
 	private noteSignIn(profile: string, site: string, signedIn: boolean): void {
 		if (probeFor(site, this.options.probes?.table) !== undefined) return;
 		if (this.store.connections(profile)[site]?.signedIn === signedIn) return;
-		if (this.alreadyNoted(profile, site, `wall|${signedIn}`, CHECK_RENOTE_MS)) return;
-		this.observeConnection(profile, `http://${site}/`, signedIn, undefined);
+		this.observeConnection(profile, `https://${site}/`, signedIn, undefined);
 	}
 
 	private staleState(entry: Entry, seat: Seat): BrowserState {

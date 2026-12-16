@@ -403,7 +403,7 @@ describeWithChrome("a sign-in wall, on a site no probe knows", () => {
 	test(
 		"walls the profile that lands on it, signs in the profile that reaches the gated page, and tells every walled browser which profile is signed in",
 		async () => {
-			const { site, runtime } = await setup([]);
+			const { site, runtime } = await setup([], { recordVisit: () => true });
 			const library = site.url("gate.localhost", "/library");
 			const member = await runtime.open({ profile: "member", create: true, viewport: VIEWPORT }, HUMAN);
 			await perform(runtime, member.browserId, { kind: "navigate", url: site.url("gate.localhost", "/join") });
@@ -423,6 +423,18 @@ describeWithChrome("a sign-in wall, on a site no probe knows", () => {
 			const throwaway = await runtime.open({ viewport: VIEWPORT }, HUMAN);
 			const throwawayWalled = await perform(runtime, throwaway.browserId, { kind: "navigate", url: library });
 			expect(throwawayWalled.signInWall).toEqual({ site: "gate.localhost", signedInProfiles: ["member"] });
+		},
+		BROWSER_TEST_TIMEOUT_MS,
+	);
+	test(
+		"a loopback app's own login redirect is not a site's wall: nothing is recorded",
+		async () => {
+			const { site, runtime } = await setup([]);
+			const outsider = await runtime.open({ profile: "outsider", create: true, viewport: VIEWPORT }, HUMAN);
+			const walled = await perform(runtime, outsider.browserId, { kind: "navigate", url: site.url("gate.localhost", "/library") });
+			expect(new URL(walled.url).hostname).toBe("idp.localhost");
+			expect(walled.signInWall).toBeUndefined();
+			expect(await sitesOf(runtime, "outsider")).not.toContainEqual(expect.objectContaining({ site: "gate.localhost" }));
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);
