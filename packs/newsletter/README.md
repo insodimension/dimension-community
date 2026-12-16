@@ -17,7 +17,7 @@ hands you the text to paste.
   - `newsletter_audience`: subscriber counts, and growth over the last 90 days on Kit.
   - `newsletter_issue_draft`: saves the chosen subject, preview line and body as an unsent draft and returns where to open it.
 - Skill: `newsletter`, with what each provider allows and how to read the numbers.
-- Rule: `newsletter-context`, always on: nothing here sends, only the chosen text, opens are not readership.
+- Rule: `newsletter-context`, shown on the first Newsletter tool call: nothing here sends, only the chosen text, opens are not readership.
 - Connect flow with one option per provider (beehiiv, Kit, Buttondown, Ghost). Each keeps its own key in
   `~/.config/dimension-newsletter/<provider>.json`, written through `connect/<provider>.template.json`;
   beehiiv and Buttondown keys are checked when you connect, Kit and Ghost keys by `newsletter_provider`.

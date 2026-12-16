@@ -18,6 +18,7 @@
 	"extensions": {
 		"ai.insodimension.dimension": {
 			"contractVersion": 1,
+			"requires": { "dimension": ">=0.12.8" },
 			"title": "Microsoft Teams",
 			"icon": "assets/icon.svg",
 			"category": "connector",

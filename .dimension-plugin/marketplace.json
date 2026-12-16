@@ -673,7 +673,10 @@
 				"bot",
 				"messaging",
 				"connector"
-			]
+			],
+			"requires": {
+				"dimension": ">=0.12.8"
+			}
 		},
 		{
 			"name": "dopamine-debt",
@@ -1068,7 +1071,10 @@
 				"smtp",
 				"himalaya",
 				"connector"
-			]
+			],
+			"requires": {
+				"dimension": ">=0.12.8"
+			}
 		},
 		{
 			"name": "google-calendar",
@@ -1097,7 +1103,10 @@
 				"daily-brief",
 				"scheduling",
 				"productivity"
-			]
+			],
+			"requires": {
+				"dimension": ">=0.12.8"
+			}
 		},
 		{
 			"name": "google-drive",
@@ -1125,7 +1134,10 @@
 				"oauth",
 				"files",
 				"connector"
-			]
+			],
+			"requires": {
+				"dimension": ">=0.12.8"
+			}
 		},
 		{
 			"name": "google-meet",
@@ -1155,7 +1167,10 @@
 				"conference-records",
 				"recordings",
 				"productivity"
-			]
+			],
+			"requires": {
+				"dimension": ">=0.12.8"
+			}
 		},
 		{
 			"name": "google-workspace",
@@ -1186,7 +1201,10 @@
 				"oauth",
 				"connector",
 				"productivity"
-			]
+			],
+			"requires": {
+				"dimension": ">=0.12.8"
+			}
 		},
 		{
 			"name": "hackernews",
@@ -1458,7 +1476,7 @@
 				"connector"
 			],
 			"requires": {
-				"dimension": ">=0.11.17"
+				"dimension": ">=0.12.8"
 			}
 		},
 		{
@@ -1576,7 +1594,10 @@
 				"forum",
 				"news",
 				"connector"
-			]
+			],
+			"requires": {
+				"dimension": ">=0.12.8"
+			}
 		},
 		{
 			"name": "room-work",
@@ -1725,7 +1746,7 @@
 				"oauth"
 			],
 			"requires": {
-				"dimension": ">=0.11.17"
+				"dimension": ">=0.12.8"
 			}
 		},
 		{
@@ -2000,7 +2021,10 @@
 				"azure",
 				"channel",
 				"connector"
-			]
+			],
+			"requires": {
+				"dimension": ">=0.12.8"
+			}
 		},
 		{
 			"name": "telegram",
@@ -2028,7 +2052,10 @@
 				"messaging",
 				"chat",
 				"connector"
-			]
+			],
+			"requires": {
+				"dimension": ">=0.12.8"
+			}
 		},
 		{
 			"name": "traction-space",
@@ -2347,7 +2374,10 @@
 				"messaging",
 				"cloud-api",
 				"connector"
-			]
+			],
+			"requires": {
+				"dimension": ">=0.12.8"
+			}
 		},
 		{
 			"name": "x",
@@ -2376,7 +2406,10 @@
 				"posts",
 				"mentions",
 				"connector"
-			]
+			],
+			"requires": {
+				"dimension": ">=0.12.8"
+			}
 		},
 		{
 			"name": "youtube",
@@ -2405,7 +2438,10 @@
 				"playlist",
 				"comments",
 				"media"
-			]
+			],
+			"requires": {
+				"dimension": ">=0.12.8"
+			}
 		}
 	]
 }
