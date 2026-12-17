@@ -274,6 +274,7 @@ export interface SpawnOptions {
   signal?: AbortSignal;
   scanner?: ProcessScanner;
   spawner?: Spawner;
+  admit?: () => void;
   /** How long a fresh application gets to open its port. */
   waitMs?: number;
 }
@@ -287,6 +288,7 @@ export async function establishSpawned(kind: { path: string; args?: string[] }, 
   const reused = await findReusableCdp(exe, { ...(opts.signal ? { signal: opts.signal } : {}), ...(kind.args ? { appArgs: kind.args } : {}), ...(opts.scanner ? { scanner: opts.scanner } : {}) });
   // An instance that was already running keeps running: `close({ kill: true })` ends only what this open started.
   if (reused) return { cdpUrl: reused.cdpUrl, pid: reused.pid, reused: true };
+  opts.admit?.();
   const port = await findFreeCdpPort();
   const child = (opts.spawner ?? systemSpawner)(exe, [...(kind.args ?? []), `--remote-debugging-port=${port}`]);
   if (child.pid === undefined) throw new ToolError(`Failed to start ${basename(exe)}: the process did not start.`);

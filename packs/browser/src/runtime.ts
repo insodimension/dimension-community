@@ -43,6 +43,7 @@ import { DEFAULT_PROFILE, profileSlug, RELAY_PROFILE } from "./profile-name.js";
 import { buildProfileList, profileSites, signedInHosts, type HoldFact } from "./profile-list.js";
 import { probeFor, readProbe, type SiteProbe, type ProbeVerdict } from "./probes.js";
 import { PROBE_DEBOUNCE_MS, RELOOK_MS, SETTLE_MS } from "./probe-timing.js";
+import { signInWallOf } from "./sign-in-wall.js";
 import type {
 	BrowserApp,
 	BrowserOpener,
@@ -83,6 +84,7 @@ import type {
 	ReadRequest,
 	ReadResult,
 	TabRequest,
+	SignInWallState,
 	UploadRequest,
 	TaskRequest,
 	TaskRun,
@@ -109,6 +111,7 @@ import { type AdmittedInput, admitInput } from "./input.js";
 import { type Publication, cancel, confirm, isPending, prepare, publishRecord, requirePending, validateMode, validateRecipe, waitSettled } from "./publish.js";
 import { blockedReason, DEFAULT_READ_CHARS, MAX_READ_CHARS, READ_TIMEOUT_MS, readPolicy, TIMEOUT_REASON } from "./read.js";
 import { ActionNotDispatched, fail, MAX_PROFILES, ProfileStore, validateProfile } from "./store.js";
+import { describeMachineHold, type MachineHoldChannel, machineHoldReader, stopHoldRefusal } from "@dimension/sdk/process";
 import { type RunningWorker, releaseSpare, startWorker } from "./task.js";
 import { createGuardedTaskEndpoint } from "./task-authority.js";
 import type { CodeLifetime, CodeSeam, ContinueListener, EndListener, EndWhy } from "./code/host/runtime-port.js";
@@ -243,6 +246,7 @@ export interface BrowserRuntimeOptions {
 	 * found anything or not, and of the page a dropped re-look was meant for. Not reachable from any tool input.
 	 */
 	probes?: { table?: readonly SiteProbe[]; settleMs?: number; relookMs?: number; recordVisit?: (url: string) => boolean; looked?: (url: string) => void };
+	machineHold?: MachineHoldChannel;
 }
 
 /** A wait step after `validateWait`. */
@@ -286,6 +290,8 @@ interface Seat {
 	key: string;
 	readonly page: EngineSeat;
 	url: string;
+	/** A path once walled that this seat's own navigation reached; the settled passive look confirms the sign-in. */
+	reachedGated?: string;
 	title: string;
 	documentId: string;
 	revision: number;
@@ -300,6 +306,7 @@ interface Entry {
 	/** null: a throwaway browser (no saved profile). */
 	profile: string | null;
 	engine: BrowserEngine;
+	ownsProcess: boolean;
 	viewport: Viewport;
 	driver: EngineDriver;
 	seats: Map<string, Seat>;
@@ -475,6 +482,8 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	private readonly viewListeners = new Set<(browserId: string) => void>();
 	private readonly continueListeners = new Set<ContinueListener>();
 	private seam: CodeSeam | undefined;
+	private readonly machineHold: MachineHoldChannel | undefined;
+	private readonly stopWatchingMachineHold: (() => void) | undefined;
 
 	constructor(options: BrowserRuntimeOptions = {}) {
 		this.options = options;
@@ -482,6 +491,10 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		this.profileIdleMs = timerMs("profileIdleMs", options.profileIdleMs, PROFILE_IDLE_MS);
 		this.unheldIdleMs = timerMs("unheldIdleMs", options.unheldIdleMs, UNHELD_IDLE_MS);
 		this.viewGoneMs = timerMs("viewGoneMs", options.viewGoneMs, VIEW_GONE_MS);
+		this.machineHold = options.machineHold ?? machineHoldReader();
+		this.stopWatchingMachineHold = this.machineHold?.subscribe(
+			() => void this.applyMachineHold().catch((error: unknown) => console.error("A browser was not parked for the machine hold:", describe(error))),
+		);
 		this.store = new ProfileStore(options.rootDir);
 		this.annotationFiles = new AnnotationFiles(join(this.store.rootDir, "annotations"));
 		this.credentialKey = new CredentialKey(this.store.rootDir);
@@ -576,6 +589,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			if (await this.leaveForRoom(options.leaving, opener)) continue;
 			await this.makeRoom(opener.session);
 		}
+		if (ownsProcess(engine, attach)) this.assertMachineHoldAdmits("browser");
 		assertEngineAvailable(engine);
 
 		// A throwaway browser has no name to guard; its slot only counts against the bound. `:` is not a slug character.
@@ -666,7 +680,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			if (this.issuedIds.size > MAX_ISSUED_IDS) this.issuedIds.delete(this.issuedIds.values().next().value as string);
 			entry = {
 				browserId,
-				profile, engine, viewport: initial.viewport, driver, seats: new Map(), continued: new Map(), watching: new Map(), wheelSeat: undefined,
+				profile, engine, ownsProcess: ownsProcess(engine, attach), viewport: initial.viewport, driver, seats: new Map(), continued: new Map(), watching: new Map(), wheelSeat: undefined,
 				release, frames: [], queue: Promise.resolve(), inputQueue: Promise.resolve(), closed: false,
 				task: null, worker: null, publish: null, secrets: new Set(), annotations,
 				openers, takenOver: false, starting: null, agentAt: null, look: profile === null || profile === RELAY_PROFILE ? null : resolveProfileMeta(profile, this.store.meta(profile)),
@@ -815,6 +829,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 
 	async dispose(): Promise<void> {
 		this.disposed = true;
+		this.stopWatchingMachineHold?.();
 		this.connectionListeners.clear();
 		this.profileWatcher?.close();
 		this.profileWatcher = undefined;
@@ -928,6 +943,26 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			throw error;
 		});
 		return entry.retiring;
+	}
+
+	async applyMachineHold(): Promise<void> {
+		await Promise.allSettled(this.opening.values());
+		const hold = this.machineHold?.current();
+		if (hold?.level !== "stop" || this.disposed) return;
+		const parking: Promise<void>[] = [];
+		for (const entry of this.byId.values()) {
+			if (entry.closed || !entry.ownsProcess) continue;
+			if (entry.code?.kind?.kind === "spawned") entry.code.kill = true;
+			parking.push(this.retire(entry, `the machine hold parked it: ${describeMachineHold(hold)}; open it again with ${reopenWith(entry)} once the hold ends`));
+		}
+		parking.push(this.closeReader());
+		const failures = (await Promise.allSettled(parking)).flatMap((outcome) => (outcome.status === "rejected" ? [describe(outcome.reason)] : []));
+		if (failures.length > 0) fail("machine_hold_park_incomplete", `some browsers did not close for the machine hold: ${failures.join("; ")}`);
+	}
+
+	private assertMachineHoldAdmits(what: string): void {
+		const refusal = stopHoldRefusal(this.machineHold?.current(), what);
+		if (refusal !== undefined) fail("machine_hold", refusal.message);
 	}
 
 	private remember(browserId: string, reason: string): void {
@@ -1130,6 +1165,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	codeSeam(): CodeSeam {
 		return (this.seam ??= {
 			open: async (options, opener, code, attach) => await this.open(options, opener, code, attach),
+			admitLaunch: (what) => this.assertMachineHoldAdmits(what),
 			resize: async (browserId, session, viewport, scale) => await this.resize(browserId, viewport, scale, session),
 			close: async (browserId, session) => await this.close(browserId, undefined, undefined, session),
 			require: (browserId) => this.require(browserId),
@@ -1839,8 +1875,9 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		if (profile === null || profile === RELAY_PROFILE) return;
 		let looked: string | undefined;
 		try {
-			const page = entry.seats.get(relook?.seat ?? entry.probe.seat)?.page;
-			if (page === undefined) return;
+			const seat = entry.seats.get(relook?.seat ?? entry.probe.seat);
+			const page = seat?.page;
+			if (seat === undefined || page === undefined) return;
 			const before = await page.state();
 			if ((entry.closed && !closing) || before.loading) return;
 			// A re-look is of the page that missed; the person may have switched tabs (which loads nothing) since.
@@ -1849,6 +1886,11 @@ export class BrowserRuntime implements BrowserRuntimePort {
 				return;
 			}
 			looked = before.url;
+			if (seat.reachedGated !== undefined && seat.reachedGated === before.url) {
+				seat.reachedGated = undefined;
+				const site = siteHost(before.url);
+				if (site !== null) this.noteSignIn(profile, site, true);
+			}
 			const host = siteHost(before.url);
 			if (host === null) return;
 			const probe = probeFor(host, this.options.probes?.table);
@@ -1928,8 +1970,11 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		return await this.serialize(entry, async () => {
 			admitCaller(entry, caller);
 			const seat = this.seatOf(entry, session);
-			await this.applyTab(seat, admitTab(request));
-			return this.redact(entry, await this.buildState(entry, seat));
+			const planned = admitTab(request);
+			await this.applyTab(seat, planned);
+			const state = await this.buildState(entry, seat);
+			const judged = planned.op === "new" && planned.url !== undefined ? this.judgeLanding(entry, seat, planned.url, state) : state;
+			return this.redact(entry, judged);
 		});
 	}
 
@@ -1963,7 +2008,10 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			} catch (error) {
 				done = { status: "failed", error: describe(error) };
 			}
-			return await this.actionResult(entry, seat, done);
+			const result = await this.actionResult(entry, seat, done);
+			return action.kind === "navigate" && action.url !== undefined && result.status === "completed"
+				? { ...result, state: this.judgeLanding(entry, seat, action.url, result.state) }
+				: result;
 		}, { guard });
 	}
 
@@ -2507,6 +2555,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			await this.makeRoom(undefined);
 			if (this.disposed) fail("disposed", "runtime has been disposed");
 		}
+		this.assertMachineHoldAdmits("reader browser");
 		this.readerLaunching = true;
 		try {
 			this.pageReader = await launchReader({
@@ -2622,6 +2671,40 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		};
 	}
 
+	private judgeLanding(entry: Entry, seat: Seat, askedUrl: string, state: BrowserState): BrowserState {
+		seat.reachedGated = undefined;
+		const asked = URL.canParse(askedUrl) ? new URL(askedUrl) : null;
+		const askedSite = asked === null ? null : siteHost(asked.href);
+		if (asked === null || askedSite === null || signInWallOf(asked.href) !== null) return state;
+		if (!(this.options.probes?.recordVisit ?? isPublicSite)(asked.href)) return state;
+		const saved = entry.profile === null || entry.profile === RELAY_PROFILE ? null : entry.profile;
+		const wall = signInWallOf(state.url);
+		if (wall === null) {
+			const landed = URL.canParse(state.url) ? new URL(state.url) : null;
+			if (saved !== null && landed !== null && siteHost(landed.href) === askedSite && landed.pathname === asked.pathname && this.store.gatedPaths(askedSite).includes(landed.pathname)) {
+				seat.reachedGated = landed.href;
+			}
+			return state;
+		}
+		if (wall.site !== askedSite) return state;
+		try {
+			this.store.recordGatedPath(askedSite, asked.pathname);
+		} catch (error) {
+			console.error("Browser sign-in wall was not saved:", describe(error));
+		}
+		if (saved !== null) this.noteSignIn(saved, askedSite, false);
+		const signedInProfiles = Object.entries(this.store.allConnections())
+			.filter(([profile, sites]) => profile !== saved && sites[askedSite]?.signedIn === true)
+			.map(([profile]) => profile);
+		return { ...state, signInWall: { site: askedSite, signedInProfiles } satisfies SignInWallState };
+	}
+
+	private noteSignIn(profile: string, site: string, signedIn: boolean): void {
+		if (probeFor(site, this.options.probes?.table) !== undefined) return;
+		if (this.store.connections(profile)[site]?.signedIn === signedIn) return;
+		this.observeConnection(profile, `https://${site}/`, signedIn, undefined);
+	}
+
 	private staleState(entry: Entry, seat: Seat): BrowserState {
 		return {
 			browserId: entry.browserId, profile: entry.profile, look: entry.look, engine: entry.engine, app: entry.driver.app, url: "", title: "",
@@ -2695,6 +2778,10 @@ function normalizeEngine(engine: BrowserEngine | undefined): BrowserEngine {
 	const selected = engine ?? "chromium";
 	if (BROWSER_ENGINES.includes(selected)) return selected;
 	fail("bad_engine", `Unsupported engine ${JSON.stringify(engine)}`);
+}
+
+function ownsProcess(engine: BrowserEngine, attach: AttachTarget | undefined): boolean {
+	return engine !== "chrome-relay" || attach?.terminate !== undefined;
 }
 
 function normalizeViewport(viewport: Viewport | undefined): Viewport {

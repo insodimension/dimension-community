@@ -66,6 +66,7 @@ function scriptedSeam(open: (code: CodeLifetime) => Promise<{ browserId: string 
       entries.set(state.browserId, { browserId: state.browserId, code, closed: false, profile: null, engine: "chrome-relay", driver: { cdpEndpoint: () => `ws://fake/${state.browserId}` } });
       return state;
     },
+    admitLaunch: () => undefined,
     require: (browserId: string) => entries.get(browserId)!,
     peek: (browserId: string) => entries.get(browserId),
     browsersOf: () => [...entries.values()],

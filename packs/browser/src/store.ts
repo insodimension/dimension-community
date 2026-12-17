@@ -36,6 +36,9 @@ const TOMBSTONE_PREFIX = ".removing-";
 /** Sites remembered per profile; the oldest observation goes first. */
 const MAX_SITES_PER_PROFILE = 64;
 const MAX_ACCOUNT_CHARS = 1_024;
+const SITE_WALLS_FILE = "site-walls.json";
+const MAX_GATED_PATHS_PER_SITE = 16;
+const MAX_WALLED_SITES = 256;
 
 export class BrowserRuntimeError extends Error {
 	readonly code: string;
@@ -392,6 +395,32 @@ export class ProfileStore {
 
 	saveMeta(slug: string, patch: StoredProfileMeta): void {
 		writeJsonAtomic(this.ensureProfile(slug), PROFILE_FILE, { ...this.storedMeta(slug), ...patch });
+	}
+
+	gatedPaths(site: string): readonly string[] {
+		try {
+			return this.storedSiteWalls()[site] ?? [];
+		} catch {
+			return [];
+		}
+	}
+
+	recordGatedPath(site: string, path: string): void {
+		const walls = this.storedSiteWalls();
+		const known = walls[site] ?? [];
+		if (known.includes(path)) return;
+		const kept = Object.entries({ ...walls, [site]: [path, ...known].slice(0, MAX_GATED_PATHS_PER_SITE) }).slice(-MAX_WALLED_SITES);
+		writeJsonAtomic(this.rootDir, SITE_WALLS_FILE, { sites: Object.fromEntries(kept) });
+	}
+
+	private storedSiteWalls(): Record<string, string[]> {
+		const stored = readDurableFileSync(join(this.rootDir, SITE_WALLS_FILE), parseJsonObject)?.sites;
+		const walls: Record<string, string[]> = {};
+		if (typeof stored !== "object" || stored === null) return walls;
+		for (const [site, paths] of Object.entries(stored as Record<string, unknown>)) {
+			if (Array.isArray(paths)) walls[site] = paths.filter((path): path is string => typeof path === "string");
+		}
+		return walls;
 	}
 }
 
