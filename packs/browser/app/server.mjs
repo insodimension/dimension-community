@@ -3190,6 +3190,9 @@ var OWNER_FILE = "owner.pid";
 var TOMBSTONE_PREFIX = ".removing-";
 var MAX_SITES_PER_PROFILE = 64;
 var MAX_ACCOUNT_CHARS = 1024;
+var SITE_WALLS_FILE = "site-walls.json";
+var MAX_GATED_PATHS_PER_SITE = 16;
+var MAX_WALLED_SITES = 256;
 var BrowserRuntimeError = class extends Error {
   code;
   constructor(code, message) {
@@ -3367,18 +3370,18 @@ var ProfileStore = class {
    */
   acquireLock(slug, create = true) {
     if (create) this.ensureProfile(slug);
-    const path5 = join2(this.profileDir(slug), "runtime.lock");
+    const path6 = join2(this.profileDir(slug), "runtime.lock");
     const token = randomBytes2(16).toString("hex");
     const body = `${JSON.stringify({ pid: process.pid, token, at: (/* @__PURE__ */ new Date()).toISOString() })}
 `;
     let fd;
     try {
-      fd = openSync2(path5, "wx", 384);
+      fd = openSync2(path6, "wx", 384);
     } catch (err) {
       if (!create && err.code === "ENOENT") fail("profile_unknown", `profile "${slug}" no longer exists: it was removed. browser_profiles lists the saved profiles.`);
-      const existing = readLock(path5);
+      const existing = readLock(path6);
       if (existing?.pid !== void 0 && existing.pid !== process.pid && !lockOwnerAlive(existing)) {
-        unlinkSync(path5);
+        unlinkSync(path6);
         return this.acquireLock(slug, create);
       }
       const who = existing ? `pid ${existing.pid} since ${existing.at}` : `code ${err.code ?? "unknown"}`;
@@ -3395,9 +3398,9 @@ var ProfileStore = class {
       failure2 = error;
       try {
         const owned2 = fstatSync2(fd, { bigint: true });
-        const current = lstatSync2(path5, { bigint: true });
-        const replacement = readLock(path5);
-        if (owned2.dev === current.dev && owned2.ino === current.ino && (!replacement || replacement.token === token)) unlinkSync(path5);
+        const current = lstatSync2(path6, { bigint: true });
+        const replacement = readLock(path6);
+        if (owned2.dev === current.dev && owned2.ino === current.ino && (!replacement || replacement.token === token)) unlinkSync(path6);
       } catch (cleanupError) {
         if (cleanupError.code !== "ENOENT") {
           failure2 = new AggregateError([error, cleanupError], "Profile lock initialization failed and owned lock cleanup could not be confirmed.");
@@ -3412,14 +3415,14 @@ var ProfileStore = class {
       } else {
         failure2 = error;
         try {
-          if (readLock(path5)?.token === token) unlinkSync(path5);
+          if (readLock(path6)?.token === token) unlinkSync(path6);
         } catch (cleanupError) {
           failure2 = new AggregateError([error, cleanupError], "Profile lock descriptor close failed and owned lock cleanup could not be confirmed.");
         }
       }
     }
     if (failure2 !== void 0) throw failure2;
-    return { path: path5, token };
+    return { path: path6, token };
   }
   /** Release only if the on-disk token still matches ours. Never throws. */
   releaseLock(lock) {
@@ -3501,6 +3504,29 @@ var ProfileStore = class {
   saveMeta(slug, patch) {
     writeJsonAtomic(this.ensureProfile(slug), PROFILE_FILE, { ...this.storedMeta(slug), ...patch });
   }
+  gatedPaths(site) {
+    try {
+      return this.storedSiteWalls()[site] ?? [];
+    } catch {
+      return [];
+    }
+  }
+  recordGatedPath(site, path6) {
+    const walls = this.storedSiteWalls();
+    const known = walls[site] ?? [];
+    if (known.includes(path6)) return;
+    const kept = Object.entries({ ...walls, [site]: [path6, ...known].slice(0, MAX_GATED_PATHS_PER_SITE) }).slice(-MAX_WALLED_SITES);
+    writeJsonAtomic(this.rootDir, SITE_WALLS_FILE, { sites: Object.fromEntries(kept) });
+  }
+  storedSiteWalls() {
+    const stored = readDurableFileSync(join2(this.rootDir, SITE_WALLS_FILE), parseJsonObject)?.sites;
+    const walls = {};
+    if (typeof stored !== "object" || stored === null) return walls;
+    for (const [site, paths] of Object.entries(stored)) {
+      if (Array.isArray(paths)) walls[site] = paths.filter((path6) => typeof path6 === "string");
+    }
+    return walls;
+  }
 };
 function parseJsonObject(bytes) {
   const value = parseJsonBytes(bytes);
@@ -3511,9 +3537,9 @@ function writeJsonAtomic(dir, file, value) {
   writeFileAtomicSync(join2(dir, file), `${JSON.stringify(value)}
 `, { mode: 384, backup: { parse: parseJsonObject } });
 }
-function readLock(path5) {
+function readLock(path6) {
   try {
-    const parsed = JSON.parse(readFileSync2(path5, "utf8"));
+    const parsed = JSON.parse(readFileSync2(path6, "utf8"));
     return {
       pid: typeof parsed.pid === "number" ? parsed.pid : void 0,
       token: typeof parsed.token === "string" ? parsed.token : void 0,
@@ -3798,10 +3824,10 @@ async function fetchIcon(url) {
   }
 }
 function sniff(url) {
-  const path5 = url.split(/[?#]/)[0].toLowerCase();
-  if (path5.endsWith(".ico")) return "image/x-icon";
-  if (path5.endsWith(".png")) return "image/png";
-  if (path5.endsWith(".svg")) return "image/svg+xml";
+  const path6 = url.split(/[?#]/)[0].toLowerCase();
+  if (path6.endsWith(".ico")) return "image/x-icon";
+  if (path6.endsWith(".png")) return "image/png";
+  if (path6.endsWith(".svg")) return "image/svg+xml";
   return null;
 }
 
@@ -3840,7 +3866,7 @@ var PAGE_TEXT_SCRIPT = (limit, frameRef = null, dx = 0, dy = 0) => {
       return false;
     }
   };
-  const path5 = (el) => {
+  const path6 = (el) => {
     const steps = [];
     for (let node = el; node && node !== document.documentElement && steps.length < 8; node = node.parentElement) {
       const anchor = node.id ? `#${CSS.escape(node.id)}` : "";
@@ -3870,7 +3896,7 @@ var PAGE_TEXT_SCRIPT = (limit, frameRef = null, dx = 0, dy = 0) => {
     const href = tag === "a" ? el.getAttribute("href") : null;
     const choice = (type === "radio" || type === "checkbox") && input.getAttribute("value") ? `[value=${quote(input.getAttribute("value"))}]` : "";
     const candidates = [el.id ? `#${CSS.escape(el.id)}` : "", name ? `${tag}[name=${quote(name)}]${choice}` : "", tag, href ? `a[href=${quote(href)}]` : ""];
-    const target = candidates.find((css) => css !== "" && only(css, el)) ?? path5(el);
+    const target = candidates.find((css) => css !== "" && only(css, el)) ?? path6(el);
     const checked = type === "checkbox" || type === "radio" ? input.checked ? " [checked]" : " [unchecked]" : "";
     const kind = el.tagName === "INPUT" ? ` (${type || "text"})${checked}` : "";
     const picked = el.tagName === "SELECT" ? Array.from(el.selectedOptions).map((o) => o.text.trim()).join(" | ").slice(0, 80) : "";
@@ -4687,7 +4713,7 @@ async function resolveBrowser(explicitPath, probe = systemProbe) {
   if (probe.env.PUPPETEER_EXECUTABLE_PATH) return { app: "custom", executablePath: probe.env.PUPPETEER_EXECUTABLE_PATH };
   const candidates = installedCandidates(probe);
   for (const app of ["chrome", "msedge", "chromium"]) {
-    const executablePath = candidates[app].find((path5) => probe.exists(path5));
+    const executablePath = candidates[app].find((path6) => probe.exists(path6));
     if (executablePath) return { app, executablePath };
   }
   const cacheDir = probe.env.PUPPETEER_CACHE_DIR || join4(probe.home, ".cache", "puppeteer");
@@ -4823,12 +4849,12 @@ function viewLaunchOptions(input) {
   };
 }
 function turnOffPasswordSaving(userDataDir) {
-  const path5 = join4(userDataDir, "Default", "Preferences");
+  const path6 = join4(userDataDir, "Default", "Preferences");
   let prefs = {};
-  if (existsSync3(path5)) {
+  if (existsSync3(path6)) {
     let parsed;
     try {
-      parsed = JSON.parse(readFileSync4(path5, "utf8"));
+      parsed = JSON.parse(readFileSync4(path6, "utf8"));
     } catch {
       return;
     }
@@ -4838,7 +4864,7 @@ function turnOffPasswordSaving(userDataDir) {
   const profile2 = prefs.profile && typeof prefs.profile === "object" ? prefs.profile : {};
   if (prefs.credentials_enable_service === false && profile2.password_manager_enabled === false) return;
   mkdirSync4(join4(userDataDir, "Default"), { recursive: true, mode: 448 });
-  writeFileAtomicSync(path5, JSON.stringify({ ...prefs, credentials_enable_service: false, profile: { ...profile2, password_manager_enabled: false } }), { mode: 384 });
+  writeFileAtomicSync(path6, JSON.stringify({ ...prefs, credentials_enable_service: false, profile: { ...profile2, password_manager_enabled: false } }), { mode: 384 });
 }
 
 // src/owned-pids.ts
@@ -4968,12 +4994,12 @@ async function presentAsHeadful(browser, identity, shape, fit) {
   const override = { userAgent: identity.userAgent, userAgentMetadata: identity.metadata };
   const autoAttach = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true };
   const adopting = /* @__PURE__ */ new Set();
-  const watch2 = (session) => {
+  const watch3 = (session) => {
     session.on("Target.attachedToTarget", ({ sessionId, targetInfo, waitingForDebugger }) => {
       const child = connection.session(sessionId);
       if (!child) return;
       const serviceWorker = targetInfo.type === "service_worker";
-      if (!serviceWorker) watch2(child);
+      if (!serviceWorker) watch3(child);
       const sent = [child.send("Emulation.setUserAgentOverride", override)];
       if (!serviceWorker) sent.push(child.send("Target.setAutoAttach", autoAttach));
       sent.push(...shape ? shapeTargetEarly(child, targetInfo.type, shape, fit) : fitTargetEarly(child, targetInfo.type, fit));
@@ -4985,7 +5011,7 @@ async function presentAsHeadful(browser, identity, shape, fit) {
       void adopted.then(() => adopting.delete(adopted));
     });
   };
-  watch2(root);
+  watch3(root);
   await root.send("Target.setAutoAttach", autoAttach);
   await withTimeout(Promise.all(adopting), ACTION_TIMEOUT_MS, "identity for the open tabs");
 }
@@ -7431,9 +7457,9 @@ function childFrames(page) {
   const walk = (parent, prefix) => {
     parent.childFrames().forEach((frame, i) => {
       if (out.length >= MAX_SNAPSHOT_FRAMES || frame.detached) return;
-      const path5 = prefix ? `${prefix}.${i + 1}` : `${i + 1}`;
-      out.push({ frame, ref: `${path5}~${frameTag(frame)}` });
-      walk(frame, path5);
+      const path6 = prefix ? `${prefix}.${i + 1}` : `${i + 1}`;
+      out.push({ frame, ref: `${path6}~${frameTag(frame)}` });
+      walk(frame, path6);
     });
   };
   walk(page.mainFrame(), "");
@@ -7453,14 +7479,14 @@ function frameChanged(selector3) {
   const ref = selector3.split(/\s/, 1)[0];
   return new ActionNotDispatched("no_frame", `frame changed (${ref} no longer names the frame the snapshot described); take a new browser_snapshot`);
 }
-function frameAt(page, path5, tag) {
+function frameAt(page, path6, tag) {
   let frame = page.mainFrame();
-  for (const step of path5.split(".")) {
+  for (const step of path6.split(".")) {
     const next = frame.childFrames()[Number(step) - 1];
-    if (!next || next.detached) throw frameChanged(`@${path5}~${tag}`);
+    if (!next || next.detached) throw frameChanged(`@${path6}~${tag}`);
     frame = next;
   }
-  if (frameTag(frame) !== tag) throw frameChanged(`@${path5}~${tag}`);
+  if (frameTag(frame) !== tag) throw frameChanged(`@${path6}~${tag}`);
   return frame;
 }
 function aim(page, selector3) {
@@ -8604,14 +8630,14 @@ async function startRelayServer(opts) {
     if (host === null) return sendText(res, 403, "Forbidden");
     const located = locate(req, host);
     if (located === null) return sendText(res, 400, "Bad request");
-    const { path: path5 } = located;
-    if (path5 === "/cdp" || path5 === "/ext") return sendText(res, 426, "websocket upgrade required");
+    const { path: path6 } = located;
+    if (path6 === "/cdp" || path6 === "/ext") return sendText(res, 426, "websocket upgrade required");
     if (req.method !== "GET") return sendText(res, 405, "Method not allowed");
-    if (path5 === "/json/version") {
+    if (path6 === "/json/version") {
       if (!bridge.ready) return sendJson(res, 503, { error: "relay extension is not connected" });
       return sendJson(res, 200, bridge.versionInfo(`ws://${host}/cdp`));
     }
-    if (path5 === "/json" || path5 === "/json/list") return sendJson(res, 200, bridge.listTargets());
+    if (path6 === "/json" || path6 === "/json/list") return sendJson(res, 200, bridge.listTargets());
     return sendText(res, 404, "Not found");
   });
   server2.on("upgrade", (req, socket, head) => {
@@ -8619,13 +8645,13 @@ async function startRelayServer(opts) {
     if (host === null) return refuseUpgrade(socket, 403, "Forbidden");
     const located = locate(req, host);
     if (located === null) return refuseUpgrade(socket, 400, "Bad request");
-    const { path: path5, url } = located;
-    if (path5 === "/cdp") {
+    const { path: path6, url } = located;
+    if (path6 === "/cdp") {
       if (req.headers.origin) return refuseUpgrade(socket, 403, "Forbidden");
       wss.handleUpgrade(req, socket, head, (ws) => accept(ws, "cdp"));
       return;
     }
-    if (path5 === "/ext") {
+    if (path6 === "/ext") {
       const origin = req.headers.origin;
       if (origin && !origin.startsWith("chrome-extension://")) return refuseUpgrade(socket, 403, "Forbidden");
       if (opts.token && url.searchParams.get("token") !== opts.token) return refuseUpgrade(socket, 401, "Unauthorized");
@@ -9083,9 +9109,9 @@ function parseFlag(value, def) {
   if (!value) return def;
   return TRUTHY2.has(value);
 }
-function resolveToCwd(path5, cwd) {
-  if (path5 === "~" || path5.startsWith("~/") || path5.startsWith("~\\")) return resolve4(homedir3(), `.${path5.slice(1)}`);
-  return isAbsolute(path5) ? path5 : resolve4(cwd, path5);
+function resolveToCwd(path6, cwd) {
+  if (path6 === "~" || path6.startsWith("~/") || path6.startsWith("~\\")) return resolve4(homedir3(), `.${path6.slice(1)}`);
+  return isAbsolute(path6) ? path6 : resolve4(cwd, path6);
 }
 function trimUrl(url) {
   return url.replace(/\/+$/, "");
@@ -9666,7 +9692,7 @@ function splitWindowsCommandLine(commandLine) {
   return args;
 }
 var sameExe = (a, b) => {
-  const normal = (path5) => process.platform === "win32" ? path5.replaceAll("\\", "/").toLowerCase() : path5;
+  const normal = (path6) => process.platform === "win32" ? path6.replaceAll("\\", "/").toLowerCase() : path6;
   return normal(a) === normal(b);
 };
 async function scanWindows(exe) {
@@ -10030,10 +10056,10 @@ function spillNames(dir) {
 }
 function heldIn(folder) {
   return spillNames(folder).flatMap((name) => {
-    const path5 = join7(folder, name);
+    const path6 = join7(folder, name);
     try {
-      const stat = statSync4(path5);
-      return [{ folder, path: path5, name, bytes: stat.size, mtimeMs: stat.mtimeMs }];
+      const stat = statSync4(path6);
+      return [{ folder, path: path6, name, bytes: stat.size, mtimeMs: stat.mtimeMs }];
     } catch {
       return [];
     }
@@ -10119,8 +10145,8 @@ var SpillFile = class _SpillFile {
   #fd;
   #kept = 0;
   #notKept = 0;
-  constructor(path5, fd, maxBytes) {
-    this.path = path5;
+  constructor(path6, fd, maxBytes) {
+    this.path = path6;
     this.#fd = fd;
     this.#maxBytes = maxBytes;
   }
@@ -10129,10 +10155,10 @@ var SpillFile = class _SpillFile {
     try {
       mkdirSync6(dir, { recursive: true, mode: 448 });
       const now = Date.now();
-      const path5 = join7(dir, newSpillName(now));
-      const fd = openSync3(path5, "wx", 384);
-      const file = new _SpillFile(path5, fd, maxBytes);
-      enforceBounds(join7(dir, ".."), path5, maxBytes, now, bounds);
+      const path6 = join7(dir, newSpillName(now));
+      const fd = openSync3(path6, "wx", 384);
+      const file = new _SpillFile(path6, fd, maxBytes);
+      enforceBounds(join7(dir, ".."), path6, maxBytes, now, bounds);
       return file;
     } catch {
       return void 0;
@@ -13017,8 +13043,8 @@ var ANONYMOUS_SESSION = "anonymous";
 function capInline(text2, save, maxBytes = MAX_INLINE_BYTES) {
   const composed = capText(text2, maxBytes);
   if (composed === text2) return text2;
-  const path5 = save(text2);
-  return path5 === void 0 ? composed : `${composed}${composed.endsWith("\n") ? "" : "\n"}[raw output: ${path5}]`;
+  const path6 = save(text2);
+  return path6 === void 0 ? composed : `${composed}${composed.endsWith("\n") ? "" : "\n"}[raw output: ${path6}]`;
 }
 function partsOf(displays) {
   return {
@@ -13145,10 +13171,10 @@ var AnnotationFiles = class {
     mkdirSync7(this.dir, { recursive: true, mode: 448 });
     this.sequence += 1;
     const name = `annotation-${String(Date.now()).padStart(13, "0")}-${String(this.sequence).padStart(6, "0")}-${randomBytes6(4).toString("hex")}.json`;
-    const path5 = join11(this.dir, name);
-    writeFileSync2(path5, json, { encoding: "utf8", mode: 384, flag: "wx" });
+    const path6 = join11(this.dir, name);
+    writeFileSync2(path6, json, { encoding: "utf8", mode: 384, flag: "wx" });
     this.prune();
-    return path5;
+    return path6;
   }
   prune() {
     let names;
@@ -13183,47 +13209,47 @@ function requireLocalFiles(paths, name, protectedRoot) {
   } catch (error) {
     fail("bad_action", `${name} could not be checked against the browser's own data (${error.message})`);
   }
-  return paths.map((path5, index) => requireLocalFile(path5, `${name}[${index}]`, realRoot));
+  return paths.map((path6, index) => requireLocalFile(path6, `${name}[${index}]`, realRoot));
 }
-function requireLocalFile(path5, name, realRoot) {
-  if (typeof path5 !== "string" || path5.length === 0 || path5.length > MAX_FILE_PATH_CHARS || !isAbsolute4(path5)) {
+function requireLocalFile(path6, name, realRoot) {
+  if (typeof path6 !== "string" || path6.length === 0 || path6.length > MAX_FILE_PATH_CHARS || !isAbsolute4(path6)) {
     fail("bad_action", `${name} must be an absolute path of at most ${MAX_FILE_PATH_CHARS} characters`);
   }
-  if (NETWORK_OR_DEVICE_PATH.test(path5)) fail("bad_action", `${name}: ${path5} is a network or device path; only a file on this machine's own drives is uploaded`);
-  const refusal = linkOffMachine(path5);
-  if (refusal !== void 0) fail("bad_action", `${name}: ${path5} ${refusal}; only a file on this machine's own drives is uploaded`);
+  if (NETWORK_OR_DEVICE_PATH.test(path6)) fail("bad_action", `${name}: ${path6} is a network or device path; only a file on this machine's own drives is uploaded`);
+  const refusal = linkOffMachine(path6);
+  if (refusal !== void 0) fail("bad_action", `${name}: ${path6} ${refusal}; only a file on this machine's own drives is uploaded`);
   let real;
   let stats;
   try {
-    real = realpathSync.native(path5);
+    real = realpathSync.native(path6);
     stats = statSync5(real);
   } catch (error) {
-    if (error.code === "ENOENT") fail("bad_action", `${name}: ${path5} does not exist`);
-    fail("bad_action", `${name}: ${path5} could not be read (${error.message})`);
+    if (error.code === "ENOENT") fail("bad_action", `${name}: ${path6} does not exist`);
+    fail("bad_action", `${name}: ${path6} could not be read (${error.message})`);
   }
-  if (NETWORK_OR_DEVICE_PATH.test(real)) fail("bad_action", `${name}: ${path5} lives on a network share; only a file on this machine's own drives is uploaded`);
-  if (!stats.isFile()) fail("bad_action", `${name}: ${path5} is not a file`);
+  if (NETWORK_OR_DEVICE_PATH.test(real)) fail("bad_action", `${name}: ${path6} lives on a network share; only a file on this machine's own drives is uploaded`);
+  if (!stats.isFile()) fail("bad_action", `${name}: ${path6} is not a file`);
   const fromRoot = relative(realRoot, real);
   if (fromRoot === "" || fromRoot !== ".." && !fromRoot.startsWith(`..${sep}`) && !isAbsolute4(fromRoot)) {
-    fail("bad_action", `${name}: ${path5} is the browser's own data (profiles, saved passwords), which is never uploaded`);
+    fail("bad_action", `${name}: ${path6} is the browser's own data (profiles, saved passwords), which is never uploaded`);
   }
-  if (!samePath(resolve8(path5), real)) fail("bad_action", `${name}: ${path5} is ${real} on disk; pass that path, so the person is asked about the file that is sent`);
+  if (!samePath(resolve8(path6), real)) fail("bad_action", `${name}: ${path6} is ${real} on disk; pass that path, so the person is asked about the file that is sent`);
   return real;
 }
 function samePath(given, real) {
   return process.platform === "win32" ? given.toLowerCase() === real.toLowerCase() : given === real;
 }
-function segmentsBelowRoot(path5) {
-  const { root } = parse2(path5);
-  return { root, segments: path5.slice(root.length).split(PATH_SEPARATORS).filter((segment) => segment.length > 0) };
+function segmentsBelowRoot(path6) {
+  const { root } = parse2(path6);
+  return { root, segments: path6.slice(root.length).split(PATH_SEPARATORS).filter((segment) => segment.length > 0) };
 }
 function linkTargetRefusal(target) {
   if (NETWORK_OR_DEVICE_PATH.test(target)) return `links to ${target}, a network or device path`;
   if (process.platform === "win32" && ROOTED_WITHOUT_DRIVE_OR_DRIVE_RELATIVE.test(target)) return `links to ${target}, a path on no drive letter (an NT or rooted path)`;
   return void 0;
 }
-function linkOffMachine(path5) {
-  let { root: walked, segments } = segmentsBelowRoot(resolve8(path5));
+function linkOffMachine(path6) {
+  let { root: walked, segments } = segmentsBelowRoot(resolve8(path6));
   let hops = 0;
   while (segments.length > 0) {
     const [segment, ...rest] = segments;
@@ -13312,7 +13338,7 @@ function validateRecipe(input) {
   });
   const receipt = input.receipt;
   if (!isObject(receipt)) fail("bad_recipe", "receipt must be an object");
-  const path5 = receiptPath(receipt.path);
+  const path6 = receiptPath(receipt.path);
   return {
     origin,
     composeUrl: compose.href,
@@ -13321,10 +13347,10 @@ function validateRecipe(input) {
     fields,
     submit: selector(input.submit, "submit"),
     receipt: {
-      path: path5,
+      path: path6,
       ...receipt.linkSelector === void 0 ? {} : { linkSelector: selector(receipt.linkSelector, "receipt.linkSelector") }
     },
-    matchesPath: compilePath(path5)
+    matchesPath: compilePath(path6)
   };
 }
 var PLACEHOLDERS = { segment: "[^/]+", digits: "[0-9]+" };
@@ -13335,8 +13361,8 @@ function receiptPath(value) {
   }
   return value;
 }
-function compilePath(path5) {
-  const segments = path5.split("/").map((segment, index) => {
+function compilePath(path6) {
+  const segments = path6.split("/").map((segment, index) => {
     let placeholders = 0;
     const source = segment.replace(TEMPLATE_TOKEN, (token, placeholder) => {
       if (placeholder === void 0) {
@@ -13824,7 +13850,7 @@ async function reapChildren({ parentPid = process.pid, owned: owned2 = ownedPids
 
 // src/runtime.ts
 import { randomBytes as randomBytes10 } from "node:crypto";
-import { existsSync as existsSync7, watch } from "node:fs";
+import { existsSync as existsSync7, watch as watch2 } from "node:fs";
 import { join as join15 } from "node:path";
 
 // src/probe-timing.ts
@@ -13872,7 +13898,7 @@ function probeFor(host, table = SITE_PROBES) {
 }
 var ACCOUNT_CHARS = 256;
 function decides(probe, url) {
-  return url.pathname === "/" || probe.loginPaths.some((path5) => url.pathname === path5 || url.pathname.startsWith(`${path5}/`));
+  return url.pathname === "/" || probe.loginPaths.some((path6) => url.pathname === path6 || url.pathname.startsWith(`${path6}/`));
 }
 async function readProbe(reader, probe, url, settleMs = SETTLE_MS2) {
   const decisive = decides(probe, new URL(url));
@@ -13894,6 +13920,27 @@ async function readAccount(reader, read2) {
   } catch {
     return void 0;
   }
+}
+
+// src/sign-in-wall.ts
+var SIGN_IN_SEGMENT = /^(?:login|log-in|signin|sign-in|sign_in|authorize|oauth2?|sso|auth|authenticate|account-login)$/i;
+var RETURN_PARAMS = ["redirect_uri", "redirect_url", "redirect", "redirectUrl", "return_to", "returnTo", "return_url", "returnUrl", "continue", "next", "service", "callback", "callbackUrl", "goto", "dest", "destination"];
+function signInWallOf(url) {
+  let page;
+  try {
+    page = new URL(url);
+  } catch {
+    return null;
+  }
+  const pageSite = siteHost(url);
+  if (pageSite === null) return null;
+  if (!page.pathname.split("/").some((segment) => SIGN_IN_SEGMENT.test(segment))) return null;
+  for (const name of RETURN_PARAMS) {
+    const target = page.searchParams.get(name);
+    const returnSite = target === null ? null : siteHost(target);
+    if (returnSite !== null) return { site: returnSite };
+  }
+  return { site: pageSite };
 }
 
 // src/credentials.ts
@@ -14244,8 +14291,8 @@ function challengeEvidence(page) {
   return null;
 }
 function isChallengeFrame(url) {
-  const path5 = url.pathname.toLowerCase();
-  if (path5.startsWith(RECAPTCHA_PATH)) return !(path5.endsWith("/anchor") && url.searchParams.get("size") === "invisible");
+  const path6 = url.pathname.toLowerCase();
+  if (path6.startsWith(RECAPTCHA_PATH)) return !(path6.endsWith("/anchor") && url.searchParams.get("size") === "invisible");
   const host = url.hostname.toLowerCase();
   return CHALLENGE_HOSTS.some((challenge) => host === challenge || host.endsWith(`.${challenge}`));
 }
@@ -14372,6 +14419,125 @@ async function resolveReason(host, resolve9) {
     return null;
   }
 }
+
+// ../../../omp/packages/utils/src/machine-hold.ts
+import { readFileSync as readFileSync7, watch } from "node:fs";
+import * as path5 from "node:path";
+var MACHINE_HOLD_FILE_ENV = "INSO_MACHINE_HOLD_FILE";
+var MACHINE_HOLD_LONGEST_MS = 24 * 60 * 60 * 1e3;
+var MACHINE_HOLD_TEXT_LIMIT = 200;
+var LAPSE_SLACK_MS = 20;
+function isMachineHoldLevel(value) {
+  return value === "throttle" || value === "stop";
+}
+function machineHoldRequestRefusal(request, now) {
+  if (typeof request !== "object" || request === null) return "a hold needs { level, until, reason, by }";
+  const { level, until, reason: reason2, by } = request;
+  if (!isMachineHoldLevel(level)) return 'level must be "throttle" or "stop"';
+  if (typeof reason2 !== "string") return "reason must be a string";
+  if (typeof by !== "string" || by.trim() === "") return "by must name who holds the machine";
+  const at = typeof until === "string" ? Date.parse(until) : Number.NaN;
+  if (!Number.isFinite(at)) return "until must be an ISO time";
+  if (at <= now) return "until must be in the future";
+  if (at - now > MACHINE_HOLD_LONGEST_MS) return "until must be at most 24 hours ahead";
+  return void 0;
+}
+function oneLine(text2) {
+  return text2.replace(/\p{Cc}+/gu, " ").trim().slice(0, MACHINE_HOLD_TEXT_LIMIT);
+}
+function normalizeMachineHold({ level, until, reason: reason2, by }) {
+  return { level, until: new Date(Date.parse(until)).toISOString(), reason: oneLine(reason2), by: oneLine(by) };
+}
+function parseMachineHold(raw, now) {
+  return machineHoldRequestRefusal(raw, now) === void 0 ? normalizeMachineHold(raw) : void 0;
+}
+function readMachineHold(file, now = Date.now()) {
+  let raw;
+  try {
+    raw = JSON.parse(readFileSync7(file, "utf8"));
+  } catch {
+    return void 0;
+  }
+  return parseMachineHold(raw, now);
+}
+function describeMachineHold(hold2) {
+  return `${oneLine(hold2.by)} put this machine on a ${hold2.level} hold until ${hold2.until} (${JSON.stringify(oneLine(hold2.reason))})`;
+}
+var MachineHoldRefusal = class extends Error {
+  hold;
+  constructor(hold2, what) {
+    super(
+      `No ${what} was started: ${describeMachineHold(hold2)}. A stop hold keeps new heavy work an agent starts from running; start it again once the hold ends. Only the person can end it sooner, from the Jobs panel.`
+    );
+    this.name = "MachineHoldRefusal";
+    this.hold = hold2;
+  }
+};
+function stopHoldRefusal(hold2, what) {
+  return hold2?.level === "stop" ? new MachineHoldRefusal(hold2, what) : void 0;
+}
+function machineHoldFile(env = process.env) {
+  const file = env[MACHINE_HOLD_FILE_ENV]?.trim();
+  return file && path5.isAbsolute(file) ? file : void 0;
+}
+var MachineHoldReader = class {
+  file;
+  #listeners = /* @__PURE__ */ new Set();
+  #watcher;
+  #lapse;
+  #notified = "null";
+  constructor(file) {
+    this.file = file;
+  }
+  current(now = Date.now()) {
+    return readMachineHold(this.file, now);
+  }
+  subscribe(listener) {
+    if (this.#listeners.size === 0) this.#open();
+    this.#listeners.add(listener);
+    return () => {
+      this.#listeners.delete(listener);
+      if (this.#listeners.size === 0) this.close();
+    };
+  }
+  close() {
+    this.#watcher?.close();
+    this.#watcher = void 0;
+    clearTimeout(this.#lapse);
+    this.#lapse = void 0;
+    this.#listeners.clear();
+  }
+  #open() {
+    this.#watcher = watch(path5.dirname(this.file), { persistent: false }, () => this.#changed());
+    const hold2 = this.current();
+    this.#notified = JSON.stringify(hold2 ?? null);
+    this.#armLapse(hold2);
+  }
+  #changed() {
+    const hold2 = this.current();
+    this.#armLapse(hold2);
+    const seen = JSON.stringify(hold2 ?? null);
+    if (seen === this.#notified) return;
+    this.#notified = seen;
+    for (const listener of [...this.#listeners]) listener();
+  }
+  #armLapse(hold2) {
+    clearTimeout(this.#lapse);
+    this.#lapse = void 0;
+    if (hold2 === void 0) return;
+    this.#lapse = setTimeout(() => this.#changed(), Date.parse(hold2.until) - Date.now() + LAPSE_SLACK_MS);
+    this.#lapse.unref();
+  }
+};
+function machineHoldReader(env = process.env) {
+  const file = machineHoldFile(env);
+  return file === void 0 ? void 0 : new MachineHoldReader(file);
+}
+
+// ../../../packages/sdk/src/process/index.ts
+var PROCESS_HOST_SLOT = Symbol.for("dimension.process-host.v1");
+var BYTES_PER_GB = 1024 ** 3;
+var KB_PER_GB = 1024 ** 2;
 
 // src/task.ts
 import { spawn as spawn3 } from "node:child_process";
@@ -14834,12 +15000,18 @@ var BrowserRuntime = class {
   viewListeners = /* @__PURE__ */ new Set();
   continueListeners = /* @__PURE__ */ new Set();
   seam;
+  machineHold;
+  stopWatchingMachineHold;
   constructor(options = {}) {
     this.options = options;
     this.idleMs = timerMs("throwawayIdleMs", options.throwawayIdleMs, THROWAWAY_IDLE_MS);
     this.profileIdleMs = timerMs("profileIdleMs", options.profileIdleMs, PROFILE_IDLE_MS);
     this.unheldIdleMs = timerMs("unheldIdleMs", options.unheldIdleMs, UNHELD_IDLE_MS);
     this.viewGoneMs = timerMs("viewGoneMs", options.viewGoneMs, VIEW_GONE_MS);
+    this.machineHold = options.machineHold ?? machineHoldReader();
+    this.stopWatchingMachineHold = this.machineHold?.subscribe(
+      () => void this.applyMachineHold().catch((error) => console.error("A browser was not parked for the machine hold:", describe3(error)))
+    );
     this.store = new ProfileStore(options.rootDir);
     this.annotationFiles = new AnnotationFiles(join15(this.store.rootDir, "annotations"));
     this.credentialKey = new CredentialKey(this.store.rootDir);
@@ -14912,6 +15084,7 @@ var BrowserRuntime = class {
       if (await this.leaveForRoom(options.leaving, opener)) continue;
       await this.makeRoom(opener.session);
     }
+    if (engine !== "chrome-relay" && this.options.headless !== false) this.assertMachineHoldAdmits("browser");
     assertEngineAvailable(engine);
     const slot = profile2 ?? `ephemeral:${randomBytes10(8).toString("hex")}`;
     const openers = /* @__PURE__ */ new Map([[openerKey(opener), opener]]);
@@ -15143,6 +15316,7 @@ var BrowserRuntime = class {
   }
   async dispose() {
     this.disposed = true;
+    this.stopWatchingMachineHold?.();
     this.connectionListeners.clear();
     this.profileWatcher?.close();
     this.profileWatcher = void 0;
@@ -15241,6 +15415,22 @@ var BrowserRuntime = class {
       throw error;
     });
     return entry.retiring;
+  }
+  async applyMachineHold() {
+    const hold2 = this.machineHold?.current();
+    if (hold2?.level !== "stop" || this.disposed) return;
+    const parking = [];
+    for (const entry of this.byId.values()) {
+      if (entry.closed || entry.engine === "chrome-relay" || this.options.headless === false) continue;
+      parking.push(this.retire(entry, `the machine hold parked it: ${describeMachineHold(hold2)}; open it again with ${reopenWith(entry)} once the hold ends`));
+    }
+    parking.push(this.closeReader());
+    const failures = (await Promise.allSettled(parking)).flatMap((outcome) => outcome.status === "rejected" ? [describe3(outcome.reason)] : []);
+    if (failures.length > 0) fail("machine_hold_park_incomplete", `some browsers did not close for the machine hold: ${failures.join("; ")}`);
+  }
+  assertMachineHoldAdmits(what) {
+    const refusal = stopHoldRefusal(this.machineHold?.current(), what);
+    if (refusal !== void 0) fail("machine_hold", refusal.message);
   }
   remember(browserId, reason2) {
     this.released.set(browserId, reason2);
@@ -15871,7 +16061,7 @@ var BrowserRuntime = class {
     if (this.profileWatcher === void 0 && !this.disposed) {
       for (const profile2 of Object.keys(this.store.allConnections())) this.observedProfiles.add(profile2);
       try {
-        this.profileWatcher = watch(this.store.profilesRoot, { persistent: false }, () => {
+        this.profileWatcher = watch2(this.store.profilesRoot, { persistent: false }, () => {
           const gone = [...this.observedProfiles].filter((profile2) => !existsSync7(this.store.profileDir(profile2)));
           if (gone.length === 0) return;
           for (const profile2 of gone) {
@@ -16069,8 +16259,9 @@ var BrowserRuntime = class {
     if (profile2 === null || profile2 === RELAY_PROFILE) return;
     let looked;
     try {
-      const page = entry.seats.get(relook?.seat ?? entry.probe.seat)?.page;
-      if (page === void 0) return;
+      const seat = entry.seats.get(relook?.seat ?? entry.probe.seat);
+      const page = seat?.page;
+      if (seat === void 0 || page === void 0) return;
       const before = await page.state();
       if (entry.closed && !closing || before.loading) return;
       if (relook !== void 0 && (before.url !== relook.url || before.activeTabId !== relook.tabId)) {
@@ -16078,6 +16269,11 @@ var BrowserRuntime = class {
         return;
       }
       looked = before.url;
+      if (seat.reachedGated !== void 0 && seat.reachedGated === before.url) {
+        seat.reachedGated = void 0;
+        const site = siteHost(before.url);
+        if (site !== null) this.noteSignIn(profile2, site, true);
+      }
       const host = siteHost(before.url);
       if (host === null) return;
       const probe = probeFor(host, this.options.probes?.table);
@@ -16146,8 +16342,11 @@ ${host}`;
     return await this.serialize(entry, async () => {
       admitCaller(entry, caller);
       const seat = this.seatOf(entry, session);
-      await this.applyTab(seat, admitTab(request));
-      return this.redact(entry, await this.buildState(entry, seat));
+      const planned = admitTab(request);
+      await this.applyTab(seat, planned);
+      const state = await this.buildState(entry, seat);
+      const judged = planned.op === "new" && planned.url !== void 0 ? this.judgeLanding(entry, seat, planned.url, state) : state;
+      return this.redact(entry, judged);
     });
   }
   async applyTab(seat, tab, guard) {
@@ -16179,7 +16378,8 @@ ${host}`;
       } catch (error) {
         done = { status: "failed", error: describe3(error) };
       }
-      return await this.actionResult(entry, seat, done);
+      const result2 = await this.actionResult(entry, seat, done);
+      return action.kind === "navigate" && action.url !== void 0 && result2.status === "completed" ? { ...result2, state: this.judgeLanding(entry, seat, action.url, result2.state) } : result2;
     }, { guard });
   }
   async upload(browserId, request, caller, session, guard) {
@@ -16673,6 +16873,7 @@ ${host}`;
       await this.makeRoom(void 0);
       if (this.disposed) fail("disposed", "runtime has been disposed");
     }
+    this.assertMachineHoldAdmits("reader browser");
     this.readerLaunching = true;
     try {
       this.pageReader = await launchReader({
@@ -16784,6 +16985,36 @@ ${host}`;
       agentActionAt: agentActionAt(entry),
       signedInTo: this.signedInTo(entry.profile)
     };
+  }
+  judgeLanding(entry, seat, askedUrl, state) {
+    seat.reachedGated = void 0;
+    const asked = URL.canParse(askedUrl) ? new URL(askedUrl) : null;
+    const askedSite = asked === null ? null : siteHost(asked.href);
+    if (asked === null || askedSite === null || signInWallOf(asked.href) !== null) return state;
+    if (!(this.options.probes?.recordVisit ?? isPublicSite)(asked.href)) return state;
+    const saved = entry.profile === null || entry.profile === RELAY_PROFILE ? null : entry.profile;
+    const wall = signInWallOf(state.url);
+    if (wall === null) {
+      const landed = URL.canParse(state.url) ? new URL(state.url) : null;
+      if (saved !== null && landed !== null && siteHost(landed.href) === askedSite && landed.pathname === asked.pathname && this.store.gatedPaths(askedSite).includes(landed.pathname)) {
+        seat.reachedGated = landed.href;
+      }
+      return state;
+    }
+    if (wall.site !== askedSite) return state;
+    try {
+      this.store.recordGatedPath(askedSite, asked.pathname);
+    } catch (error) {
+      console.error("Browser sign-in wall was not saved:", describe3(error));
+    }
+    if (saved !== null) this.noteSignIn(saved, askedSite, false);
+    const signedInProfiles = Object.entries(this.store.allConnections()).filter(([profile2, sites]) => profile2 !== saved && sites[askedSite]?.signedIn === true).map(([profile2]) => profile2);
+    return { ...state, signInWall: { site: askedSite, signedInProfiles } };
+  }
+  noteSignIn(profile2, site, signedIn5) {
+    if (probeFor(site, this.options.probes?.table) !== void 0) return;
+    if (this.store.connections(profile2)[site]?.signedIn === signedIn5) return;
+    this.observeConnection(profile2, `https://${site}/`, signedIn5, void 0);
   }
   staleState(entry, seat) {
     return {
@@ -17868,10 +18099,10 @@ async function createBrowserServer(options = {}) {
     const extension = extname3(entry.name);
     const mimeType = MIME[extension];
     if (!mimeType) throw new Error(`Unsupported browser View asset: ${entry.name}`);
-    const path5 = join16(entry.parentPath, entry.name);
-    const relative2 = path5.slice(viewDir.replace(/[\\/]$/, "").length + 1).replaceAll("\\", "/");
+    const path6 = join16(entry.parentPath, entry.name);
+    const relative2 = path6.slice(viewDir.replace(/[\\/]$/, "").length + 1).replaceAll("\\", "/");
     const uri = `ui://browser/${relative2}`;
-    server2.registerResource(relative2, uri, { mimeType }, async () => ({ contents: [{ uri, mimeType, blob: (await readFile3(path5)).toString("base64") }] }));
+    server2.registerResource(relative2, uri, { mimeType }, async () => ({ contents: [{ uri, mimeType, blob: (await readFile3(path6)).toString("base64") }] }));
   }
   const showing = (extra, browserId) => {
     const session = sessionOf(extra);

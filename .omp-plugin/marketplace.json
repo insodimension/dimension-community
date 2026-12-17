@@ -191,15 +191,15 @@
 			"source": "./packs/browser",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/browser-v0.9.30/browser-0.9.30.tgz",
-				"sha256": "ed4cd7ef2ad2a164d8809749738218f729ec3c93a296f08b08b1815c18fd23e1",
-				"size": 1998361
+				"url": "https://github.com/insodimension/dimension-community/releases/download/browser-v0.9.32/browser-0.9.32.tgz",
+				"sha256": "ac8058f33953e2a22b7b3db84600df813d1edcb70e2698c435dc1df98088155a",
+				"size": 2006447
 			},
 			"pluginId": "browser",
 			"title": "Browser",
 			"icon": "globe",
 			"description": "A real browser beside your chat that your agent drives while you watch. Tabs, persistent logged-in profiles, circle-to-annotate, and an optional fast task agent (jev).",
-			"version": "0.9.30",
+			"version": "0.9.32",
 			"author": {
 				"name": "Dimension"
 			},
