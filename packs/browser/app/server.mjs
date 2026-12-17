@@ -2874,9 +2874,9 @@ function backupPathOf(filePath) {
 function parseJsonBytes(bytes) {
   return JSON.parse(bytes.toString("utf8"));
 }
-var codeOf = (error) => typeof error === "object" && error !== null ? error.code : void 0;
-var isMissing = (error) => codeOf(error) === "ENOENT";
-var isHeldByAnotherProcess = (error) => Object.hasOwn(RENAME_RETRY_CODES, codeOf(error));
+var codeOf = (error2) => typeof error2 === "object" && error2 !== null ? error2.code : void 0;
+var isMissing = (error2) => codeOf(error2) === "ENOENT";
+var isHeldByAnotherProcess = (error2) => Object.hasOwn(RENAME_RETRY_CODES, codeOf(error2));
 var stagingPathOf = (filePath) => `${filePath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
 var toBuffer = (data) => typeof data === "string" ? Buffer.from(data, "utf8") : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
 function defectOf(bytes) {
@@ -2923,8 +2923,8 @@ function renameOverHeldTargetSync(from, to) {
     try {
       fs.renameSync(from, to);
       return;
-    } catch (error) {
-      if (!isHeldByAnotherProcess(error)) throw error;
+    } catch (error2) {
+      if (!isHeldByAnotherProcess(error2)) throw error2;
     }
     Atomics.wait(syncSleepCell, 0, 0, backoffMs);
   }
@@ -2935,18 +2935,18 @@ function publishSync(targetPath, bytes, mode) {
   try {
     stageSync(stagedPath, bytes, mode);
     renameOverHeldTargetSync(stagedPath, targetPath);
-  } catch (error) {
+  } catch (error2) {
     fs.rmSync(stagedPath, { force: true });
-    throw error;
+    throw error2;
   }
 }
 function readPreviousSync(filePath) {
   let descriptor;
   try {
     descriptor = fs.openSync(filePath, "r");
-  } catch (error) {
-    if (isMissing(error)) return void 0;
-    throw error;
+  } catch (error2) {
+    if (isMissing(error2)) return void 0;
+    throw error2;
   }
   try {
     return { mode: permissionsOf(fs.fstatSync(descriptor)), bytes: fs.readFileSync(descriptor) };
@@ -2973,21 +2973,21 @@ function writeFileAtomicSync(filePath, data, options = {}) {
 function readIfPresentSync(filePath) {
   try {
     return fs.readFileSync(filePath);
-  } catch (error) {
-    if (isMissing(error)) return void 0;
-    throw error;
+  } catch (error2) {
+    if (isMissing(error2)) return void 0;
+    throw error2;
   }
 }
 var quarantineName = (filePath, stats) => `${filePath}.corrupt-${stats ? Math.trunc(stats.mtimeMs).toString(36) : Date.now().toString(36)}`;
-var describeFailure = (error) => error instanceof Error ? error.message : String(error);
+var describeFailure = (error2) => error2 instanceof Error ? error2.message : String(error2);
 function quarantineSync(filePath, bytes) {
   try {
     const stats = fs.statSync(filePath, { throwIfNoEntry: false });
     const target = quarantineName(filePath, stats);
     if (fs.lstatSync(target, { throwIfNoEntry: false }) === void 0) publishSync(target, bytes, permissionsOf(stats));
     return target;
-  } catch (error) {
-    console.error(`Could not keep a copy of the unreadable ${filePath}: ${describeFailure(error)}`);
+  } catch (error2) {
+    console.error(`Could not keep a copy of the unreadable ${filePath}: ${describeFailure(error2)}`);
     return void 0;
   }
 }
@@ -2996,8 +2996,8 @@ function parseBytes(bytes, parse3) {
   if (defect !== void 0) return { ok: false, reason: defect };
   try {
     return { ok: true, value: parse3(bytes) };
-  } catch (error) {
-    return { ok: false, reason: describeFailure(error) };
+  } catch (error2) {
+    return { ok: false, reason: describeFailure(error2) };
   }
 }
 function recoverFromBackup(filePath, reason2, quarantinedAt, backup, parse3) {
@@ -3249,9 +3249,9 @@ var ProfileStore = class {
     const tombstone = join2(this.profilesRoot, `${TOMBSTONE_PREFIX}${slug}-${randomBytes2(6).toString("hex")}`);
     try {
       renameSync2(dir, tombstone);
-    } catch (error) {
+    } catch (error2) {
       this.releaseLock(lock);
-      throw error;
+      throw error2;
     }
     return tombstone;
   }
@@ -3259,8 +3259,8 @@ var ProfileStore = class {
     if (dirname2(tombstone) !== this.profilesRoot || !basename2(tombstone).startsWith(TOMBSTONE_PREFIX)) throw new Error(`refusing to delete ${tombstone}: not a removed profile`);
     try {
       await rm(tombstone, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-    } catch (error) {
-      console.error(`A removed profile's data was not deleted (${tombstone}); it is retried at the next start:`, error instanceof Error ? error.message : error);
+    } catch (error2) {
+      console.error(`A removed profile's data was not deleted (${tombstone}); it is retried at the next start:`, error2 instanceof Error ? error2.message : error2);
     }
   }
   /** Profiles that have ever been materialized on disk, sorted, at most MAX_PROFILES: beyond that they are not listed (and `addProfile` refuses to make more). */
@@ -3292,9 +3292,9 @@ var ProfileStore = class {
     mkdirSync2(dir, { recursive: true, mode: 448 });
     try {
       writeFileSync(join2(dir, OWNER_FILE), String(process.pid), { mode: 384 });
-    } catch (error) {
+    } catch (error2) {
       rmSync2(dir, { recursive: true, force: true });
-      throw error;
+      throw error2;
     }
     return { dir, userDataDir: join2(dir, "chrome") };
   }
@@ -3312,8 +3312,8 @@ var ProfileStore = class {
     }
     try {
       await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-    } catch (error) {
-      console.error(`Throwaway browser data was not deleted (${dir}); it is removed once this server exits:`, error instanceof Error ? error.message : error);
+    } catch (error2) {
+      console.error(`Throwaway browser data was not deleted (${dir}); it is removed once this server exits:`, error2 instanceof Error ? error2.message : error2);
     }
   }
   /**
@@ -3335,8 +3335,8 @@ var ProfileStore = class {
       if (owner === void 0 || processAlive(owner) || browserHolds(join2(dir, "chrome"))) continue;
       try {
         rmSync2(dir, { recursive: true, force: true });
-      } catch (error) {
-        console.error(`Abandoned throwaway browser data was not deleted (${dir}); it is retried at the next start:`, error instanceof Error ? error.message : error);
+      } catch (error2) {
+        console.error(`Abandoned throwaway browser data was not deleted (${dir}); it is retried at the next start:`, error2 instanceof Error ? error2.message : error2);
       }
     }
   }
@@ -3354,8 +3354,8 @@ var ProfileStore = class {
       if (lock !== void 0 && lockOwnerAlive(lock)) continue;
       try {
         rmSync2(dir, { recursive: true, force: true });
-      } catch (error) {
-        console.error(`A removed profile's data was not deleted (${dir}); it is retried at the next start:`, error instanceof Error ? error.message : error);
+      } catch (error2) {
+        console.error(`A removed profile's data was not deleted (${dir}); it is retried at the next start:`, error2 instanceof Error ? error2.message : error2);
       }
     }
   }
@@ -3394,8 +3394,8 @@ var ProfileStore = class {
     try {
       writeFileSync(fd, body);
       fsyncSync2(fd);
-    } catch (error) {
-      failure2 = error;
+    } catch (error2) {
+      failure2 = error2;
       try {
         const owned2 = fstatSync2(fd, { bigint: true });
         const current = lstatSync2(path6, { bigint: true });
@@ -3403,21 +3403,21 @@ var ProfileStore = class {
         if (owned2.dev === current.dev && owned2.ino === current.ino && (!replacement || replacement.token === token)) unlinkSync(path6);
       } catch (cleanupError) {
         if (cleanupError.code !== "ENOENT") {
-          failure2 = new AggregateError([error, cleanupError], "Profile lock initialization failed and owned lock cleanup could not be confirmed.");
+          failure2 = new AggregateError([error2, cleanupError], "Profile lock initialization failed and owned lock cleanup could not be confirmed.");
         }
       }
     }
     try {
       closeSync2(fd);
-    } catch (error) {
+    } catch (error2) {
       if (failure2 !== void 0) {
-        failure2 = new AggregateError([failure2, error], "Profile lock initialization failed and its descriptor could not be closed.");
+        failure2 = new AggregateError([failure2, error2], "Profile lock initialization failed and its descriptor could not be closed.");
       } else {
-        failure2 = error;
+        failure2 = error2;
         try {
           if (readLock(path6)?.token === token) unlinkSync(path6);
         } catch (cleanupError) {
-          failure2 = new AggregateError([error, cleanupError], "Profile lock descriptor close failed and owned lock cleanup could not be confirmed.");
+          failure2 = new AggregateError([error2, cleanupError], "Profile lock descriptor close failed and owned lock cleanup could not be confirmed.");
         }
       }
     }
@@ -3561,8 +3561,8 @@ function processAlive(pid) {
   try {
     process.kill(pid, 0);
     return true;
-  } catch (error) {
-    return error.code === "EPERM";
+  } catch (error2) {
+    return error2.code === "EPERM";
   }
 }
 function readOwner(dir) {
@@ -3578,15 +3578,15 @@ function browserHolds(userDataDir) {
     try {
       closeSync2(openSync2(join2(userDataDir, "lockfile"), "r+"));
       return false;
-    } catch (error) {
-      return error.code !== "ENOENT";
+    } catch (error2) {
+      return error2.code !== "ENOENT";
     }
   }
   let target;
   try {
     target = readlinkSync(join2(userDataDir, "SingletonLock"));
-  } catch (error) {
-    return error.code !== "ENOENT";
+  } catch (error2) {
+    return error2.code !== "ENOENT";
   }
   const pid = /-(\d+)$/.exec(target)?.[1];
   return pid === void 0 || processAlive(Number(pid));
@@ -3632,20 +3632,20 @@ var DEFAULT_RELAY_URL = "http://127.0.0.1:9224";
 function relayTarget(url = DEFAULT_RELAY_URL) {
   return { kind: "relay", cdpUrl: url, label: `relay ${url}` };
 }
-function reason(error) {
-  return error instanceof Error ? error.message : String(error);
+function reason(error2) {
+  return error2 instanceof Error ? error2.message : String(error2);
 }
 async function connectAttached(target) {
   try {
     return await puppeteer.connect({ browserURL: target.cdpUrl, defaultViewport: null, protocolTimeout: BROWSER_PROTOCOL_TIMEOUT_MS });
-  } catch (error) {
+  } catch (error2) {
     if (target.kind === "relay") {
       return fail(
         "relay_unavailable",
-        `could not attach to chrome-relay at ${target.cdpUrl}: ${reason(error)}. Start the chrome-relay (the relay app/extension that exposes this endpoint), or point relayUrl at the endpoint it is actually listening on.`
+        `could not attach to chrome-relay at ${target.cdpUrl}: ${reason(error2)}. Start the chrome-relay (the relay app/extension that exposes this endpoint), or point relayUrl at the endpoint it is actually listening on.`
       );
     }
-    return fail("attach_failed", `Connected to ${target.cdpUrl} but puppeteer.connect failed: ${reason(error)}`);
+    return fail("attach_failed", `Connected to ${target.cdpUrl} but puppeteer.connect failed: ${reason(error2)}`);
   }
 }
 var ATTACH_TARGET_SKIP_PATTERN = /request[\s_-]?handler|devtools|background[\s_-]?(?:page|host)|service[\s_-]?worker/i;
@@ -4206,8 +4206,8 @@ var EVAL_RESULT_SCRIPT = function(limit) {
       }
       return value;
     }) ?? "undefined";
-  } catch (error) {
-    text2 = `[unserialisable: ${error instanceof Error ? error.message : String(error)}]`;
+  } catch (error2) {
+    text2 = `[unserialisable: ${error2 instanceof Error ? error2.message : String(error2)}]`;
   }
   return { text: text2.slice(0, limit), truncated: text2.length > limit };
 };
@@ -4272,8 +4272,8 @@ function watchPageLog(page, record, consoleSession) {
   });
   if (consoleSession) watchConsoleDomain(consoleSession, record);
   else {
-    page.on("pageerror", (error) => {
-      record("exception", toLogLine(error instanceof Error ? error.message : String(error)));
+    page.on("pageerror", (error2) => {
+      record("exception", toLogLine(error2 instanceof Error ? error2.message : String(error2)));
     });
   }
   page.on("response", (response) => {
@@ -5353,7 +5353,7 @@ var PuppeteerDriver = class {
     if (seat === void 0 || this.#closed) return;
     seat.dropped = true;
     this.#seats.delete(key);
-    for (const [claim, holder] of this.#taskClaims) if (holder === seat) this.#taskClaims.delete(claim);
+    for (const [claim, holder2] of this.#taskClaims) if (holder2 === seat) this.#taskClaims.delete(claim);
     await this.#silence(seat);
     const leaving = this.#tabsOf(seat);
     if (leaving.length === 0) return;
@@ -5375,7 +5375,7 @@ var PuppeteerDriver = class {
       return;
     }
     seat.dropped = true;
-    for (const [claim, holder] of this.#taskClaims) if (holder === seat) this.#taskClaims.set(claim, into);
+    for (const [claim, holder2] of this.#taskClaims) if (holder2 === seat) this.#taskClaims.set(claim, into);
     const moving = this.#tabsOf(seat);
     for (const tab of moving) {
       tab.seat = into;
@@ -5690,8 +5690,8 @@ var PuppeteerDriver = class {
         let sent = false;
         for (const event of events) {
           if (event.kind === "pick") {
-            await this.#pick(tab, event).catch((error) => {
-              throw sent && error instanceof ActionNotDispatched ? new Error(error.message) : error;
+            await this.#pick(tab, event).catch((error2) => {
+              throw sent && error2 instanceof ActionNotDispatched ? new Error(error2.message) : error2;
             });
           } else {
             const { method, params } = inputCall(event);
@@ -5888,9 +5888,9 @@ var PuppeteerDriver = class {
         if (Date.now() >= deadline) return false;
         await sleep2(SETTLE_POLL_MS * 5);
       }
-    } catch (error) {
-      if (isTimeout(error)) return false;
-      throw error;
+    } catch (error2) {
+      if (isTimeout(error2)) return false;
+      throw error2;
     }
   }
   /** The page's text, or its current URL, for a wait to match. A document replaced mid-read is an empty read: the next poll sees the new one. */
@@ -5901,9 +5901,9 @@ var PuppeteerDriver = class {
     }
     try {
       return await tab.page.evaluate(READ_TEXT_SCRIPT);
-    } catch (error) {
-      if (NAVIGATED_UNDER_READ.test(describe(error))) return "";
-      throw error;
+    } catch (error2) {
+      if (NAVIGATED_UNDER_READ.test(describe(error2))) return "";
+      throw error2;
     }
   }
   async #inspect(seat, selector3) {
@@ -6195,10 +6195,10 @@ var PuppeteerDriver = class {
         default:
           throw new ActionNotDispatched("bad_action", `unsupported action kind ${JSON.stringify(action.kind)}`);
       }
-    } catch (error) {
-      if (guard !== void 0 && effectsStarted && error instanceof ActionNotDispatched) throw new Error(`action may have changed the page: ${describe(error)}`);
-      if (guard !== void 0 && !effectsStarted && !delegated && !(error instanceof ActionNotDispatched)) throw new ActionNotDispatched("input_not_admitted", describe(error));
-      throw error;
+    } catch (error2) {
+      if (guard !== void 0 && effectsStarted && error2 instanceof ActionNotDispatched) throw new Error(`action may have changed the page: ${describe(error2)}`);
+      if (guard !== void 0 && !effectsStarted && !delegated && !(error2 instanceof ActionNotDispatched)) throw new ActionNotDispatched("input_not_admitted", describe(error2));
+      throw error2;
     }
   }
   /** Refresh normal key-up authority; revocation still releases only our held key as compensation. */
@@ -6209,9 +6209,9 @@ var PuppeteerDriver = class {
       const admission = guard();
       if (admission !== void 0) await admission;
       guard.assertCurrent();
-    } catch (error) {
+    } catch (error2) {
       denied = true;
-      denial = error;
+      denial = error2;
     }
     await page.keyboard.up(key);
     if (denied) throw denial;
@@ -6291,8 +6291,8 @@ var PuppeteerDriver = class {
   async #duringNavigation(tab, read2) {
     try {
       return await read2();
-    } catch (error) {
-      if (!NAVIGATED_UNDER_READ.test(describe(error))) throw error;
+    } catch (error2) {
+      if (!NAVIGATED_UNDER_READ.test(describe(error2))) throw error2;
       await sleep2(SETTLE_POLL_MS * 2);
       await this.#awaitLoad(tab);
       return await read2();
@@ -6362,14 +6362,14 @@ var PuppeteerDriver = class {
           await tab2.cdp.send("Page.resetNavigationHistory");
         }
         return await this.#refOf(tab2);
-      } catch (error) {
+      } catch (error2) {
         if (!retained && root !== void 0 && createdTargetId !== void 0) {
           const reclaimed = await root.send("Target.closeTarget", { targetId: createdTargetId }).catch(() => null);
           if (reclaimed?.success) this.#unregisteredOwnedTargets.delete(createdTargetId);
         }
-        if (effectsStarted && error instanceof ActionNotDispatched) throw new Error(`tab creation or activation may have occurred: ${describe(error)}`);
-        if (!effectsStarted && !delegated && !(error instanceof ActionNotDispatched)) throw new ActionNotDispatched("input_not_admitted", describe(error));
-        throw error;
+        if (effectsStarted && error2 instanceof ActionNotDispatched) throw new Error(`tab creation or activation may have occurred: ${describe(error2)}`);
+        if (!effectsStarted && !delegated && !(error2 instanceof ActionNotDispatched)) throw new ActionNotDispatched("input_not_admitted", describe(error2));
+        throw error2;
       } finally {
         await root?.detach().catch(() => void 0);
         if (creating) await this.#endOpen();
@@ -6447,14 +6447,14 @@ var PuppeteerDriver = class {
           await Promise.race([navigation2, abort.promise]);
         }
         return;
-      } catch (error) {
+      } catch (error2) {
         if (navigation2 !== void 0) {
           void navigation2.catch(() => void 0);
           await tab.cdp.send("Page.stopLoading").catch(() => void 0);
         }
-        if (effectsStarted && error instanceof ActionNotDispatched) throw new Error(`navigation may have occurred: ${describe(error)}`);
-        if (!effectsStarted && !(error instanceof ActionNotDispatched)) throw new ActionNotDispatched("input_not_admitted", describe(error));
-        throw error;
+        if (effectsStarted && error2 instanceof ActionNotDispatched) throw new Error(`navigation may have occurred: ${describe(error2)}`);
+        if (!effectsStarted && !(error2 instanceof ActionNotDispatched)) throw new ActionNotDispatched("input_not_admitted", describe(error2));
+        throw error2;
       } finally {
         signal?.removeEventListener("abort", onAbort2);
       }
@@ -6470,10 +6470,10 @@ var PuppeteerDriver = class {
     signal.addEventListener("abort", onAbort, { once: true });
     try {
       await Promise.race([navigation, aborted]);
-    } catch (error) {
+    } catch (error2) {
       navigation.catch(() => void 0);
       await tab.cdp.send("Page.stopLoading").catch(() => void 0);
-      throw error;
+      throw error2;
     } finally {
       signal.removeEventListener("abort", onAbort);
     }
@@ -6531,10 +6531,10 @@ var PuppeteerDriver = class {
           tab.page.off("close", onClose);
         }
         return;
-      } catch (error) {
-        if (effectsStarted && error instanceof ActionNotDispatched) throw new Error(`tab effects may have occurred: ${describe(error)}`);
-        if (!effectsStarted && !delegated && !(error instanceof ActionNotDispatched)) throw new ActionNotDispatched("input_not_admitted", describe(error));
-        throw error;
+      } catch (error2) {
+        if (effectsStarted && error2 instanceof ActionNotDispatched) throw new Error(`tab effects may have occurred: ${describe(error2)}`);
+        if (!effectsStarted && !delegated && !(error2 instanceof ActionNotDispatched)) throw new ActionNotDispatched("input_not_admitted", describe(error2));
+        throw error2;
       } finally {
         await root?.detach().catch(() => void 0);
       }
@@ -6741,8 +6741,8 @@ var PuppeteerDriver = class {
     if (this.#closed || seat === void 0 || seat.dropped || tab !== seat.active || this.#onPageLoaded === void 0) return;
     try {
       this.#onPageLoaded(seat.key);
-    } catch (error) {
-      console.error("Page-loaded listener failed:", describe(error));
+    } catch (error2) {
+      console.error("Page-loaded listener failed:", describe(error2));
     }
   }
   #loadFavicon(tab) {
@@ -6795,10 +6795,10 @@ var PuppeteerDriver = class {
       await tab.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
       if (this.#agent && !this.#agent.early) await tab.cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: LOOPBACK_EXCEPTIONS });
       this.#pendingNativeTabSetup.delete(tab);
-    } catch (error) {
-      if (effectsStarted && error instanceof ActionNotDispatched) throw new Error(`tab setup may have occurred: ${describe(error)}`);
-      if (guard !== void 0 && !effectsStarted && !(error instanceof ActionNotDispatched)) throw new ActionNotDispatched("input_not_admitted", describe(error));
-      throw error;
+    } catch (error2) {
+      if (effectsStarted && error2 instanceof ActionNotDispatched) throw new Error(`tab setup may have occurred: ${describe(error2)}`);
+      if (guard !== void 0 && !effectsStarted && !(error2 instanceof ActionNotDispatched)) throw new ActionNotDispatched("input_not_admitted", describe(error2));
+      throw error2;
     }
   }
   async #activate(seat, tab, guard) {
@@ -6816,10 +6816,10 @@ var PuppeteerDriver = class {
         if (seat.watchers.size > 0) await this.#restartScreencast(seat);
         for (const width of seat.cardWatchers.keys()) void this.#restartCard(seat, width);
         return;
-      } catch (error) {
-        if (!effectsStarted) throw error instanceof ActionNotDispatched ? error : new ActionNotDispatched("input_not_admitted", describe(error));
-        if (error instanceof ActionNotDispatched) throw new Error(`tab activation may have occurred: ${describe(error)}`);
-        throw error;
+      } catch (error2) {
+        if (!effectsStarted) throw error2 instanceof ActionNotDispatched ? error2 : new ActionNotDispatched("input_not_admitted", describe(error2));
+        if (error2 instanceof ActionNotDispatched) throw new Error(`tab activation may have occurred: ${describe(error2)}`);
+        throw error2;
       }
     }
     seat.active = tab;
@@ -6879,10 +6879,10 @@ var PuppeteerDriver = class {
         }
         for (const width of seat.cardWatchers.keys()) void this.#restartCard(seat, width);
         return;
-      } catch (error) {
-        if (!effectsStarted && !delegated) throw error instanceof ActionNotDispatched ? error : new ActionNotDispatched("input_not_admitted", describe(error));
-        if (error instanceof ActionNotDispatched) throw new Error(`viewport changes may have occurred: ${describe(error)}`);
-        throw error;
+      } catch (error2) {
+        if (!effectsStarted && !delegated) throw error2 instanceof ActionNotDispatched ? error2 : new ActionNotDispatched("input_not_admitted", describe(error2));
+        if (error2 instanceof ActionNotDispatched) throw new Error(`viewport changes may have occurred: ${describe(error2)}`);
+        throw error2;
       }
     }
     this.#setSize(seat, viewport, scale);
@@ -7012,8 +7012,8 @@ var PuppeteerDriver = class {
     for (const listener of [...seat.watchers]) {
       try {
         listener(frame);
-      } catch (error) {
-        console.error("A live frame listener failed:", error);
+      } catch (error2) {
+        console.error("A live frame listener failed:", error2);
       }
     }
   }
@@ -7151,10 +7151,10 @@ var PuppeteerDriver = class {
           await this.#releaseKey(tab.page, "Backspace", guard);
         }
       }
-    } catch (error) {
-      if (!effectsStarted) throw error instanceof ActionNotDispatched ? error : new ActionNotDispatched("input_not_dispatched", describe(error));
-      if (error instanceof ActionNotDispatched) throw new Error(`publication input may have reached the page: ${describe(error)}`);
-      throw error;
+    } catch (error2) {
+      if (!effectsStarted) throw error2 instanceof ActionNotDispatched ? error2 : new ActionNotDispatched("input_not_dispatched", describe(error2));
+      if (error2 instanceof ActionNotDispatched) throw new Error(`publication input may have reached the page: ${describe(error2)}`);
+      throw error2;
     } finally {
       await field?.dispose().catch(() => void 0);
       await handle.dispose().catch(() => void 0);
@@ -7179,9 +7179,9 @@ var PuppeteerDriver = class {
         describe: `select ${JSON.stringify(selector3)}`
       });
       return true;
-    } catch (error) {
-      if (effectsStarted) throw error instanceof ActionNotDispatched ? new Error(`select may have changed the page: ${describe(error)}`) : error;
-      throw error instanceof ActionNotDispatched ? error : new ActionNotDispatched("no_option", describe(error));
+    } catch (error2) {
+      if (effectsStarted) throw error2 instanceof ActionNotDispatched ? new Error(`select may have changed the page: ${describe(error2)}`) : error2;
+      throw error2 instanceof ActionNotDispatched ? error2 : new ActionNotDispatched("no_option", describe(error2));
     } finally {
       await handle.dispose().catch(() => void 0);
     }
@@ -7226,10 +7226,10 @@ var PuppeteerDriver = class {
         returnByValue: true
       });
       if (result2.exceptionDetails) throw new Error("select failed after native mutation began");
-    } catch (error) {
-      if (!effectsStarted) throw error instanceof ActionNotDispatched ? error : new ActionNotDispatched("input_not_admitted", describe(error));
-      if (error instanceof ActionNotDispatched) throw new Error(`select may have changed the page: ${describe(error)}`);
-      throw error;
+    } catch (error2) {
+      if (!effectsStarted) throw error2 instanceof ActionNotDispatched ? error2 : new ActionNotDispatched("input_not_admitted", describe(error2));
+      if (error2 instanceof ActionNotDispatched) throw new Error(`select may have changed the page: ${describe(error2)}`);
+      throw error2;
     } finally {
       await field?.dispose().catch(() => void 0);
       await handle.dispose().catch(() => void 0);
@@ -7265,9 +7265,9 @@ var PuppeteerDriver = class {
       }
       if (text2.length > 0) await page.keyboard.sendCharacter(text2);
       else await page.keyboard.press("Backspace");
-    } catch (error) {
-      if (effectsStarted && error instanceof ActionNotDispatched) throw new Error(`typing effects may have occurred: ${describe(error)}`);
-      throw error;
+    } catch (error2) {
+      if (effectsStarted && error2 instanceof ActionNotDispatched) throw new Error(`typing effects may have occurred: ${describe(error2)}`);
+      throw error2;
     } finally {
       await handle.dispose().catch(() => void 0);
     }
@@ -7311,8 +7311,8 @@ var PuppeteerDriver = class {
         }
         if (action.generatePassword) effectsStarted = true;
         value = source(before.origin);
-      } catch (error) {
-        throw error instanceof BrowserRuntimeError ? new ActionNotDispatched(error.code, error.message) : new ActionNotDispatched("credentials_unreadable", describe(error));
+      } catch (error2) {
+        throw error2 instanceof BrowserRuntimeError ? new ActionNotDispatched(error2.code, error2.message) : new ActionNotDispatched("credentials_unreadable", describe(error2));
       }
       if (!value) {
         throw new ActionNotDispatched("no_saved_password", `no saved password for ${before.origin}; for a sign-up pass generatePassword: true, or pass text`);
@@ -7338,10 +7338,10 @@ var PuppeteerDriver = class {
       if (inserted === "inserted") return { passwordOrigin: before.origin };
       if (inserted === "rejected") throw new ActionNotDispatched("not_password_field", "the password field refused the text; nothing was typed");
       throw new ActionNotDispatched("focus_moved", `the password field lost ${inserted === "not_password" ? "its password type" : inserted === "origin" ? "its origin" : "focus"} before typing; nothing was typed`);
-    } catch (error) {
-      if (effectsStarted && error instanceof ActionNotDispatched) throw new Error(`password effects may have occurred: ${describe(error)}`);
-      if (guard !== void 0 && !effectsStarted && !(error instanceof ActionNotDispatched)) throw new ActionNotDispatched("input_not_admitted", describe(error));
-      throw error;
+    } catch (error2) {
+      if (effectsStarted && error2 instanceof ActionNotDispatched) throw new Error(`password effects may have occurred: ${describe(error2)}`);
+      if (guard !== void 0 && !effectsStarted && !(error2 instanceof ActionNotDispatched)) throw new ActionNotDispatched("input_not_admitted", describe(error2));
+      throw error2;
     } finally {
       await field?.dispose().catch(() => void 0);
       await handle.dispose().catch(() => void 0);
@@ -7361,8 +7361,8 @@ var PuppeteerDriver = class {
         const element = found.asElement();
         if (element) return { handle: element, frame };
         await found.dispose();
-      } catch (error) {
-        unreadable ??= error;
+      } catch (error2) {
+        unreadable ??= error2;
       }
     }
     const why = unreadable === null ? "" : ` (${describe(unreadable)})`;
@@ -7397,8 +7397,8 @@ function uploadMismatch(page, frame, request) {
   const tab = originOf(page.url()) ?? page.url();
   if (tab !== request.origin) return `upload_mismatch: the tab is on ${tab}, not ${request.origin}`;
   const expected = request.frameOrigin ?? request.origin;
-  const holder = frame.detached ? "a frame that is gone" : originOf(frame.url()) ?? frame.url();
-  return holder === expected ? void 0 : `upload_mismatch: the element is in ${holder}, not ${expected}`;
+  const holder2 = frame.detached ? "a frame that is gone" : originOf(frame.url()) ?? frame.url();
+  return holder2 === expected ? void 0 : `upload_mismatch: the element is in ${holder2}, not ${expected}`;
 }
 function requireField(value, name, allowEmpty = false) {
   if (typeof value !== "string" || !allowEmpty && value.length === 0) {
@@ -7599,8 +7599,8 @@ function isAlive(pid) {
   try {
     process.kill(pid, 0);
     return true;
-  } catch (error) {
-    return error.code === "EPERM";
+  } catch (error2) {
+    return error2.code === "EPERM";
   }
 }
 async function gracefulKillTreeOnce(pid, options) {
@@ -7780,10 +7780,10 @@ var RelayBridge = class {
     return out;
   }
   // ---- extension lifecycle -------------------------------------------------
-  #rejectPendingExtensionRpcs(error) {
+  #rejectPendingExtensionRpcs(error2) {
     for (const pending of this.#pendingRpc.values()) {
       clearTimeout(pending.timer);
-      pending.reject(error);
+      pending.reject(error2);
     }
     this.#pendingRpc.clear();
   }
@@ -8678,7 +8678,7 @@ async function startRelayServer(opts) {
     ws.on("error", () => ws.terminate());
   }
   await new Promise((resolve9, reject) => {
-    const onError = (error) => reject(error);
+    const onError = (error2) => reject(error2);
     server2.once("error", onError);
     server2.listen({ host: "127.0.0.1", port: opts.port }, () => {
       server2.off("error", onError);
@@ -8687,7 +8687,7 @@ async function startRelayServer(opts) {
     });
   });
   if (opts.unref) server2.unref();
-  server2.on("error", (error) => log("relay server error", { error: error.message }));
+  server2.on("error", (error2) => log("relay server error", { error: error2.message }));
   const keepalive = setInterval(() => {
     for (const ws of sockets) if (ws.readyState === WebSocket.OPEN) ws.ping();
   }, WS_KEEPALIVE_MS);
@@ -8747,9 +8747,9 @@ async function ensureRelay(opts) {
   try {
     await starting;
     return true;
-  } catch (error) {
+  } catch (error2) {
     if (opts.signal?.aborted) throw new ToolAbortError();
-    if (error.code === "EADDRINUSE") {
+    if (error2.code === "EADDRINUSE") {
       if (await probeRelayServer(opts.cdpUrl)) return true;
       throw new ToolError(`Port ${port} is in use by something that is not a browser relay.`);
     }
@@ -8807,11 +8807,11 @@ async function runRelayCommand(args) {
     return;
   }
   const log = args.verbose ? (message, data) => console.error(`[relay] ${message}${data ? ` ${JSON.stringify(data)}` : ""}`) : void 0;
-  let relay;
+  let relay2;
   try {
-    relay = await startRelayServer({ port: args.port, ...args.token ? { token: args.token } : {}, group: args.group, ...log ? { log } : {} });
-  } catch (error) {
-    if (error.code === "EADDRINUSE") {
+    relay2 = await startRelayServer({ port: args.port, ...args.token ? { token: args.token } : {}, group: args.group, ...log ? { log } : {} });
+  } catch (error2) {
+    if (error2.code === "EADDRINUSE") {
       if (await probeRelayServer(`http://127.0.0.1:${args.port}`)) {
         console.log(`The browser relay is already running on http://127.0.0.1:${args.port}; nothing to do.`);
         return;
@@ -8820,7 +8820,7 @@ async function runRelayCommand(args) {
       process.exitCode = 1;
       return;
     }
-    throw error;
+    throw error2;
   }
   console.log(`Dimension browser relay listening on http://127.0.0.1:${args.port}`);
   console.log(`  extension endpoint  ws://127.0.0.1:${args.port}/ext${args.token ? "?token=***" : ""}`);
@@ -8828,10 +8828,10 @@ async function runRelayCommand(args) {
   console.log("Waiting for the Dimension Browser Relay extension to connect (node app/server.mjs --relay-install)...");
   let announced = false;
   const readiness = setInterval(() => {
-    if (relay.bridge.ready && !announced) {
+    if (relay2.bridge.ready && !announced) {
       announced = true;
       console.log("Extension connected. Cells can now drive your tabs.");
-    } else if (!relay.bridge.ready && announced) {
+    } else if (!relay2.bridge.ready && announced) {
       announced = false;
       console.log("Extension disconnected; waiting for it to reconnect...");
     }
@@ -8839,7 +8839,7 @@ async function runRelayCommand(args) {
   const { promise: stopped, resolve: stop } = Promise.withResolvers();
   const shutdown2 = () => {
     clearInterval(readiness);
-    void relay.stop().finally(() => stop());
+    void relay2.stop().finally(() => stop());
   };
   process.once("SIGINT", shutdown2);
   process.once("SIGTERM", shutdown2);
@@ -9023,8 +9023,8 @@ function threadWorkerSpawner(entry, limits, commit) {
     const exited = Promise.withResolvers();
     let gone = false;
     let reason2 = "";
-    worker.on("error", (error) => {
-      reason2 = error.code === "ERR_WORKER_OUT_OF_MEMORY" ? `it ran out of memory (${limits.maxOldGenerationSizeMb} MB heap)` : error.message;
+    worker.on("error", (error2) => {
+      reason2 = error2.code === "ERR_WORKER_OUT_OF_MEMORY" ? `it ran out of memory (${limits.maxOldGenerationSizeMb} MB heap)` : error2.message;
     });
     worker.once("exit", (code) => {
       gone = true;
@@ -9085,7 +9085,7 @@ function threadWorkerSpawner(entry, limits, commit) {
 
 // src/server.ts
 import { readFile as readFile3, readdir as readdir3 } from "node:fs/promises";
-import { extname as extname3, join as join16 } from "node:path";
+import { extname as extname3, join as join17 } from "node:path";
 import { fileURLToPath as fileURLToPath6 } from "node:url";
 import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -9152,13 +9152,13 @@ function resolveKind(request, env, cwd, hidden = env.DIMENSION_BROWSER_HEADLESS 
     return spawned;
   }
   if (app?.relay) {
-    const relay = resolveRelayKind({ settingEnabled: true, url: env.DIMENSION_BROWSER_RELAY_URL }, env);
-    if (relay) return relay;
+    const relay2 = resolveRelayKind({ settingEnabled: true, url: env.DIMENSION_BROWSER_RELAY_URL }, env);
+    if (relay2) return relay2;
     throw new ToolError("app.relay is switched off in this environment (DIMENSION_BROWSER_RELAY=0); unset it to drive your own Chrome through the relay.");
   }
   if (app?.relay !== false) {
-    const relay = resolveRelayKind({ settingEnabled: false, url: env.DIMENSION_BROWSER_RELAY_URL }, env);
-    if (relay) return relay;
+    const relay2 = resolveRelayKind({ settingEnabled: false, url: env.DIMENSION_BROWSER_RELAY_URL }, env);
+    if (relay2) return relay2;
   }
   const configuredCdpUrl = env.DIMENSION_BROWSER_CDP_URL?.trim();
   if (configuredCdpUrl) return { kind: "connected", cdpUrl: trimUrl(configuredCdpUrl) };
@@ -9243,10 +9243,10 @@ function parseRelayCredentials(relayIdValue, relayTokenValue) {
   }
   return { relayId, relayToken };
 }
-function formatCmuxError(error) {
-  const code = typeof error?.code === "string" && error.code.length > 0 ? error.code : "error";
-  const message = typeof error?.message === "string" && error.message.length > 0 ? error.message : "cmux error";
-  const details = error?.details === void 0 ? "" : ` details=${JSON.stringify(error.details)}`;
+function formatCmuxError(error2) {
+  const code = typeof error2?.code === "string" && error2.code.length > 0 ? error2.code : "error";
+  const message = typeof error2?.message === "string" && error2.message.length > 0 ? error2.message : "cmux error";
+  const details = error2?.details === void 0 ? "" : ` details=${JSON.stringify(error2.details)}`;
   return `${code}: ${message}${details}`;
 }
 var CmuxSocketClient = class {
@@ -9759,8 +9759,8 @@ var systemScanner = {
       if (process.platform === "win32") return await scanWindows(exe);
       if (process.platform === "linux") return scanProc(exe);
       return await scanPs(exe);
-    } catch (error) {
-      console.error(`[browser] could not list running ${basename3(exe)} processes: ${error instanceof Error ? error.message : String(error)}`);
+    } catch (error2) {
+      console.error(`[browser] could not list running ${basename3(exe)} processes: ${error2 instanceof Error ? error2.message : String(error2)}`);
       return { processes: [], unreadable: false };
     }
   }
@@ -9781,6 +9781,7 @@ async function establishSpawned(kind, opts = {}) {
   }
   const reused = await findReusableCdp(exe, { ...opts.signal ? { signal: opts.signal } : {}, ...kind.args ? { appArgs: kind.args } : {}, ...opts.scanner ? { scanner: opts.scanner } : {} });
   if (reused) return { cdpUrl: reused.cdpUrl, pid: reused.pid, reused: true };
+  opts.admit?.();
   const port = await findFreeCdpPort();
   const child = (opts.spawner ?? systemSpawner)(exe, [...kind.args ?? [], `--remote-debugging-port=${port}`]);
   if (child.pid === void 0) throw new ToolError(`Failed to start ${basename3(exe)}: the process did not start.`);
@@ -9799,13 +9800,13 @@ async function establishSpawned(kind, opts = {}) {
   try {
     await waitForCdp(cdpUrl, opts.waitMs ?? KIND_TIMINGS.spawnedMs, waitSignal);
     throwIfAborted(opts.signal);
-  } catch (error) {
+  } catch (error2) {
     await terminate().catch(() => void 0);
-    if (opts.signal?.aborted) throw error instanceof ToolAbortError ? error : new ToolAbortError();
+    if (opts.signal?.aborted) throw error2 instanceof ToolAbortError ? error2 : new ToolAbortError();
     if (exitedWith !== void 0) {
       throw new ToolError(`Failed to attach to ${basename3(exe)} on ${cdpUrl}: the process exited${exitedWith === null ? "" : ` (code ${exitedWith})`} before opening its CDP endpoint`);
     }
-    throw new ToolError(`Failed to attach to ${basename3(exe)} on ${cdpUrl}: ${error instanceof Error ? error.message : String(error)}`);
+    throw new ToolError(`Failed to attach to ${basename3(exe)} on ${cdpUrl}: ${error2 instanceof Error ? error2.message : String(error2)}`);
   }
   return { cdpUrl, pid, reused: false, terminate };
 }
@@ -9818,9 +9819,9 @@ function normalizeConnectedCdpUrl(rawCdpUrl) {
   }
   return cdpUrl;
 }
-function rethrowAbort(error, signal) {
-  if (error instanceof ToolAbortError) throw error;
-  if (error instanceof Error && error.name === "AbortError") throw error;
+function rethrowAbort(error2, signal) {
+  if (error2 instanceof ToolAbortError) throw error2;
+  if (error2 instanceof Error && error2.name === "AbortError") throw error2;
   if (signal?.aborted) throw new ToolAbortError();
 }
 async function establishRelay(kind, opts) {
@@ -9828,8 +9829,8 @@ async function establishRelay(kind, opts) {
   const serving = await ensureRelay({ cdpUrl, ...opts.signal ? { signal: opts.signal } : {}, ...opts.startRelay ? { start: opts.startRelay } : {} });
   try {
     await waitForCdp(cdpUrl, (opts.timings ?? KIND_TIMINGS).relayExtensionMs, opts.signal);
-  } catch (error) {
-    rethrowAbort(error, opts.signal);
+  } catch (error2) {
+    rethrowAbort(error2, opts.signal);
     throw new ToolError(
       serving ? `The Dimension browser relay is serving at ${cdpUrl} but its extension never connected. Install it with \`node app/server.mjs --relay-install\` and check the toolbar badge shows "on".` : `The Dimension browser relay is not reachable at ${cdpUrl}. Start it with \`node app/server.mjs --relay\` (or check the endpoint), and make sure the Dimension Browser Relay extension is loaded in Chrome.`
     );
@@ -9857,6 +9858,7 @@ async function establishKind(kind, opts = {}) {
         ...opts.signal ? { signal: opts.signal } : {},
         ...opts.scanner ? { scanner: opts.scanner } : {},
         ...opts.spawner ? { spawner: opts.spawner } : {},
+        ...opts.admitSpawn ? { admit: opts.admitSpawn } : {},
         ...opts.timings ? { waitMs: opts.timings.spawnedMs } : {}
       });
       return { attach: { kind: "spawned", cdpUrl: app.cdpUrl, label: describeBrowser(kind, { pid: app.pid }), pid: app.pid, ...app.terminate ? { terminate: app.terminate } : {} } };
@@ -11526,9 +11528,9 @@ async function openCmuxSurface(o) {
     const info = await tab.readyInfo(o.viewport);
     if (o.signal?.aborted) throw new ToolAbortError("Browser tab open aborted");
     return { surfaceId, ownsSurface, info };
-  } catch (error) {
+  } catch (error2) {
     if (ownsSurface && surfaceId) await o.client.request("surface.close", { surface_id: surfaceId }).catch(() => void 0);
-    throw error;
+    throw error2;
   }
 }
 async function closeCmuxSurface(client, surfaceId) {
@@ -11701,9 +11703,9 @@ var CmuxBrowsers = class {
 var CODE_VIEWPORT = { width: 1365, height: 768, scale: 1.25 };
 var CODE_IDLE_MS = 18e5;
 var MAX_TIMER_MS = 2147483647;
-function codedMessage(error) {
-  if (error instanceof BrowserRuntimeError) return `${error.code}: ${error.message}`;
-  return error instanceof Error ? error.message : String(error);
+function codedMessage(error2) {
+  if (error2 instanceof BrowserRuntimeError) return `${error2.code}: ${error2.message}`;
+  return error2 instanceof Error ? error2.message : String(error2);
 }
 function abortable(work, signal) {
   if (signal.aborted) return Promise.reject(signal.reason);
@@ -11836,7 +11838,7 @@ var RuntimeCodeBrowsers = class {
       if (req.persist !== void 0 && entry.code !== void 0) entry.code.persist = req.persist || this.#never;
       return { browserId: entry.browserId, created: false, wsEndpoint: entry.driver.cdpEndpoint(), ...entry.code?.label === void 0 ? {} : { label: entry.code.label } };
     }
-    const established = await this.#establish(kind, { signal });
+    const established = await this.#establish(kind, { signal, admitSpawn: () => this.#seam.admitLaunch("application") });
     if (!("attach" in established)) throw new ToolError(`a ${kind.kind} browser did not resolve to a browser to attach to`);
     const attach = established.attach;
     let opened;
@@ -11854,12 +11856,12 @@ var RuntimeCodeBrowsers = class {
         }
       }
       return { browserId: state.browserId, created, wsEndpoint: entry.driver.cdpEndpoint(), label: attach.label };
-    } catch (error) {
+    } catch (error2) {
       if (attach.terminate !== void 0) {
         if (opened !== void 0) await this.#letGo(opened, { caller: "model", session, cell: true });
         await attach.terminate().catch(() => void 0);
       }
-      throw error;
+      throw error2;
     }
   }
   async openTab(browserId, o, signal) {
@@ -11949,8 +11951,8 @@ var RuntimeCodeBrowsers = class {
     if (o.kill && entry?.code?.kind?.kind === "spawned") entry.code.kill = true;
     try {
       await this.#seam.close(browserId, o.by);
-    } catch (error) {
-      if (!(error instanceof BrowserRuntimeError && error.code === "unknown_browser")) throw error;
+    } catch (error2) {
+      if (!(error2 instanceof BrowserRuntimeError && error2.code === "unknown_browser")) throw error2;
     }
   }
   onEnd(listener) {
@@ -12101,11 +12103,11 @@ function stuckError(timeoutMs) {
 function abortError() {
   return { name: "ToolAbortError", message: ToolAbortError.MESSAGE, isAbort: true };
 }
-function runErrorOf(error, signal) {
-  if (error instanceof ToolAbortError || signal.aborted && !(error instanceof ToolError)) return abortError();
-  if (error instanceof BrowserRuntimeError) return { name: "ToolError", message: codedMessage(error), isAbort: false };
-  if (error instanceof ToolError) return { name: "ToolError", message: error.message, isAbort: false };
-  const failure2 = error instanceof Error ? error : new Error(String(error));
+function runErrorOf(error2, signal) {
+  if (error2 instanceof ToolAbortError || signal.aborted && !(error2 instanceof ToolError)) return abortError();
+  if (error2 instanceof BrowserRuntimeError) return { name: "ToolError", message: codedMessage(error2), isAbort: false };
+  if (error2 instanceof ToolError) return { name: "ToolError", message: error2.message, isAbort: false };
+  const failure2 = error2 instanceof Error ? error2 : new Error(String(error2));
   return { name: failure2.name, message: failure2.message, isAbort: false, ...failure2.stack === void 0 ? {} : { stack: failure2.stack } };
 }
 async function settledWithin(run, ms, signal) {
@@ -12174,11 +12176,11 @@ var CodeSession = class {
       });
       run.hangTimer = setTimeout(() => this.#hung(run), o.timeoutMs + this.#d.timing.graceMs);
       live.handle.transport.send({ t: "run", runId: run.id, code: o.code, timeoutMs: o.timeoutMs });
-    } catch (error) {
+    } catch (error2) {
       this.#releaseHolds(run);
       if (this.#active === run) this.#active = void 0;
       this.#afterRun();
-      throw error;
+      throw error2;
     }
     return await this.#wait(run, o.waitMs, o.signal, o.onBrowserActivity);
   }
@@ -12230,12 +12232,12 @@ var CodeSession = class {
     const noted = this.#resetNote;
     this.#resetNote = false;
     if ("error" in outcome) {
-      let error = outcome.error;
-      recycle = error.recoverTab === true;
-      if (run.override !== void 0 && error.isAbort) error = run.override;
-      else if (noted && error.name === "ReferenceError") error = { ...error, message: `${error.message} (${RESET_NOTE})` };
-      if (recycle && error.budget !== true && error.resetNoted !== true) error = { ...error, message: `${error.message} The code worker was restarted; the cell's variables were reset.` };
-      settled = { error };
+      let error2 = outcome.error;
+      recycle = error2.recoverTab === true;
+      if (run.override !== void 0 && error2.isAbort) error2 = run.override;
+      else if (noted && error2.name === "ReferenceError") error2 = { ...error2, message: `${error2.message} (${RESET_NOTE})` };
+      if (recycle && error2.budget !== true && error2.resetNoted !== true) error2 = { ...error2, message: `${error2.message} The code worker was restarted; the cell's variables were reset.` };
+      settled = { error: error2 };
     }
     this.#settle(run, settled);
     if (recycle) this.#recycle(live);
@@ -12351,9 +12353,9 @@ var CodeSession = class {
     const run = this.#active?.worker === live && this.#active.settled === void 0 ? this.#active : void 0;
     this.#overMemory(live, run, hostMemoryError(usedMb, totalMb, this.#d.hostMemory.limitMb), `the code workers held ${totalMb} MB together (limit ${this.#d.hostMemory.limitMb} MB): the largest, ${Math.round(usedMb)} MB, was ended`);
   }
-  #overMemory(live, run, error, log) {
+  #overMemory(live, run, error2, log) {
     console.error(`[browser-code] ${log}`);
-    if (run !== void 0) this.#settle(run, { error });
+    if (run !== void 0) this.#settle(run, { error: error2 });
     this.#recycle(live);
   }
   /** Ends `live` now: the next cell gets a fresh worker that re-adopts the session's tabs, and its variables are gone. */
@@ -12420,8 +12422,8 @@ var CodeSession = class {
       const value = await this.#request(message.request, run);
       if (value.attach) this.#activity(run, value.attach.browserId);
       reply2({ t: "bridge-reply", id: message.id, ok: true, value });
-    } catch (error) {
-      reply2({ t: "bridge-reply", id: message.id, ok: false, error: runErrorOf(error, run.controller.signal) });
+    } catch (error2) {
+      reply2({ t: "bridge-reply", id: message.id, ok: false, error: runErrorOf(error2, run.controller.signal) });
     }
   }
   #activity(run, browserId) {
@@ -12451,10 +12453,10 @@ var CodeSession = class {
     const deadline = AbortSignal.any([caller, AbortSignal.timeout(timeoutMs)]);
     try {
       return await this.#openTab(name, this.#d.resolveKind(request), request, timeoutMs, deadline, run);
-    } catch (error) {
+    } catch (error2) {
       if (caller.aborted) throw new ToolAbortError();
       if (deadline.aborted) throw new ToolError(`Browser open timed out after ${timeoutMs}ms`);
-      throw error;
+      throw error2;
     }
   }
   async #openTab(name, kind, request, timeoutMs, deadline, run) {
@@ -12486,9 +12488,9 @@ var CodeSession = class {
         ...request.app?.target === void 0 ? {} : { target: request.app.target },
         timeoutMs
       }, deadline);
-    } catch (error) {
+    } catch (error2) {
       if (acquired.created) await this.#dropBrowser(record, true);
-      throw error;
+      throw error2;
     }
     const handle = this.#handleFor(ref, record, { created: record.kind.kind === "headless", target: request.app?.target });
     this.#tabs.set(name, { name, browserId: record.browserId, kind: record.kind, handle });
@@ -12565,9 +12567,9 @@ var CodeSession = class {
     }
     try {
       this.#holdFor(run, record.browserId);
-    } catch (error) {
+    } catch (error2) {
       if (made.created) await this.#dropBrowser(record, true);
-      throw error;
+      throw error2;
     }
     return { record, created: made.created };
   }
@@ -12600,7 +12602,7 @@ var CodeSession = class {
   /** Lets go of this chat's hold on a browser. It closes only when the runtime agrees: other chats may be working on it, and the person's eyes outrank a cell's tidy-up. */
   async #dropBrowser(record, kill) {
     this.#forgetBrowser(record.browserId);
-    await this.#d.browsers.release(record.browserId, { kill, by: { caller: "model", session: this.#d.session, cell: true } }).catch((error) => console.error("A cell's browser did not close:", codedMessage(error)));
+    await this.#d.browsers.release(record.browserId, { kill, by: { caller: "model", session: this.#d.session, cell: true } }).catch((error2) => console.error("A cell's browser did not close:", codedMessage(error2)));
   }
   #forgetTab(name) {
     this.#tabs.delete(name);
@@ -12666,13 +12668,13 @@ var CodeSession = class {
     for (const record of [...this.#browsers.values()]) {
       try {
         this.#holdFor(run, record.browserId);
-      } catch (error) {
-        if (error instanceof BrowserRuntimeError && error.code === "unknown_browser") {
+      } catch (error2) {
+        if (error2 instanceof BrowserRuntimeError && error2.code === "unknown_browser") {
           this.#forgetBrowser(record.browserId);
           continue;
         }
         this.#releaseHolds(run);
-        throw error instanceof ToolAbortError ? error : new ToolError(codedMessage(error));
+        throw error2 instanceof ToolAbortError ? error2 : new ToolError(codedMessage(error2));
       }
     }
   }
@@ -13061,10 +13063,10 @@ function shown(result2, save) {
 function cellFrames(stack) {
   return (stack ?? "").split("\n").filter((line) => /^\s+at .*browser-cell-/.test(line)).slice(0, 6);
 }
-function failed(error, save) {
-  const { images, text: shownBody } = partsOf(error.partial?.displays ?? []);
+function failed(error2, save) {
+  const { images, text: shownBody } = partsOf(error2.partial?.displays ?? []);
   const body = capInline(shownBody, save, MAX_INLINE_BYTES - ERROR_LINE_BYTES);
-  const own2 = capText(error.isAbort || error.budget === true ? error.message : [`${error.name}: ${error.message}`, ...cellFrames(error.stack)].join("\n"), ERROR_LINE_BYTES);
+  const own2 = capText(error2.isAbort || error2.budget === true ? error2.message : [`${error2.name}: ${error2.message}`, ...cellFrames(error2.stack)].join("\n"), ERROR_LINE_BYTES);
   return { isError: true, content: [...images, { type: "text", text: body.length > 0 ? `${body}
 ${own2}` : own2 }] };
 }
@@ -13081,9 +13083,9 @@ function started(outcome, save, waitCapMs) {
   }
   return "error" in outcome.result ? failed(outcome.result.error, save) : { content: shown(outcome.result, save) };
 }
-function refused(error) {
-  if (error instanceof Error && error.name === "ToolAbortError") return { isError: true, content: [{ type: "text", text: ToolAbortError.MESSAGE }] };
-  return { isError: true, content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }] };
+function refused(error2) {
+  if (error2 instanceof Error && error2.name === "ToolAbortError") return { isError: true, content: [{ type: "text", text: ToolAbortError.MESSAGE }] };
+  return { isError: true, content: [{ type: "text", text: error2 instanceof Error ? error2.message : String(error2) }] };
 }
 async function runCodeTool(deps, args, extra) {
   if ([args.code, args.resume].filter((value) => value !== void 0).length !== 1) {
@@ -13120,8 +13122,8 @@ async function runCodeTool(deps, args, extra) {
     const browserId = outcome.previewBrowserId ?? activeBrowserId;
     const preview = browserId ? await deps.preview?.(session, browserId, outcome.state === "running") : void 0;
     return preview ? { ...answer, _meta: { "ai.insodimension/preview": preview } } : answer;
-  } catch (error) {
-    return refused(error);
+  } catch (error2) {
+    return refused(error2);
   } finally {
     acceptingActivity = false;
   }
@@ -13206,8 +13208,8 @@ function requireLocalFiles(paths, name, protectedRoot) {
   let realRoot;
   try {
     realRoot = realpathSync.native(protectedRoot);
-  } catch (error) {
-    fail("bad_action", `${name} could not be checked against the browser's own data (${error.message})`);
+  } catch (error2) {
+    fail("bad_action", `${name} could not be checked against the browser's own data (${error2.message})`);
   }
   return paths.map((path6, index) => requireLocalFile(path6, `${name}[${index}]`, realRoot));
 }
@@ -13223,9 +13225,9 @@ function requireLocalFile(path6, name, realRoot) {
   try {
     real = realpathSync.native(path6);
     stats = statSync5(real);
-  } catch (error) {
-    if (error.code === "ENOENT") fail("bad_action", `${name}: ${path6} does not exist`);
-    fail("bad_action", `${name}: ${path6} could not be read (${error.message})`);
+  } catch (error2) {
+    if (error2.code === "ENOENT") fail("bad_action", `${name}: ${path6} does not exist`);
+    fail("bad_action", `${name}: ${path6} could not be read (${error2.message})`);
   }
   if (NETWORK_OR_DEVICE_PATH.test(real)) fail("bad_action", `${name}: ${path6} lives on a network share; only a file on this machine's own drives is uploaded`);
   if (!stats.isFile()) fail("bad_action", `${name}: ${path6} is not a file`);
@@ -13257,11 +13259,11 @@ function linkOffMachine(path6) {
     let stats;
     try {
       stats = lstatSync3(next);
-    } catch (error) {
-      const missing = error.code === "ENOENT";
-      if (hops === 0) return missing ? void 0 : `could not be checked: ${next} cannot be read (${error.message})`;
+    } catch (error2) {
+      const missing = error2.code === "ENOENT";
+      if (hops === 0) return missing ? void 0 : `could not be checked: ${next} cannot be read (${error2.message})`;
       if (missing) return `links to ${next}, which does not exist`;
-      return `goes through ${next}, reached through a link, which cannot be read (${error.message}), so it is not followed`;
+      return `goes through ${next}, reached through a link, which cannot be read (${error2.message}), so it is not followed`;
     }
     segments = rest;
     if (!stats.isSymbolicLink()) {
@@ -13273,8 +13275,8 @@ function linkOffMachine(path6) {
     let target;
     try {
       target = readlinkSync3(next);
-    } catch (error) {
-      return `goes through ${next}, a link whose target cannot be read (${error.message}), so it is not followed`;
+    } catch (error2) {
+      return `goes through ${next}, a link whose target cannot be read (${error2.message}), so it is not followed`;
     }
     const refused2 = linkTargetRefusal(target);
     if (refused2 !== void 0) return refused2;
@@ -13412,8 +13414,8 @@ async function prepare(driver, profile2, recipe, mode, guard) {
   guard?.assertCurrent();
   try {
     await driver.perform({ kind: "navigate", url: recipe.composeUrl }, void 0, guard);
-  } catch (error) {
-    return { status: "failed", url: await currentUrl(driver, guard), profile: profile2, error: `could not open the compose page: ${describe2(error)}` };
+  } catch (error2) {
+    return { status: "failed", url: await currentUrl(driver, guard), profile: profile2, error: `could not open the compose page: ${describe2(error2)}` };
   }
   const deadline = Date.now() + SIGNED_IN_WAIT_MS;
   let signedIn5 = false;
@@ -13434,10 +13436,10 @@ async function prepare(driver, profile2, recipe, mode, guard) {
   guard?.assertCurrent();
   if (mode === "check") return { status: "signed-in", url, profile: profile2, ...account2 === void 0 ? {} : { account: account2 } };
   for (const field of recipe.fields) {
-    const failed2 = (error) => ({ status: "failed", url, profile: profile2, error: `${error}; nothing was submitted` });
+    const failed2 = (error2) => ({ status: "failed", url, profile: profile2, error: `${error2}; nothing was submitted` });
     if (guard !== void 0) await guard();
     guard?.assertCurrent();
-    const before = await driver.readField(field.selector).catch((error) => ({ state: "error", error }));
+    const before = await driver.readField(field.selector).catch((error2) => ({ state: "error", error: error2 }));
     guard?.assertCurrent();
     if (before.state === "error") return failed2(`could not read ${JSON.stringify(field.selector)}: ${describe2(before.error)}`);
     if (before.state === "absent") return failed2(`${JSON.stringify(field.selector)} is not on the page`);
@@ -13447,8 +13449,8 @@ async function prepare(driver, profile2, recipe, mode, guard) {
     guard?.assertCurrent();
     try {
       await driver.fill(field.selector, field.value, guard);
-    } catch (error) {
-      return failed2(`typing into ${JSON.stringify(field.selector)} failed: ${describe2(error)}`);
+    } catch (error2) {
+      return failed2(`typing into ${JSON.stringify(field.selector)} failed: ${describe2(error2)}`);
     }
     if (guard !== void 0) await guard();
     guard?.assertCurrent();
@@ -13514,14 +13516,14 @@ async function confirm(driver, publication, guard) {
     try {
       submitDispatched = true;
       await driver.perform({ kind: "click", selector: recipe.submit }, void 0, guard);
-    } catch (error) {
-      if (error instanceof ActionNotDispatched) {
+    } catch (error2) {
+      if (error2 instanceof ActionNotDispatched) {
         submitDispatched = false;
         const unsure = unsureError(publication);
         if (unsure) return settle(publication, "unknown", { error: unsure });
-        return settle(publication, "failed", { error: `submit was not clicked: ${describe2(error)}; nothing was submitted` });
+        return settle(publication, "failed", { error: `submit was not clicked: ${describe2(error2)}; nothing was submitted` });
       }
-      return settle(publication, "unknown", { error: `submit was clicked, then errored, so it may have posted; never retried (${describe2(error)})` });
+      return settle(publication, "unknown", { error: `submit was clicked, then errored, so it may have posted; never retried (${describe2(error2)})` });
     }
     const deadline = Date.now() + RECEIPT_WAIT_MS;
     while (Date.now() < deadline) {
@@ -13533,10 +13535,10 @@ async function confirm(driver, publication, guard) {
       await sleep4(POLL_MS2);
     }
     settle(publication, "unknown", { error: "submitted, but no receipt was seen, so it may have posted; never retried" });
-  } catch (error) {
+  } catch (error2) {
     const unsure = unsureError(publication);
-    if (!submitDispatched && !unsure) settle(publication, "failed", { error: `publishing was refused before submit: ${describe2(error)}; nothing was submitted` });
-    else settle(publication, "unknown", { error: unsure ?? `publishing errored, so it may have posted; never retried (${describe2(error)})` });
+    if (!submitDispatched && !unsure) settle(publication, "failed", { error: `publishing was refused before submit: ${describe2(error2)}; nothing was submitted` });
+    else settle(publication, "unknown", { error: unsure ?? `publishing errored, so it may have posted; never retried (${describe2(error2)})` });
   }
 }
 async function changedSinceShown(driver, publication, guard) {
@@ -13555,8 +13557,8 @@ async function changedSinceShown(driver, publication, guard) {
       if (read2.state !== "value" || read2.value !== field.value) return `${JSON.stringify(field.selector)} no longer holds the value shown`;
     }
     return null;
-  } catch (error) {
-    return `the page could not be re-read (${describe2(error)})`;
+  } catch (error2) {
+    return `the page could not be re-read (${describe2(error2)})`;
   }
 }
 async function receipts(driver, recipe, guard) {
@@ -13575,10 +13577,10 @@ function isReceipt(url, recipe) {
   }
   return parsed.origin === recipe.origin && recipe.matchesPath(parsed.pathname);
 }
-function cancel(publication, error) {
+function cancel(publication, error2) {
   const unsure = unsureError(publication);
   if (unsure) settle(publication, "unknown", { error: unsure });
-  else settle(publication, "cancelled", error === void 0 ? {} : { error });
+  else settle(publication, "cancelled", error2 === void 0 ? {} : { error: error2 });
 }
 function expireIfDue(publication) {
   if (publication.record.status !== "awaiting-confirmation" || publication.confirming) return;
@@ -13627,8 +13629,8 @@ async function currentUrl(driver, guard) {
 function isObject(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-function describe2(error) {
-  return error instanceof Error ? error.message : String(error);
+function describe2(error2) {
+  return error2 instanceof Error ? error2.message : String(error2);
 }
 
 // src/presets.ts
@@ -13645,8 +13647,8 @@ async function loadPresets(dir = PRESETS_DIR) {
     let raw;
     try {
       raw = JSON.parse(await readFile2(where, "utf8"));
-    } catch (error) {
-      throw new Error(`publish preset ${where} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
+    } catch (error2) {
+      throw new Error(`publish preset ${where} is not valid JSON: ${error2 instanceof Error ? error2.message : String(error2)}`);
     }
     const preset = parsePreset(raw, where);
     if (preset.name !== basename5(file, ".json")) throw new Error(`publish preset ${where} is named ${JSON.stringify(preset.name)}; the file must be ${preset.name}.json`);
@@ -13699,8 +13701,8 @@ function parsePreset(input, where) {
       submit: valid.submit,
       receipt: valid.receipt
     };
-  } catch (error) {
-    return bad(error instanceof Error ? error.message : String(error));
+  } catch (error2) {
+    return bad(error2 instanceof Error ? error2.message : String(error2));
   }
 }
 function summarizePresets(presets) {
@@ -13850,8 +13852,8 @@ async function reapChildren({ parentPid = process.pid, owned: owned2 = ownedPids
 
 // src/runtime.ts
 import { randomBytes as randomBytes10 } from "node:crypto";
-import { existsSync as existsSync7, watch as watch2 } from "node:fs";
-import { join as join15 } from "node:path";
+import { existsSync as existsSync8, watch as watch2 } from "node:fs";
+import { join as join16 } from "node:path";
 
 // src/probe-timing.ts
 var PROBE_DEBOUNCE_MS = 400;
@@ -14003,8 +14005,8 @@ var CredentialKey = class {
   #load() {
     try {
       return readFileSync6(this.#file, "utf8");
-    } catch (error) {
-      if (error.code === "ENOENT") return void 0;
+    } catch (error2) {
+      if (error2.code === "ENOENT") return void 0;
       fail("credentials_unreadable", "the key that protects saved passwords could not be read");
     }
   }
@@ -14035,14 +14037,14 @@ var CredentialKey = class {
       }
       try {
         linkSync(staging, this.#file);
-      } catch (error) {
-        if (error.code === "EEXIST") return this.#raced();
+      } catch (error2) {
+        if (error2.code === "EEXIST") return this.#raced();
         if (this.#load() !== void 0) return this.#raced();
         renameSync4(staging, this.#file);
       }
-    } catch (error) {
-      if (error instanceof Error && "code" in error && error.code === "credentials_unreadable") throw error;
-      fail("credentials_unreadable", `the key that protects saved passwords could not be made (${error.code ?? "unknown"})`);
+    } catch (error2) {
+      if (error2 instanceof Error && "code" in error2 && error2.code === "credentials_unreadable") throw error2;
+      fail("credentials_unreadable", `the key that protects saved passwords could not be made (${error2.code ?? "unknown"})`);
     } finally {
       rmSync5(staging, { force: true });
     }
@@ -14159,8 +14161,8 @@ function migrate(file, plain, key) {
   try {
     write(file, plain, key);
     unmigrated.delete(file);
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "credentials_unreadable") throw error;
+  } catch (error2) {
+    if (error2 instanceof Error && "code" in error2 && error2.code === "credentials_unreadable") throw error2;
     if (!unmigrated.has(file)) console.error("Saved passwords could not be encrypted in place yet; they stay readable and the next read tries again.");
     unmigrated.add(file);
   }
@@ -14421,8 +14423,35 @@ async function resolveReason(host, resolve9) {
 }
 
 // ../../../omp/packages/utils/src/machine-hold.ts
-import { readFileSync as readFileSync7, watch } from "node:fs";
+import { existsSync as existsSync6, mkdirSync as mkdirSync9, readFileSync as readFileSync7, watch } from "node:fs";
 import * as path5 from "node:path";
+
+// ../../../omp/packages/utils/src/log-relay.ts
+var LOG_RELAY_SINK = Symbol.for("@oh-my-pi/pi-utils.logRelay.sink");
+var holder = globalThis;
+function relayToConsoleWithoutHost(level, message, context) {
+  if (level === "debug") return;
+  const write2 = level === "error" ? console.error : level === "warn" ? console.warn : console.info;
+  if (context === void 0) write2(message);
+  else write2(message, context);
+}
+function relay(level, message, context) {
+  const sink = holder[LOG_RELAY_SINK];
+  try {
+    if (sink) sink(level, message, context);
+    else relayToConsoleWithoutHost(level, message, context);
+  } catch {
+  }
+}
+function error(message, context) {
+  relay("error", message, context);
+}
+function warn(message, context) {
+  relay("warn", message, context);
+}
+
+// ../../../omp/packages/utils/src/machine-hold.ts
+var MACHINE_HOLD_CHANNELS = Symbol.for("pi-utils.machine-hold.channels.v1");
 var MACHINE_HOLD_FILE_ENV = "INSO_MACHINE_HOLD_FILE";
 var MACHINE_HOLD_LONGEST_MS = 24 * 60 * 60 * 1e3;
 var MACHINE_HOLD_TEXT_LIMIT = 200;
@@ -14461,7 +14490,7 @@ function readMachineHold(file, now = Date.now()) {
   return parseMachineHold(raw, now);
 }
 function describeMachineHold(hold2) {
-  return `${oneLine(hold2.by)} put this machine on a ${hold2.level} hold until ${hold2.until} (${JSON.stringify(oneLine(hold2.reason))})`;
+  return `${JSON.stringify(oneLine(hold2.by))} put this machine on a ${hold2.level} hold until ${hold2.until} (${JSON.stringify(oneLine(hold2.reason))})`;
 }
 var MachineHoldRefusal = class extends Error {
   hold;
@@ -14480,10 +14509,34 @@ function machineHoldFile(env = process.env) {
   const file = env[MACHINE_HOLD_FILE_ENV]?.trim();
   return file && path5.isAbsolute(file) ? file : void 0;
 }
+function watchMachineHoldFolder(file, onChange) {
+  const folder = path5.dirname(file);
+  let watcher;
+  const open2 = () => {
+    try {
+      mkdirSync9(folder, { recursive: true });
+      watcher = watch(folder, { persistent: false }, () => existsSync6(folder) ? onChange() : rewatch());
+      watcher.on("error", rewatch);
+    } catch (error2) {
+      warn("The machine hold folder cannot be watched", { folder, error: String(error2) });
+    }
+  };
+  const rewatch = () => {
+    watcher?.close();
+    watcher = void 0;
+    open2();
+    onChange();
+  };
+  open2();
+  return () => {
+    watcher?.close();
+    watcher = void 0;
+  };
+}
 var MachineHoldReader = class {
   file;
   #listeners = /* @__PURE__ */ new Set();
-  #watcher;
+  #unwatch;
   #lapse;
   #notified = "null";
   constructor(file) {
@@ -14497,21 +14550,20 @@ var MachineHoldReader = class {
     this.#listeners.add(listener);
     return () => {
       this.#listeners.delete(listener);
-      if (this.#listeners.size === 0) this.close();
+      if (this.#listeners.size === 0) this.#close();
     };
   }
-  close() {
-    this.#watcher?.close();
-    this.#watcher = void 0;
-    clearTimeout(this.#lapse);
-    this.#lapse = void 0;
-    this.#listeners.clear();
-  }
   #open() {
-    this.#watcher = watch(path5.dirname(this.file), { persistent: false }, () => this.#changed());
+    this.#unwatch = watchMachineHoldFolder(this.file, () => this.#changed());
     const hold2 = this.current();
     this.#notified = JSON.stringify(hold2 ?? null);
     this.#armLapse(hold2);
+  }
+  #close() {
+    this.#unwatch?.();
+    this.#unwatch = void 0;
+    clearTimeout(this.#lapse);
+    this.#lapse = void 0;
   }
   #changed() {
     const hold2 = this.current();
@@ -14519,7 +14571,13 @@ var MachineHoldReader = class {
     const seen = JSON.stringify(hold2 ?? null);
     if (seen === this.#notified) return;
     this.#notified = seen;
-    for (const listener of [...this.#listeners]) listener();
+    for (const listener of [...this.#listeners]) {
+      try {
+        listener();
+      } catch (error2) {
+        error("A machine hold listener threw", { file: this.file, error: String(error2) });
+      }
+    }
   }
   #armLapse(hold2) {
     clearTimeout(this.#lapse);
@@ -14529,9 +14587,22 @@ var MachineHoldReader = class {
     this.#lapse.unref();
   }
 };
+function machineHoldChannels() {
+  const slot = globalThis;
+  slot[MACHINE_HOLD_CHANNELS] ??= /* @__PURE__ */ new Map();
+  return slot[MACHINE_HOLD_CHANNELS];
+}
+function machineHoldChannel(file) {
+  const channels = machineHoldChannels();
+  const known = channels.get(file);
+  if (known !== void 0) return known;
+  const reader = new MachineHoldReader(file);
+  channels.set(file, reader);
+  return reader;
+}
 function machineHoldReader(env = process.env) {
   const file = machineHoldFile(env);
-  return file === void 0 ? void 0 : new MachineHoldReader(file);
+  return file === void 0 ? void 0 : machineHoldChannel(file);
 }
 
 // ../../../packages/sdk/src/process/index.ts
@@ -14541,10 +14612,10 @@ var KB_PER_GB = 1024 ** 2;
 
 // src/task.ts
 import { spawn as spawn3 } from "node:child_process";
-import { existsSync as existsSync6 } from "node:fs";
+import { existsSync as existsSync7 } from "node:fs";
 import { fileURLToPath as fileURLToPath5 } from "node:url";
 import { createInterface as createInterface2 } from "node:readline";
-import { join as join14 } from "node:path";
+import { join as join15 } from "node:path";
 var PYTHON_DIR = fileURLToPath5(new URL("../python/", import.meta.url));
 var CANCEL_GRACE_MS = 15e3;
 var EXIT_DRAIN_MS = 2e3;
@@ -14556,8 +14627,8 @@ function jevKeyConfigured() {
 function interpreter() {
   const configured = process.env.DIM_BROWSER_PYTHON?.trim();
   if (configured) return configured;
-  const venv = process.platform === "win32" ? join14(PYTHON_DIR, ".venv", "Scripts", "python.exe") : join14(PYTHON_DIR, ".venv", "bin", "python");
-  if (!existsSync6(venv)) {
+  const venv = process.platform === "win32" ? join15(PYTHON_DIR, ".venv", "Scripts", "python.exe") : join15(PYTHON_DIR, ".venv", "bin", "python");
+  if (!existsSync7(venv)) {
     fail(
       "python_env_missing",
       `The jev task agent needs its pinned Python environment. Run: cd "${PYTHON_DIR}" && uv sync --python 3.12 (or set DIM_BROWSER_PYTHON to an interpreter that has it).`
@@ -14694,7 +14765,7 @@ function startWorker(job, onStep) {
       child.stdout.destroy();
       child.stderr.destroy();
     };
-    child.once("error", (error) => finish(`task worker failed to start (${error.message})`));
+    child.once("error", (error2) => finish(`task worker failed to start (${error2.message})`));
     child.once("close", (code, signal) => finish(`task worker exited (${signal ?? code})`));
     child.once("exit", (code, signal) => {
       setTimeout(() => finish(`task worker exited (${signal ?? code})`), EXIT_DRAIN_MS).unref();
@@ -14803,8 +14874,8 @@ async function createGuardedTaskEndpoint(upstreamUrl, authorize) {
           fail2();
           return;
         }
-        client.send(data, { binary }, (error) => {
-          if (error) fail2();
+        client.send(data, { binary }, (error2) => {
+          if (error2) fail2();
         });
       });
     });
@@ -14827,8 +14898,8 @@ async function createGuardedTaskEndpoint(upstreamUrl, authorize) {
           fail2();
           break;
         }
-        remote.send(next.data, { binary: next.binary }, (error) => {
-          if (error) fail2();
+        remote.send(next.data, { binary: next.binary }, (error2) => {
+          if (error2) fail2();
         });
       }
     } catch {
@@ -15010,10 +15081,10 @@ var BrowserRuntime = class {
     this.viewGoneMs = timerMs("viewGoneMs", options.viewGoneMs, VIEW_GONE_MS);
     this.machineHold = options.machineHold ?? machineHoldReader();
     this.stopWatchingMachineHold = this.machineHold?.subscribe(
-      () => void this.applyMachineHold().catch((error) => console.error("A browser was not parked for the machine hold:", describe3(error)))
+      () => void this.applyMachineHold().catch((error2) => console.error("A browser was not parked for the machine hold:", describe3(error2)))
     );
     this.store = new ProfileStore(options.rootDir);
-    this.annotationFiles = new AnnotationFiles(join15(this.store.rootDir, "annotations"));
+    this.annotationFiles = new AnnotationFiles(join16(this.store.rootDir, "annotations"));
     this.credentialKey = new CredentialKey(this.store.rootDir);
     this.store.sweepEphemeral();
     this.store.sweepTombstones();
@@ -15084,7 +15155,7 @@ var BrowserRuntime = class {
       if (await this.leaveForRoom(options.leaving, opener)) continue;
       await this.makeRoom(opener.session);
     }
-    if (engine !== "chrome-relay" && this.options.headless !== false) this.assertMachineHoldAdmits("browser");
+    if (ownsProcess(engine, attach)) this.assertMachineHoldAdmits("browser");
     assertEngineAvailable(engine);
     const slot = profile2 ?? `ephemeral:${randomBytes10(8).toString("hex")}`;
     const openers = /* @__PURE__ */ new Map([[openerKey(opener), opener]]);
@@ -15101,14 +15172,14 @@ var BrowserRuntime = class {
         const completed = { entry, state: entry.notice === void 0 ? state : { ...state, notice: entry.notice } };
         delete entry.notice;
         return completed;
-      } catch (error) {
+      } catch (error2) {
         try {
           await this.serialize(entry, () => this.teardown(entry), { evenIfClosed: true });
         } catch (cleanupError) {
-          throw new AggregateError([error, cleanupError], "Browser open failed and owned browser cleanup could not be confirmed; its entry and profile lock remain held.");
+          throw new AggregateError([error2, cleanupError], "Browser open failed and owned browser cleanup could not be confirmed; its entry and profile lock remain held.");
         }
         await Promise.allSettled(this.removals);
-        throw error;
+        throw error2;
       }
     }).finally(() => {
       this.opening.delete(slot);
@@ -15127,10 +15198,10 @@ var BrowserRuntime = class {
       const ephemeral = this.store.createEphemeral();
       directory = ephemeral.userDataDir;
       free = () => this.discard(ephemeral.dir);
-      annotations = new AnnotationFiles(join15(ephemeral.dir, "annotations"));
+      annotations = new AnnotationFiles(join16(ephemeral.dir, "annotations"));
     } else {
       const lock = this.store.acquireLock(profile2, mayCreate);
-      directory = engine === "chromium" ? this.store.userDataDir(profile2) : join15(this.store.profileDir(profile2), engine);
+      directory = engine === "chromium" ? this.store.userDataDir(profile2) : join16(this.store.profileDir(profile2), engine);
       free = () => this.store.releaseLock(lock);
     }
     let released = false;
@@ -15169,6 +15240,7 @@ var BrowserRuntime = class {
         browserId,
         profile: profile2,
         engine,
+        ownsProcess: ownsProcess(engine, attach),
         viewport: initial.viewport,
         driver,
         seats: /* @__PURE__ */ new Map(),
@@ -15208,7 +15280,7 @@ var BrowserRuntime = class {
       const chatsOwnClock = (profile2 === null || code !== void 0) && opener.caller !== "app";
       if (isSavedProfile(entry) || chatsOwnClock) this.watchIdle(entry, this.idleOf(entry));
       return entry;
-    } catch (error) {
+    } catch (error2) {
       if (driver) {
         const orphan = driver;
         try {
@@ -15219,7 +15291,7 @@ var BrowserRuntime = class {
         }
       }
       await Promise.allSettled(this.removals);
-      throw error;
+      throw error2;
     }
   }
   /** Delete a throwaway browser's directory in the background; `close` and `dispose` wait for it. */
@@ -15279,9 +15351,9 @@ var BrowserRuntime = class {
       await this.stopTask(entry);
       await this.probeAtClose(entry);
       await this.stopBrowser(entry);
-    } catch (error) {
+    } catch (error2) {
       this.retryClose(entry);
-      throw error;
+      throw error2;
     }
     this.markUsed(entry);
     entry.release();
@@ -15299,9 +15371,9 @@ var BrowserRuntime = class {
     if (!entry.closeFailed) {
       try {
         return await withTimeout(entry.driver.close(), GRACEFUL_CLOSE_MS, "browser close");
-      } catch (error) {
+      } catch (error2) {
         entry.closeFailed = true;
-        console.error("A throwaway browser did not close politely; its process tree is killed:", describe3(error));
+        console.error("A throwaway browser did not close politely; its process tree is killed:", describe3(error2));
       }
     }
     await entry.driver.kill();
@@ -15310,7 +15382,7 @@ var BrowserRuntime = class {
     if (this.disposed) return;
     clearTimeout(entry.idle);
     entry.idle = setTimeout(() => {
-      void this.serialize(entry, () => this.teardown(entry), { evenIfClosed: true }).then(() => Promise.allSettled(this.removals)).catch((error) => console.error("A browser still would not close:", describe3(error)));
+      void this.serialize(entry, () => this.teardown(entry), { evenIfClosed: true }).then(() => Promise.allSettled(this.removals)).catch((error2) => console.error("A browser still would not close:", describe3(error2)));
     }, Math.min(this.idleMs, CLOSE_RETRY_MS));
     entry.idle.unref();
   }
@@ -15410,18 +15482,20 @@ var BrowserRuntime = class {
       this.remember(entry.browserId, reason2);
       await this.serialize(entry, () => this.teardown(entry), { evenIfClosed: true });
       await Promise.allSettled(this.removals);
-    })().catch((error) => {
+    })().catch((error2) => {
       entry.retiring = void 0;
-      throw error;
+      throw error2;
     });
     return entry.retiring;
   }
   async applyMachineHold() {
+    await Promise.allSettled(this.opening.values());
     const hold2 = this.machineHold?.current();
     if (hold2?.level !== "stop" || this.disposed) return;
     const parking = [];
     for (const entry of this.byId.values()) {
-      if (entry.closed || entry.engine === "chrome-relay" || this.options.headless === false) continue;
+      if (entry.closed || !entry.ownsProcess) continue;
+      if (entry.code?.kind?.kind === "spawned") entry.code.kill = true;
       parking.push(this.retire(entry, `the machine hold parked it: ${describeMachineHold(hold2)}; open it again with ${reopenWith(entry)} once the hold ends`));
     }
     parking.push(this.closeReader());
@@ -15468,7 +15542,7 @@ var BrowserRuntime = class {
   }
   dropIfLeft(entry, session) {
     if (entry.closed) return;
-    void this.serialize(entry, () => this.leaveSeat(entry, session)).catch((error) => console.error("A chat's tabs were not closed:", describe3(error)));
+    void this.serialize(entry, () => this.leaveSeat(entry, session)).catch((error2) => console.error("A chat's tabs were not closed:", describe3(error2)));
   }
   /** Look at `entry` again after `afterMs`. One timer per idle period, never one per call: a call only stamps `lastUsed`. */
   watchIdle(entry, afterMs) {
@@ -15487,7 +15561,7 @@ var BrowserRuntime = class {
     }
     const what = isSavedProfile(entry) ? `the browser of the saved profile "${entry.profile}" (its sign-ins are kept)` : `a ${entry.code === void 0 ? "throwaway" : "code"} browser`;
     const reason2 = `it was ${what}, closed after ${idleMs / 1e3} s with no calls; open a new one with ${reopenWith(entry)}`;
-    void this.retire(entry, reason2).catch((error) => console.error("An idle browser was not closed:", describe3(error)));
+    void this.retire(entry, reason2).catch((error2) => console.error("An idle browser was not closed:", describe3(error2)));
   }
   watchUnheld(entry) {
     if (entry.closed || entry.retiring !== void 0 || entry.profile === RELAY_PROFILE || this.disposed) return;
@@ -15524,8 +15598,8 @@ var BrowserRuntime = class {
     const reason2 = `it was a ${victim.code === void 0 ? "throwaway" : "code"} browser, closed to make room for another chat's (at most ${MAX_BROWSERS} are open at once); open a new one with ${reopenWith(victim)}`;
     try {
       await this.retire(victim, reason2);
-    } catch (error) {
-      console.error("A throwaway browser was not closed to make room:", describe3(error));
+    } catch (error2) {
+      console.error("A throwaway browser was not closed to make room:", describe3(error2));
       fail("too_many_browsers", this.refusal(asker, "the one chosen to make room is still shutting down and no other was closed"));
     }
   }
@@ -15587,8 +15661,8 @@ var BrowserRuntime = class {
     for (const listener of [...this.endListeners]) {
       try {
         listener(entry.browserId, why, reason2);
-      } catch (error) {
-        console.error("A browser-end listener failed:", describe3(error));
+      } catch (error2) {
+        console.error("A browser-end listener failed:", describe3(error2));
       }
     }
   }
@@ -15612,6 +15686,7 @@ var BrowserRuntime = class {
   codeSeam() {
     return this.seam ??= {
       open: async (options, opener, code, attach) => await this.open(options, opener, code, attach),
+      admitLaunch: (what) => this.assertMachineHoldAdmits(what),
       resize: async (browserId, session, viewport, scale) => await this.resize(browserId, viewport, scale, session),
       close: async (browserId, session) => await this.close(browserId, void 0, void 0, session),
       require: (browserId) => this.require(browserId),
@@ -15680,13 +15755,13 @@ var BrowserRuntime = class {
       if (touching) touching.touchedWhilePending = true;
       try {
         await seat.page.input(admitted);
-      } catch (error) {
-        if (error instanceof ActionNotDispatched) {
+      } catch (error2) {
+        if (error2 instanceof ActionNotDispatched) {
           if (touching) touching.touchedWhilePending = touchedBefore;
         } else {
           seat.revision += 1;
         }
-        throw error;
+        throw error2;
       }
     };
     const next = entry.inputQueue.then(run, run);
@@ -15843,7 +15918,7 @@ var BrowserRuntime = class {
     for (const entry of [...this.byId.values()]) {
       if (entry.worker && entry.taskSession === sessionId) await this.stopTask(entry);
       if (releaseSessionHolds(entry, sessionId) && entry.openers.size === 0) this.watchUnheld(entry);
-      await this.serialize(entry, () => this.leaveSeat(entry, sessionId)).catch((error) => console.error("A session's tabs were not closed:", describe3(error)));
+      await this.serialize(entry, () => this.leaveSeat(entry, sessionId)).catch((error2) => console.error("A session's tabs were not closed:", describe3(error2)));
     }
   }
   continueProfileSession(previous, successor) {
@@ -16062,7 +16137,7 @@ var BrowserRuntime = class {
       for (const profile2 of Object.keys(this.store.allConnections())) this.observedProfiles.add(profile2);
       try {
         this.profileWatcher = watch2(this.store.profilesRoot, { persistent: false }, () => {
-          const gone = [...this.observedProfiles].filter((profile2) => !existsSync7(this.store.profileDir(profile2)));
+          const gone = [...this.observedProfiles].filter((profile2) => !existsSync8(this.store.profileDir(profile2)));
           if (gone.length === 0) return;
           for (const profile2 of gone) {
             this.observedProfiles.delete(profile2);
@@ -16074,8 +16149,8 @@ var BrowserRuntime = class {
           this.profileWatcher?.close();
           this.profileWatcher = void 0;
         });
-      } catch (error) {
-        console.error("Browser profile watch failed; a deleted profile is reported at the next observation:", describe3(error));
+      } catch (error2) {
+        console.error("Browser profile watch failed; a deleted profile is reported at the next observation:", describe3(error2));
       }
     }
     return () => {
@@ -16095,8 +16170,8 @@ var BrowserRuntime = class {
     if (profile2 === RELAY_PROFILE || host === null) return;
     try {
       this.store.recordConnection(profile2, host, { signedIn: signedIn5, observedAt: Date.now(), ...signedIn5 === true && account2 !== void 0 ? { account: account2 } : {} });
-    } catch (error) {
-      console.error("Browser sign-in observation was not saved:", describe3(error));
+    } catch (error2) {
+      console.error("Browser sign-in observation was not saved:", describe3(error2));
       return;
     }
     this.signedInCache.delete(profile2);
@@ -16107,8 +16182,8 @@ var BrowserRuntime = class {
     for (const listener of this.connectionListeners) {
       try {
         listener();
-      } catch (error) {
-        console.error("Browser connection listener failed:", describe3(error));
+      } catch (error2) {
+        console.error("Browser connection listener failed:", describe3(error2));
       }
     }
   }
@@ -16161,8 +16236,8 @@ var BrowserRuntime = class {
       const notice = `This profile was last opened in ${APP_NAMES[before] ?? before}; this browser is ${APP_NAMES[app] ?? app}. A different browser often cannot read the logins the first one saved, so you may be signed out.`;
       console.error(`[browser] profile "${profile2}": ${notice}`);
       return notice;
-    } catch (error) {
-      console.error("Browser profile metadata was not saved:", describe3(error));
+    } catch (error2) {
+      console.error("Browser profile metadata was not saved:", describe3(error2));
       return void 0;
     }
   }
@@ -16170,8 +16245,8 @@ var BrowserRuntime = class {
     if (entry.profile === null || entry.profile === RELAY_PROFILE) return;
     try {
       this.store.saveMeta(entry.profile, { lastUsed: Date.now() });
-    } catch (error) {
-      console.error("Browser profile metadata was not saved:", describe3(error));
+    } catch (error2) {
+      console.error("Browser profile metadata was not saved:", describe3(error2));
     }
   }
   // -----------------------------------------------------------------------
@@ -16352,9 +16427,9 @@ ${host}`;
   async applyTab(seat, tab, guard) {
     switch (tab.op) {
       case "new":
-        await seat.page.openTab(tab.url, void 0, guard).catch((error) => {
-          if (error instanceof ActionNotDispatched) throw error;
-          return fail("tab_failed", `opening a new tab${tab.url ? ` at ${tab.url}` : ""} failed: ${describe3(error)}`);
+        await seat.page.openTab(tab.url, void 0, guard).catch((error2) => {
+          if (error2 instanceof ActionNotDispatched) throw error2;
+          return fail("tab_failed", `opening a new tab${tab.url ? ` at ${tab.url}` : ""} failed: ${describe3(error2)}`);
         });
         break;
       case "activate":
@@ -16375,8 +16450,8 @@ ${host}`;
       try {
         if (!BROWSER_WIDE_STEPS[action.kind]) await this.ensureTab(seat, action.kind === "navigate", guard);
         done = await this.dispatch(entry, seat, action, caller, guard);
-      } catch (error) {
-        done = { status: "failed", error: describe3(error) };
+      } catch (error2) {
+        done = { status: "failed", error: describe3(error2) };
       }
       const result2 = await this.actionResult(entry, seat, done);
       return action.kind === "navigate" && action.url !== void 0 && result2.status === "completed" ? { ...result2, state: this.judgeLanding(entry, seat, action.url, result2.state) } : result2;
@@ -16399,8 +16474,8 @@ ${host}`;
         await this.ensureTab(seat, false, guard);
         const outcome = await seat.page.upload(admitted, guard);
         done = { status: "completed", ...outcome.dialogs ? { dialogs: outcome.dialogs } : {} };
-      } catch (error) {
-        done = notCompleted(seat, error);
+      } catch (error2) {
+        done = notCompleted(seat, error2);
       }
       return await this.actionResult(entry, seat, done);
     }, { guard });
@@ -16478,8 +16553,8 @@ ${host}`;
     if (!BROWSER_WIDE_STEPS[step.kind]) {
       try {
         await this.ensureTab(seat, step.kind === "navigate", guard);
-      } catch (error) {
-        return { status: "failed", error: describe3(error) };
+      } catch (error2) {
+        return { status: "failed", error: describe3(error2) };
       }
     }
     switch (step.kind) {
@@ -16547,9 +16622,9 @@ ${host}`;
     try {
       outcome = await seat.page.perform(action, password, guard);
       if (touching) touching.touchedWhilePending = true;
-    } catch (error) {
-      if (touching && !(error instanceof ActionNotDispatched)) touching.touchedWhilePending = true;
-      return notCompleted(seat, error);
+    } catch (error2) {
+      if (touching && !(error2 instanceof ActionNotDispatched)) touching.touchedWhilePending = true;
+      return notCompleted(seat, error2);
     }
     return {
       status: "completed",
@@ -16564,8 +16639,8 @@ ${host}`;
   async tabStep(seat, step, guard) {
     try {
       await this.applyTab(seat, step, guard);
-    } catch (error) {
-      return { status: error instanceof ActionNotDispatched ? "failed" : "unknown", error: describe3(error) };
+    } catch (error2) {
+      return { status: error2 instanceof ActionNotDispatched ? "failed" : "unknown", error: describe3(error2) };
     }
     return { status: "completed" };
   }
@@ -16573,9 +16648,9 @@ ${host}`;
     let outcome;
     try {
       outcome = await seat.page.evaluate(step.expression, limit);
-    } catch (error) {
+    } catch (error2) {
       seat.revision += 1;
-      return { status: "unknown", error: `The script was sent to the page, then failed; it may or may not have taken effect. (${describe3(error)})` };
+      return { status: "unknown", error: `The script was sent to the page, then failed; it may or may not have taken effect. (${describe3(error2)})` };
     }
     if (!outcome.ok) return { status: outcome.ran ? "unknown" : "failed", error: outcome.error };
     return { status: "completed", ...outcome.value === void 0 ? {} : { value: outcome.value }, ...outcome.truncated ? { truncated: true } : {} };
@@ -16680,9 +16755,9 @@ ${host}`;
               if (onStep) onStep(this.redact(entry, record), this.redact(entry, cloneTask(run)));
             }
           );
-        } catch (error) {
+        } catch (error2) {
           releaseClaim();
-          throw error;
+          throw error2;
         }
         entry.taskSession = caller === "model" ? session : void 0;
         entry.taskEndpoint = endpoint;
@@ -16706,9 +16781,9 @@ ${host}`;
         entry.worker = { process: worker, finished };
         this.wake(entry.browserId);
         return { run, finished };
-      } catch (error) {
+      } catch (error2) {
         endpoint?.close();
-        throw error;
+        throw error2;
       } finally {
         entry.starting = null;
       }
@@ -17004,8 +17079,8 @@ ${host}`;
     if (wall.site !== askedSite) return state;
     try {
       this.store.recordGatedPath(askedSite, asked.pathname);
-    } catch (error) {
-      console.error("Browser sign-in wall was not saved:", describe3(error));
+    } catch (error2) {
+      console.error("Browser sign-in wall was not saved:", describe3(error2));
     }
     if (saved !== null) this.noteSignIn(saved, askedSite, false);
     const signedInProfiles = Object.entries(this.store.allConnections()).filter(([profile2, sites]) => profile2 !== saved && sites[askedSite]?.signedIn === true).map(([profile2]) => profile2);
@@ -17093,6 +17168,9 @@ function normalizeEngine(engine) {
   const selected = engine ?? "chromium";
   if (BROWSER_ENGINES.includes(selected)) return selected;
   fail("bad_engine", `Unsupported engine ${JSON.stringify(engine)}`);
+}
+function ownsProcess(engine, attach) {
+  return engine !== "chrome-relay" || attach?.terminate !== void 0;
 }
 function normalizeViewport(viewport) {
   if (!viewport) return DEFAULT_VIEWPORT2;
@@ -17218,10 +17296,10 @@ function normalizeAction(action) {
       fail("bad_action", `unsupported action kind ${JSON.stringify(action.kind)}`);
   }
 }
-function notCompleted(seat, error) {
-  if (error instanceof ActionNotDispatched) return { status: "failed", error: describe3(error) };
+function notCompleted(seat, error2) {
+  if (error2 instanceof ActionNotDispatched) return { status: "failed", error: describe3(error2) };
   seat.revision += 1;
-  return { status: "unknown", error: `The action was sent to the page, then failed; it may or may not have taken effect. Check the page before retrying. (${describe3(error)})` };
+  return { status: "unknown", error: `The action was sent to the page, then failed; it may or may not have taken effect. Check the page before retrying. (${describe3(error2)})` };
 }
 function requireOrigin(value, name) {
   let origin;
@@ -17469,9 +17547,9 @@ var Room = class {
   /** The state the Views were last told: as JSON to see a change, as the message to tell it again. */
   #last;
   #lastPicture;
-  #ended(error) {
-    if (isGone(error)) this.onClosed(this);
-    else if (isSeatGone(error)) this.onSeatGone(this);
+  #ended(error2) {
+    if (isGone(error2)) this.onClosed(this);
+    else if (isSeatGone(error2)) this.onSeatGone(this);
     else return false;
     return true;
   }
@@ -17479,8 +17557,8 @@ var Room = class {
     this.clients.add(client);
     try {
       this.#leases.set(client, this.source.viewing(this.browserId, this.session));
-    } catch (error) {
-      if (!this.#ended(error)) throw error;
+    } catch (error2) {
+      if (!this.#ended(error2)) throw error2;
       return;
     }
     this.#timer ??= setInterval(() => {
@@ -17519,8 +17597,8 @@ var Room = class {
     if (this.#stopWatching !== void 0) return;
     try {
       this.#stopWatching = this.source.watchFrames(this.browserId, this.session, (frame) => this.#picture(frame));
-    } catch (error) {
-      this.#ended(error);
+    } catch (error2) {
+      this.#ended(error2);
     }
   }
   #unwatch() {
@@ -17544,8 +17622,8 @@ var Room = class {
       const message = encode2(KIND_STATE, state);
       this.#last = { json, message };
       for (const client of this.clients) client.offerState(message);
-    } catch (error) {
-      this.#ended(error);
+    } catch (error2) {
+      this.#ended(error2);
     } finally {
       this.#sampling = false;
     }
@@ -17608,11 +17686,11 @@ var CardClient = class {
     this.leave();
   }
 };
-function isGone(error) {
-  return error instanceof BrowserRuntimeError && GONE_CODES.has(error.code);
+function isGone(error2) {
+  return error2 instanceof BrowserRuntimeError && GONE_CODES.has(error2.code);
 }
-function isSeatGone(error) {
-  return error instanceof BrowserRuntimeError && error.code === "no_seat";
+function isSeatGone(error2) {
+  return error2 instanceof BrowserRuntimeError && error2.code === "no_seat";
 }
 function notFound(response, cors) {
   response.writeHead(404, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", connection: "close", ...cors ? CORS : {} });
@@ -17795,16 +17873,16 @@ var LiveChannel = class {
         stop = this.#source.watchFrames(grant.browserId, grant.session, (frame) => {
           for (const client2 of clients) client2.offer(frame.jpeg);
         }, { maxWidth: grant.width });
-      } catch (error) {
+      } catch (error2) {
         release?.();
-        if (isGone(error)) this.#revokeBrowser(grant.browserId);
-        else if (isSeatGone(error)) this.revokeSession(grant.browserId, grant.session);
+        if (isGone(error2)) this.#revokeBrowser(grant.browserId);
+        else if (isSeatGone(error2)) this.revokeSession(grant.browserId, grant.session);
         return notFound(response, true);
       }
       const check = setInterval(() => {
-        void this.#source.liveState(grant.browserId, grant.session).catch((error) => {
-          if (isGone(error)) this.#revokeBrowser(grant.browserId);
-          else if (isSeatGone(error)) this.revokeSession(grant.browserId, grant.session);
+        void this.#source.liveState(grant.browserId, grant.session).catch((error2) => {
+          if (isGone(error2)) this.#revokeBrowser(grant.browserId);
+          else if (isSeatGone(error2)) this.revokeSession(grant.browserId, grant.session);
         });
       }, this.#stateIntervalMs);
       room = { browserId: grant.browserId, session: grant.session, clients, stop, release, check };
@@ -17865,11 +17943,11 @@ var LiveChannel = class {
     try {
       await this.#source.input(grant.browserId, grant.session, events);
       reply(response, 200, { ok: true });
-    } catch (error) {
-      const code = error instanceof BrowserRuntimeError ? error.code : "input_failed";
-      if (isGone(error)) this.#revokeBrowser(grant.browserId);
-      else if (isSeatGone(error)) this.revokeSession(grant.browserId, grant.session);
-      reply(response, STATUS_BY_CODE[code] ?? 500, { ok: false, code, error: error instanceof Error ? error.message : String(error) });
+    } catch (error2) {
+      const code = error2 instanceof BrowserRuntimeError ? error2.code : "input_failed";
+      if (isGone(error2)) this.#revokeBrowser(grant.browserId);
+      else if (isSeatGone(error2)) this.revokeSession(grant.browserId, grant.session);
+      reply(response, STATUS_BY_CODE[code] ?? 500, { ok: false, code, error: error2 instanceof Error ? error2.message : String(error2) });
     }
   }
 };
@@ -17952,23 +18030,23 @@ var contextRefSchema = z3.object({
   token: z3.string().regex(/^[a-f0-9]{64}$/)
 }).strict();
 var PREVIEW_META_KEY = "ai.insodimension/preview";
-function failure(error) {
-  return { isError: true, content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }] };
+function failure(error2) {
+  return { isError: true, content: [{ type: "text", text: error2 instanceof Error ? error2.message : String(error2) }] };
 }
 async function result(run) {
   try {
     const value = await run();
     return { content: [{ type: "text", text: JSON.stringify(value, (key, item) => key === "data" ? "[image available in structuredContent]" : item) }], structuredContent: value };
-  } catch (error) {
-    return failure(error);
+  } catch (error2) {
+    return failure(error2);
   }
 }
 async function respond(extra, run) {
   try {
     const { text: text2, structured, isError } = await run();
     return { ...isError ? { isError } : {}, content: [{ type: "text", text: text2 }], ...callerOf(extra) === "app" ? { structuredContent: structured } : {} };
-  } catch (error) {
-    return failure(error);
+  } catch (error2) {
+    return failure(error2);
   }
 }
 function previewMeta(runtime, browserId, session) {
@@ -18078,9 +18156,9 @@ async function createBrowserServer(options = {}) {
   if (codeHost === void 0 && runtime instanceof BrowserRuntime) {
     try {
       codeHost = ownHost = createRuntimeCodeHost(runtime);
-    } catch (error) {
+    } catch (error2) {
       codeHostOff = true;
-      console.error(`browser_run is off: ${error instanceof Error ? error.message : String(error)}. The other browser tools and the View are not affected; correct the setting and restart the browser to turn it on.`);
+      console.error(`browser_run is off: ${error2 instanceof Error ? error2.message : String(error2)}. The other browser tools and the View are not affected; correct the setting and restart the browser to turn it on.`);
     }
   }
   const requestedTools = resolveModelTools(options.modelTools ?? process.env[MODEL_TOOLS_ENV], codeHost !== void 0 || codeHostOff);
@@ -18088,7 +18166,7 @@ async function createBrowserServer(options = {}) {
   const stepMeta = stepToolMeta(modelTools);
   const live = new LiveChannel(runtime);
   const viewDir = options.viewDir ?? fileURLToPath6(new URL("./dist/", import.meta.url));
-  const html = await readFile3(join16(viewDir, "index.html"), "utf8");
+  const html = await readFile3(join17(viewDir, "index.html"), "utf8");
   const presets = options.presets ?? await loadPresets();
   const metadata = { ui: { prefersBorder: false, csp: VIEW_CSP } };
   registerAppResource(server2, "Browser", BROWSER_VIEW_URI, { _meta: metadata }, async () => ({
@@ -18099,7 +18177,7 @@ async function createBrowserServer(options = {}) {
     const extension = extname3(entry.name);
     const mimeType = MIME[extension];
     if (!mimeType) throw new Error(`Unsupported browser View asset: ${entry.name}`);
-    const path6 = join16(entry.parentPath, entry.name);
+    const path6 = join17(entry.parentPath, entry.name);
     const relative2 = path6.slice(viewDir.replace(/[\\/]$/, "").length + 1).replaceAll("\\", "/");
     const uri = `ui://browser/${relative2}`;
     server2.registerResource(relative2, uri, { mimeType }, async () => ({ contents: [{ uri, mimeType, blob: (await readFile3(path6)).toString("base64") }] }));
@@ -18248,8 +18326,8 @@ async function createBrowserServer(options = {}) {
       await access(extra, browserId);
       assertAccess(extra, browserId);
       return { content: [{ type: "image", mimeType: shot.mimeType, data: shot.data }, { type: "text", text: JSON.stringify({ url: shot.url, width: shot.width, height: shot.height, scale: shot.scale }) }] };
-    } catch (error) {
-      return failure(error);
+    } catch (error2) {
+      return failure(error2);
     }
   });
   server2.registerTool("browser_act", {
@@ -18291,7 +18369,7 @@ async function createBrowserServer(options = {}) {
     registerCodeTool(server2, {
       host: codeHost,
       sessionOf,
-      artifactsDir: () => options.codeArtifactsDir ?? join16(process.env.DIMENSION_BROWSER_ROOT || defaultRootDir(), "artifacts"),
+      artifactsDir: () => options.codeArtifactsDir ?? join17(process.env.DIMENSION_BROWSER_ROOT || defaultRootDir(), "artifacts"),
       preview: async (session, browserId, running) => (running ? previewMeta(runtime, browserId, session) : await previewResult(runtime, browserId, session))?.[PREVIEW_META_KEY] ?? { v: 1, source: { kind: "browser", browserId }, at: Date.now() },
       meta: { [APPROVAL_META_KEY]: "exec", [APPROVAL_SUMMARY_META_KEY]: "Let your agent browse the web for you", [SPACES_META_KEY]: BROWSER_RUN_SPACES }
     });
@@ -18456,8 +18534,8 @@ async function createBrowserServer(options = {}) {
       const grant = await live.mintCard(browserId, sessionOf(extra), width);
       const value = "code" in grant ? { ok: false, code: grant.code } : { ok: true, url: `${grant.origin}/p/${grant.token}` };
       return { content: [], structuredContent: value };
-    } catch (error) {
-      const code = error instanceof BrowserRuntimeError && (error.code === "unknown_browser" || error.code === "browser_closed") ? "source_closed" : "busy";
+    } catch (error2) {
+      const code = error2 instanceof BrowserRuntimeError && (error2.code === "unknown_browser" || error2.code === "browser_closed") ? "source_closed" : "busy";
       return { content: [], structuredContent: { ok: false, code } };
     }
   });
@@ -18552,7 +18630,7 @@ async function createBrowserServer(options = {}) {
       if (!server2.isConnected()) return;
       const params = { report: buildConnectionReport(await runtime.connections(), await runtime.profileMeta()) };
       await server2.server.notification({ method: PACK_CONNECTION_REPORT_METHOD, params });
-    }).catch((error) => console.error("Browser connection report was not sent:", error instanceof Error ? error.message : error));
+    }).catch((error2) => console.error("Browser connection report was not sent:", error2 instanceof Error ? error2.message : error2));
   };
   const stopReporting = runtime.onConnectionsChanged(sendReport);
   const previousOnInitialized = server2.server.oninitialized;
@@ -18565,7 +18643,7 @@ async function createBrowserServer(options = {}) {
   let disposal;
   const disposeBackends = async () => {
     const [code, browsers] = await Promise.allSettled([codeHost?.dispose(), runtime.dispose()]);
-    const relays = await stopOwnedRelays().then(() => void 0, (error) => error);
+    const relays = await stopOwnedRelays().then(() => void 0, (error2) => error2);
     if (browsers.status === "rejected") throw browsers.reason;
     if (code.status === "rejected") throw code.reason;
     if (relays !== void 0) throw relays;
@@ -18581,7 +18659,7 @@ async function createBrowserServer(options = {}) {
   server2.server.onclose = () => {
     previousOnClose?.();
     stopReporting();
-    void (disposal ??= disposeBackends().finally(() => live.close())).catch((error) => console.error("Browser cleanup failed:", error));
+    void (disposal ??= disposeBackends().finally(() => live.close())).catch((error2) => console.error("Browser cleanup failed:", error2));
   };
   return Object.assign(server2, {
     killBrowsers: async (limitMs) => {
@@ -18610,9 +18688,9 @@ function createShutdown(deps, timing = SHUTDOWN_TIMING) {
     const reap = () => reaping ??= deps.reapChildren().catch(() => void 0);
     if (deps.childrenAtRisk()) void reap();
     let failed2 = false;
-    const stopped = deps.stop().then(() => "stopped", (error) => {
+    const stopped = deps.stop().then(() => "stopped", (error2) => {
       failed2 = true;
-      console.error(error);
+      console.error(error2);
       return "stopped";
     });
     const late = Promise.withResolvers();

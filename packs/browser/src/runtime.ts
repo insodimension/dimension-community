@@ -306,6 +306,7 @@ interface Entry {
 	/** null: a throwaway browser (no saved profile). */
 	profile: string | null;
 	engine: BrowserEngine;
+	ownsProcess: boolean;
 	viewport: Viewport;
 	driver: EngineDriver;
 	seats: Map<string, Seat>;
@@ -588,7 +589,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			if (await this.leaveForRoom(options.leaving, opener)) continue;
 			await this.makeRoom(opener.session);
 		}
-		if (engine !== "chrome-relay" && this.options.headless !== false) this.assertMachineHoldAdmits("browser");
+		if (ownsProcess(engine, attach)) this.assertMachineHoldAdmits("browser");
 		assertEngineAvailable(engine);
 
 		// A throwaway browser has no name to guard; its slot only counts against the bound. `:` is not a slug character.
@@ -679,7 +680,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			if (this.issuedIds.size > MAX_ISSUED_IDS) this.issuedIds.delete(this.issuedIds.values().next().value as string);
 			entry = {
 				browserId,
-				profile, engine, viewport: initial.viewport, driver, seats: new Map(), continued: new Map(), watching: new Map(), wheelSeat: undefined,
+				profile, engine, ownsProcess: ownsProcess(engine, attach), viewport: initial.viewport, driver, seats: new Map(), continued: new Map(), watching: new Map(), wheelSeat: undefined,
 				release, frames: [], queue: Promise.resolve(), inputQueue: Promise.resolve(), closed: false,
 				task: null, worker: null, publish: null, secrets: new Set(), annotations,
 				openers, takenOver: false, starting: null, agentAt: null, look: profile === null || profile === RELAY_PROFILE ? null : resolveProfileMeta(profile, this.store.meta(profile)),
@@ -945,11 +946,13 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	}
 
 	async applyMachineHold(): Promise<void> {
+		await Promise.allSettled(this.opening.values());
 		const hold = this.machineHold?.current();
 		if (hold?.level !== "stop" || this.disposed) return;
 		const parking: Promise<void>[] = [];
 		for (const entry of this.byId.values()) {
-			if (entry.closed || entry.engine === "chrome-relay" || this.options.headless === false) continue;
+			if (entry.closed || !entry.ownsProcess) continue;
+			if (entry.code?.kind?.kind === "spawned") entry.code.kill = true;
 			parking.push(this.retire(entry, `the machine hold parked it: ${describeMachineHold(hold)}; open it again with ${reopenWith(entry)} once the hold ends`));
 		}
 		parking.push(this.closeReader());
@@ -1162,6 +1165,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	codeSeam(): CodeSeam {
 		return (this.seam ??= {
 			open: async (options, opener, code, attach) => await this.open(options, opener, code, attach),
+			admitLaunch: (what) => this.assertMachineHoldAdmits(what),
 			resize: async (browserId, session, viewport, scale) => await this.resize(browserId, viewport, scale, session),
 			close: async (browserId, session) => await this.close(browserId, undefined, undefined, session),
 			require: (browserId) => this.require(browserId),
@@ -2774,6 +2778,10 @@ function normalizeEngine(engine: BrowserEngine | undefined): BrowserEngine {
 	const selected = engine ?? "chromium";
 	if (BROWSER_ENGINES.includes(selected)) return selected;
 	fail("bad_engine", `Unsupported engine ${JSON.stringify(engine)}`);
+}
+
+function ownsProcess(engine: BrowserEngine, attach: AttachTarget | undefined): boolean {
+	return engine !== "chrome-relay" || attach?.terminate !== undefined;
 }
 
 function normalizeViewport(viewport: Viewport | undefined): Viewport {

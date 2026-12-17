@@ -49,6 +49,7 @@ export interface CodeSeamEntry {
 export interface CodeSeam {
   /** `attach`: a browser somebody else owns to attach to instead of launching one (a cell's connected, spawned or relay browser; the engine is `chrome-relay`). */
   open(options: BrowserOpenOptions, opener: BrowserOpener, code: CodeLifetime, attach?: AttachTarget): Promise<BrowserState>;
+  admitLaunch(what: string): void;
   resize(browserId: string, session: string, viewport: Viewport, scale: number): Promise<BrowserState>;
   /** Lets go of this hold; the browser is closed only when no chat has work on it (`by` names the hold stepping away). Answers whether it closed. */
   close(browserId: string, by?: BrowserOpener): Promise<boolean>;
@@ -245,7 +246,7 @@ export class RuntimeCodeBrowsers implements CodeBrowserPort {
       if (req.persist !== undefined && entry.code !== undefined) entry.code.persist = req.persist || this.#never;
       return { browserId: entry.browserId, created: false, wsEndpoint: entry.driver.cdpEndpoint(), ...(entry.code?.label === undefined ? {} : { label: entry.code.label }) };
     }
-    const established = await this.#establish(kind, { signal });
+    const established = await this.#establish(kind, { signal, admitSpawn: () => this.#seam.admitLaunch("application") });
     if (!("attach" in established)) throw new ToolError(`a ${kind.kind} browser did not resolve to a browser to attach to`);
     const attach: AttachTarget = established.attach;
     // From here on this open owns whatever it started (`attach.terminate` exists only then): any way out but success ends it, or it would run on with no entry, no idle clock and nobody to retry.
