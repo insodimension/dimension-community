@@ -16,6 +16,7 @@ import { extractReadableFromHtml, type ReadableFormat } from "../extract/readabl
 import { sleep, untilAborted } from "./abortable";
 import { pickInCombobox, SELECT_TARGET_SCRIPT } from "./combobox";
 import { type ActionableHandle, fillViaHandle, toActionableHandle } from "./handles";
+import { clickLikeAPerson } from "./click-target";
 import { collectObservation, type Observation } from "./observe";
 import { createPasswordGuard } from "./password-guard";
 import type { RunOutput } from "./run-output";
@@ -508,7 +509,7 @@ export function createTabApi(c: TabApiContext, output: RunOutput, screenshots: P
           if (parseAriaRefSelector(selector) !== null) {
             const handle = await resolveAriaRef(selector);
             try {
-              await untilAborted(sig, () => handle.click());
+              await untilAborted(sig, () => clickLikeAPerson(handle, `tab.click(${JSON.stringify(selector)})`, () => handle.click()));
             } finally {
               await handle.dispose().catch(() => undefined);
             }
@@ -516,7 +517,18 @@ export function createTabApi(c: TabApiContext, output: RunOutput, screenshots: P
           }
           const resolved = normalizeSelector(selector);
           if (resolved.startsWith("text/")) await clickQueryHandlerText(page, resolved, textClickLoopMs(actionOpMs), sig);
-          else await untilAborted(sig, () => page.locator(resolved).setTimeout(actionOpMs).click({ signal: sig }));
+          else {
+            const locatorClick = () => page.locator(resolved).setTimeout(actionOpMs).click({ signal: sig });
+            const present = (await untilAborted(sig, () => page.$(resolved))) as ElementHandle | null;
+            if (!present) await untilAborted(sig, locatorClick);
+            else {
+              try {
+                await untilAborted(sig, () => clickLikeAPerson(present, `tab.click(${JSON.stringify(selector)})`, locatorClick));
+              } finally {
+                await present.dispose().catch(() => undefined);
+              }
+            }
+          }
         },
         { selector, zeroMatchAfterMs: ZERO_MATCH_FAIL_FAST_MS },
       ),

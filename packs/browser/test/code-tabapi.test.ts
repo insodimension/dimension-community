@@ -653,6 +653,49 @@ describeWithChrome("the tab realm drives a page it adopted", () => {
     }, 30_000);
   });
 
+  describe("a checkbox or radio the page hides is clicked the way a person would", () => {
+    const changes = (): Promise<unknown> => value("await tab.evaluate(() => window.changes)");
+    const noLabel = "has no box to click (zero size, 0x0 px) and no visible <label>";
+    const idOf = (seen: Observed, role: string, name: string): number => seen.elements.find(e => e.role === role && e.name === name)!.id;
+
+    test("an id clicks a radio drawn at 0x0 inside its label by clicking the label", async () => {
+      await goto("/custom-controls");
+      const radio = idOf(await observe(), "radio", "No thanks");
+      await run(`await (await tab.id(${radio})).click()`);
+      expect(await changes()).toEqual(["plan-no=true"]);
+    }, 20_000);
+
+    test("a selector clicks a display:none checkbox through its label for=, without waiting out the action ceiling", async () => {
+      await goto("/custom-controls");
+      const started = Date.now();
+      await run('await tab.click("#agree")');
+      expect(Date.now() - started).toBeLessThan(4_000);
+      expect(await changes()).toEqual(["agree=true"]);
+    }, 20_000);
+
+    test("a hidden checkbox with no visible label fails at once, by id and by selector, naming why, and nothing toggles", async () => {
+      await goto("/custom-controls");
+      const orphan = idOf(await observe(), "checkbox", "");
+      for (const click of [`await (await tab.id(${orphan})).click()`, 'await tab.click("#orphan")']) {
+        const started = Date.now();
+        const error = await failure(click);
+        expect(error.message).toContain(noLabel);
+        expect(Date.now() - started).toBeLessThan(4_000);
+      }
+      expect(await changes()).toEqual([]);
+      expect(await value("await tab.evaluate(() => document.getElementById('orphan').checked)")).toBe(false);
+    }, 20_000);
+
+    test("an ordinary visible checkbox toggles once, by id and by selector", async () => {
+      await goto("/custom-controls");
+      const plain = idOf(await observe(), "checkbox", "Plain");
+      await run(`await (await tab.id(${plain})).click()`);
+      expect(await changes()).toEqual(["plain=true"]);
+      await run('await tab.click("#plain")');
+      expect(await changes()).toEqual(["plain=true", "plain=false"]);
+    }, 20_000);
+  });
+
   describe("waits (D19) and evaluate (D20)", () => {
     test("each wait gives the type it documents", async () => {
       await goto("/form");
