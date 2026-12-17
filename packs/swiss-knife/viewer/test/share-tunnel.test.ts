@@ -23,6 +23,7 @@ let content: Uint8Array;
 
 function boot(): ShareRuntime {
 	return startShareRuntime({
+		background: world.background,
 		library: world.library,
 		fence: world.fence,
 		home: world.home,
@@ -32,7 +33,7 @@ function boot(): ShareRuntime {
 }
 
 async function shareFromThisComputer() {
-	const created = await runtime.service.create({ artifactId: item.id, host: "p2p", audience: link, allowComments: true });
+	const created = await runtime.service.create(world.ref, { artifactId: item.id, host: "p2p", audience: link, allowComments: true });
 	const parsed = parseShareLink(created.link);
 	if (parsed === undefined) throw new Error("the link did not parse");
 	return { created, parsed };
@@ -99,15 +100,15 @@ describe("a link from this computer through the relay", () => {
 	test("revoking answers 410 over the tunnel at once and tells the relay; the tunnel closes when no live share is left", async () => {
 		const { created, parsed } = await shareFromThisComputer();
 		const other = await world.addFile("second.bin", randomFile(2048));
-		const second = await runtime.service.create({ artifactId: other.id, host: "p2p", audience: link, allowComments: false });
-		await runtime.service.revoke(created.id);
+		const second = await runtime.service.create(world.ref, { artifactId: other.id, host: "p2p", audience: link, allowComments: false });
+		await runtime.service.revoke(world.ref, created.id);
 		const gone = relay.request(`/api/v1/shares/${parsed.id}/v/1/chunks/0`);
 		await gone.finished;
 		expect(gone.status).toBe(410);
 		expect(new TextDecoder().decode(gone.body)).toContain("revoked");
 		expect(relay.deletes).toEqual([`/p/${relay.tunnelId}/api/v1/shares/${created.id}|Bearer ${relay.token}`]);
 		expect(relay.connected).toBe(true);
-		await runtime.service.revoke(second.id);
+		await runtime.service.revoke(world.ref, second.id);
 		await runtime.p2p.reconcile();
 		await until(() => !relay.connected, "the tunnel to close with no live share");
 	});
@@ -116,7 +117,7 @@ describe("a link from this computer through the relay", () => {
 		const { created } = await shareFromThisComputer();
 		relay.rejectWith = "unknown_tunnel";
 		relay.drop();
-		await until(async () => (await world.library.shares.get(created.id))?.revokedAt !== undefined, "the dead link to be marked revoked");
+		await until(async () => (await world.library.shares.get(world.ref, created.id))?.revokedAt !== undefined, "the dead link to be marked revoked");
 		expect(await new P2pStore(world.home).readTunnel()).toBeUndefined();
 	});
 });

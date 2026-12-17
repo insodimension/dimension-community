@@ -65,7 +65,7 @@ async function shareRow(overrides: Partial<ShareRow> = {}): Promise<ShareRow> {
 		createdAt: world.clock.now,
 		...overrides,
 	};
-	await world.library.shares.insert(created);
+	await world.library.shares.insert(world.ref, created);
 	return created;
 }
 
@@ -75,7 +75,7 @@ beforeEach(async () => {
 	recorded = [];
 	script = [];
 	ended = 0;
-	sync = new CommentSync({ library: world.library, fetch: scripted, backoff: BACKOFF, log: () => undefined, onShareEnded: () => ended++ });
+	sync = new CommentSync({ library: world.library, ref: world.background, fetch: scripted, backoff: BACKOFF, log: () => undefined, onShareEnded: () => ended++ });
 	row = await shareRow();
 });
 
@@ -98,10 +98,10 @@ describe("mirroring comments from a host's event stream", () => {
 			() => events({ event: "revoked", data: { share: row.remoteId, reason: "revoked" } }),
 		);
 		sync.reconcile([row]);
-		await until(async () => (await world.library.shares.get(row.id))?.revokedAt !== undefined, "the revocation to be recorded");
-		const comments = (await world.library.comments.forArtifact(row.artifactId));
+		await until(async () => (await world.library.shares.get(world.ref, row.id))?.revokedAt !== undefined, "the revocation to be recorded");
+		const comments = (await world.library.comments.forArtifact(world.ref, row.artifactId));
 		expect(comments).toHaveLength(1);
-		expect(comments[0]).toMatchObject({ id: "c1", author: "Ana", body: "first", anchor: { startMs: 2000 }, version: 1, createdAt: 100, shareId: row.id });
+		expect(comments[0]).toMatchObject({ remoteId: "c1", author: "Ana", body: "first", anchor: { startMs: 2000 }, createdAt: 100, shareId: row.id });
 		expect(comments[0]?.readAt).toBeUndefined();
 		expect(recorded[0]?.url).toBe("https://host.example/api/v1/events");
 		expect(recorded[0]?.headers.get("authorization")).toBeNull();
@@ -120,7 +120,7 @@ describe("mirroring comments from a host's event stream", () => {
 	});
 
 	test("a new connection resumes after the newest comment already stored, even across an app restart", async () => {
-		await world.library.comments.upsert({ id: "c9", shareId: row.id, author: "Ana", body: "old", version: 1, createdAt: 1 });
+		await world.library.comments.upsert(world.ref, { id: "c9", shareId: row.id, author: "Ana", body: "old", createdAt: 1 });
 		sync.reconcile([row]);
 		await until(() => recorded.length === 1, "the stream to open");
 		expect(recorded[0]?.body.shares).toEqual([{ id: row.remoteId, ownerToken: "owner-token", after: "c9" }]);
@@ -133,9 +133,9 @@ describe("mirroring comments from a host's event stream", () => {
 			pages.push(String(input));
 			return Response.json(answers.shift() ?? []);
 		}) as typeof fetch;
-		const catching = new CommentSync({ library: world.library, fetch: paged, backoff: BACKOFF, log: () => undefined });
+		const catching = new CommentSync({ library: world.library, ref: world.background, fetch: paged, backoff: BACKOFF, log: () => undefined });
 		await catching.catchUp([row]);
-		expect((await world.library.comments.forArtifact(row.artifactId)).map(comment => comment.body)).toEqual(["one", "two"]);
+		expect((await world.library.comments.forArtifact(world.ref, row.artifactId)).map(comment => comment.body)).toEqual(["one", "two"]);
 		expect(pages).toEqual([
 			"https://host.example/api/v1/shares/remoteshare0123456789/comments",
 			"https://host.example/api/v1/shares/remoteshare0123456789/comments?after=c1",

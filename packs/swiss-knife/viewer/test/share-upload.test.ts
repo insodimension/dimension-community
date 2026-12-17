@@ -54,6 +54,7 @@ beforeEach(async () => {
 	content = randomFile(SIZE);
 	item = await world.addFile("clip.bin", content);
 	runtime = startShareRuntime({
+		background: world.background,
 		library: world.library,
 		fence: world.fence,
 		home: world.home,
@@ -73,14 +74,14 @@ const link = { kind: "link" } as const;
 describe("uploading a file to a host", () => {
 	test("seals chunk by chunk, keeps at most four in flight, and the link opens the exact file", async () => {
 		await configure({}, false, UPLOAD_CONCURRENCY);
-		const created = await runtime.service.create({ artifactId: item.id, host: "h1", audience: link, allowComments: true });
+		const created = await runtime.service.create(world.ref, { artifactId: item.id, host: "h1", audience: link, allowComments: true });
 		const parsed = parseShareLink(created.link);
 		expect(parsed?.base).toBe(host.baseUrl);
 		expect(host.maxConcurrent).toBe(UPLOAD_CONCURRENCY);
 		const remote = parsed?.id ?? "";
 		expect(host.shares.get(remote)?.versions.get(1)?.committed).toBe(true);
 		expect(Buffer.compare(await openAll(remote, 1, parsed?.key ?? new Uint8Array()), content)).toBe(0);
-		const row = (await world.library.shares.get(created.id));
+		const row = (await world.library.shares.get(world.ref, created.id));
 		expect(row).toMatchObject({ host: "h1", remoteId: remote, ownerToken: `owner-${remote}`, version: 1, allowComments: true });
 		expect(decodeBase64Url(row?.key ?? "")).toEqual(parsed?.key ?? new Uint8Array());
 		expect(runtime.service.progress(item.id)).toMatchObject({ phase: "done", shareId: created.id });
@@ -88,11 +89,11 @@ describe("uploading a file to a host", () => {
 
 	test("after a failure it resumes: nothing already stored is sent again and no second share is made", async () => {
 		host.failures.set(`${FIRST_SHARE}:1:3`, { remaining: 100, status: 503 });
-		await expect(runtime.service.create({ artifactId: item.id, host: "h1", audience: link, allowComments: false })).rejects.toThrow("the server is busy");
+		await expect(runtime.service.create(world.ref, { artifactId: item.id, host: "h1", audience: link, allowComments: false })).rejects.toThrow("the server is busy");
 		expect(runtime.service.progress(item.id).phase).toBe("failed");
-		expect((await world.library.shares.live())).toHaveLength(0);
+		expect((await world.library.shares.live(world.ref))).toHaveLength(0);
 		host.failures.clear();
-		const created = await runtime.service.create({ artifactId: item.id, host: "h1", audience: link, allowComments: false });
+		const created = await runtime.service.create(world.ref, { artifactId: item.id, host: "h1", audience: link, allowComments: false });
 		expect(host.creates).toBe(1);
 		const stored = [...host.chunkStored.entries()].filter(([key]) => key.startsWith(`${FIRST_SHARE}:1:`));
 		expect(stored).toHaveLength(6);
@@ -102,14 +103,14 @@ describe("uploading a file to a host", () => {
 	});
 
 	test("a newer version keeps the key, changes the prefix and carries the new bytes", async () => {
-		const created = await runtime.service.create({ artifactId: item.id, host: "h1", audience: link, allowComments: true });
+		const created = await runtime.service.create(world.ref, { artifactId: item.id, host: "h1", audience: link, allowComments: true });
 		const parsed = parseShareLink(created.link);
 		const key = parsed?.key ?? new Uint8Array();
 		const edited = randomFile(2 * ASP_CHUNK_BYTES + 7);
 		await writeFile(item.path, edited);
-		const updated = await runtime.service.newVersion(created.id);
+		const updated = await runtime.service.newVersion(world.ref, created.id);
 		expect(updated.version).toBe(2);
-		expect((await world.library.shares.get(created.id))?.version).toBe(2);
+		expect((await world.library.shares.get(world.ref, created.id))?.version).toBe(2);
 		expect(Buffer.compare(await openAll(FIRST_SHARE, 2, key), edited)).toBe(0);
 		const stored = host.shares.get(FIRST_SHARE);
 		const cryptoKey = await importContentKey(key);
@@ -120,39 +121,39 @@ describe("uploading a file to a host", () => {
 
 	test("refuses what the host's policy forbids, with its reason, before anything is created", async () => {
 		await configure({ publicLinks: false, signinRequired: true });
-		await expect(runtime.service.create({ artifactId: item.id, host: "h1", audience: link, allowComments: true })).rejects.toThrow("only allows shares that require signing in");
-		await expect(runtime.service.create({ artifactId: item.id, host: "h1", audience: { kind: "signin" }, allowComments: true })).rejects.toThrow("no sign-in set up");
+		await expect(runtime.service.create(world.ref, { artifactId: item.id, host: "h1", audience: link, allowComments: true })).rejects.toThrow("only allows shares that require signing in");
+		await expect(runtime.service.create(world.ref, { artifactId: item.id, host: "h1", audience: { kind: "signin" }, allowComments: true })).rejects.toThrow("no sign-in set up");
 		await configure({ maxBytes: 1000, maxDays: 7 });
-		await expect(runtime.service.create({ artifactId: item.id, host: "h1", audience: link, allowComments: true })).rejects.toThrow("accepts files up to 1000 bytes");
+		await expect(runtime.service.create(world.ref, { artifactId: item.id, host: "h1", audience: link, allowComments: true })).rejects.toThrow("accepts files up to 1000 bytes");
 		await configure({ maxDays: 7 });
-		await expect(runtime.service.create({ artifactId: item.id, host: "h1", audience: link, expiresInDays: 30, allowComments: true })).rejects.toThrow("at most 7 days");
+		await expect(runtime.service.create(world.ref, { artifactId: item.id, host: "h1", audience: link, expiresInDays: 30, allowComments: true })).rejects.toThrow("at most 7 days");
 		expect(host.creates).toBe(0);
 	});
 });
 
 describe("revoking and commenting", () => {
 	test("revoke deletes the remote share; an unreachable host keeps the link live", async () => {
-		const first = await runtime.service.create({ artifactId: item.id, host: "h1", audience: link, allowComments: true });
-		await runtime.service.revoke(first.id);
+		const first = await runtime.service.create(world.ref, { artifactId: item.id, host: "h1", audience: link, allowComments: true });
+		await runtime.service.revoke(world.ref, first.id);
 		expect(host.shares.get(FIRST_SHARE)?.revoked).toBe(true);
-		expect((await world.library.shares.get(first.id))?.revokedAt).toBeDefined();
-		const second = await runtime.service.create({ artifactId: item.id, host: "h1", audience: link, allowComments: true });
+		expect((await world.library.shares.get(world.ref, first.id))?.revokedAt).toBeDefined();
+		const second = await runtime.service.create(world.ref, { artifactId: item.id, host: "h1", audience: link, allowComments: true });
 		host.stop();
-		await expect(runtime.service.revoke(second.id)).rejects.toThrow("could not be revoked");
-		expect((await world.library.shares.get(second.id))?.revokedAt).toBeUndefined();
+		await expect(runtime.service.revoke(world.ref, second.id)).rejects.toThrow("could not be revoked");
+		expect((await world.library.shares.get(world.ref, second.id))?.revokedAt).toBeUndefined();
 	});
 
 	test("a reply is sealed under the comment key, posted, and stored as read", async () => {
-		const created = await runtime.service.create({ artifactId: item.id, host: "h1", audience: link, allowComments: true });
+		const created = await runtime.service.create(world.ref, { artifactId: item.id, host: "h1", audience: link, allowComments: true });
 		const key = parseShareLink(created.link)?.key ?? new Uint8Array();
-		const reply = await runtime.service.reply(created.id, "  looks great  ", { startMs: 1500 });
+		const reply = await runtime.service.reply(world.ref, created.id, "  looks great  ", { startMs: 1500 });
 		expect(reply).toMatchObject({ body: "looks great", anchor: { startMs: 1500 }, shareId: created.id });
 		expect(reply.readAt).toBeDefined();
 		const posted = host.shares.get(FIRST_SHARE)?.comments ?? [];
 		expect(posted).toHaveLength(1);
 		const opened = await openComment(await deriveCommentKey(key), decodeBase64Url(posted[0]?.sealed ?? ""));
-		expect(opened).toMatchObject({ body: "looks great", anchor: { startMs: 1500 }, version: 1 });
-		expect((await runtime.service.comments(item.id)).map(comment => comment.id)).toEqual([reply.id]);
-		await expect(runtime.service.reply(created.id, "", undefined)).rejects.toThrow("empty or longer");
+		expect(opened).toMatchObject({ body: "looks great", anchor: { startMs: 1500 } });
+		expect((await runtime.service.comments(world.ref, item.id)).map(comment => comment.id)).toEqual([reply.id]);
+		await expect(runtime.service.reply(world.ref, created.id, "", undefined)).rejects.toThrow("empty or longer");
 	});
 });

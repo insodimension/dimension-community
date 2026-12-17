@@ -10,7 +10,7 @@ let root: string;
 let outside: string;
 let lent: Record<string, true>;
 
-const index = { isLent: async (path: string) => Object.hasOwn(lent, pathKey(path)) };
+const index = async (path: string) => Object.hasOwn(lent, pathKey(path));
 
 beforeAll(async () => {
 	base = await realpath(await mkdtemp(join(tmpdir(), "fence-index-")));

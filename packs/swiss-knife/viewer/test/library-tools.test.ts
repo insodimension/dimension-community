@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createLibrary } from "../../src/library";
+import { ARTIFACTORY_HOST_CONTEXT_META_KEY } from "@dimension/sdk/artifactory";
+import { type PalaceFixture, palaceFixture } from "../../test/palace-fixture";
 import { removeTree, TINY_PNG } from "../../test/fixtures";
 import { TAB_META_KEY, VIEWER_VIEW_URI } from "../src/contract";
 import { createViewerServer } from "../src/server";
@@ -15,9 +16,10 @@ let base: string;
 let allowed: string;
 let outside: string;
 let client: Client;
+let palace: PalaceFixture;
 
 async function call(name: string, args: Record<string, unknown> = {}) {
-	return client.callTool({ name, arguments: args });
+	return client.callTool({ name, arguments: args, _meta: { [ARTIFACTORY_HOST_CONTEXT_META_KEY]: palace.session() } });
 }
 
 function structured(result: Awaited<ReturnType<typeof call>>): Record<string, unknown> {
@@ -54,7 +56,8 @@ beforeAll(async () => {
 	await writeFile(join(outside, "clip.mp4"), MP4);
 	await writeFile(join(outside, "hero.png"), TINY_PNG);
 	await writeFile(join(outside, ".env"), "TOKEN=SECRET_VALUE_123");
-	const server = await createViewerServer({ viewDir: view, home: base, env: { VIEWER_ROOTS: allowed } });
+	palace = await palaceFixture(join(base, ".inso"));
+	const server = await createViewerServer({ viewDir: view, home: base, env: { VIEWER_ROOTS: allowed }, link: palace.link, packRef: async () => palace.pack });
 	const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
 	client = new Client({ name: "test", version: "0" });
 	await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
@@ -62,6 +65,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
 	await client.close();
+	await palace.close();
 	await removeTree(base);
 });
 
@@ -204,8 +208,7 @@ describe("the revision the open View polls", () => {
 		const other = join(outside, "other.md");
 		await writeFile(note, "# note");
 		await writeFile(other, "# other");
-		const second = await createLibrary({ home: join(base, ".inso") });
-		try {
+		{
 			const start = await revision();
 			expect(await revision()).toBe(start);
 			await call("library_query", {});
@@ -220,10 +223,8 @@ describe("the revision the open View polls", () => {
 			const afterUpdate = await revision();
 			expect(afterUpdate).not.toBe(afterStamp);
 
-			await second.stamp({ path: other, source: "human" });
+			await palace.library.stamp(palace.session("s-other"), { path: other, source: "human" });
 			expect(await revision()).not.toBe(afterUpdate);
-		} finally {
-			second.close();
 		}
 	});
 });

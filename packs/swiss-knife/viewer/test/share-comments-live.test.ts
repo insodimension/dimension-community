@@ -26,7 +26,7 @@ const share = (unread: number, commentCount: number): ShareSummary => ({
 	unread,
 });
 
-const said = (id: string): ShareComment => ({ id, shareId: "s1", author: "Ana", body: `body ${id}`, version: 1, createdAt: 5, shareUrl: "https://relay.example/a/s1" });
+const said = (id: string): ShareComment => ({ id, shareId: "s1", author: "Ana", body: `body ${id}`, createdAt: 5, shareUrl: "https://relay.example/a/s1" });
 
 const tools = {
 	comments: async (): Promise<readonly ShareComment[]> => {
