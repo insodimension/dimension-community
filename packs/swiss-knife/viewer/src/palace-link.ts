@@ -9,11 +9,16 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { LibraryError } from "../../src/library/errors";
 import type { PalaceLink } from "../../src/library/palace-library";
-import type { PackRef, SessionRef } from "../../src/library/types";
+import type { PackRef, PalaceRef, SessionRef } from "../../src/library/types";
 
 const ANSWER = z.object({ ok: z.literal(true), value: z.unknown() });
-const HOST_CONTEXT_REF = z.object({ sessionId: z.string().min(1), token: z.string().min(1) });
-const PACK_REF = z.object({ principal: z.custom<`pack:${string}`>(value => typeof value === "string" && value.startsWith("pack:")), token: z.string().min(1) });
+const BLOB_DIRS = { blobsDir: z.string().min(1).optional(), palaceBlobsDir: z.string().min(1).optional() };
+const HOST_CONTEXT_REF = z.object({ sessionId: z.string().min(1), token: z.string().min(1), ...BLOB_DIRS });
+const PACK_REF = z.object({
+	principal: z.custom<`pack:${string}`>(value => typeof value === "string" && value.startsWith("pack:")),
+	token: z.string().min(1),
+	...BLOB_DIRS,
+});
 
 export function refFromMeta(meta: unknown): SessionRef | undefined {
 	if (typeof meta !== "object" || meta === null) return undefined;
@@ -27,21 +32,28 @@ export function callerRef(meta: unknown): SessionRef {
 	return ref;
 }
 
+function wireRef(ref: PalaceRef): Record<string, string | undefined> {
+	return "principal" in ref ? { principal: ref.principal, token: ref.token } : { sessionId: ref.sessionId, token: ref.token };
+}
+
 export function viewerPalaceLink(server: McpServer): PalaceLink {
 	return {
 		async query(ref, q) {
 			const answer = await server.server.request(
-				{ method: ARTIFACTORY_PALACE_QUERY_METHOD, params: { ...ref, org: PERSONAL_ORG, q } },
+				{ method: ARTIFACTORY_PALACE_QUERY_METHOD, params: { ...wireRef(ref), org: PERSONAL_ORG, q } },
 				ANSWER,
 			);
 			return answer.value as QueryResultOf<typeof q>;
 		},
 		async write(ref, batch, cause) {
 			const answer = await server.server.request(
-				{ method: ARTIFACTORY_PALACE_WRITE_METHOD, params: { ...ref, org: PERSONAL_ORG, batch, ...(cause === undefined ? {} : { cause }) } },
+				{ method: ARTIFACTORY_PALACE_WRITE_METHOD, params: { ...wireRef(ref), org: PERSONAL_ORG, batch, ...(cause === undefined ? {} : { cause }) } },
 				ANSWER,
 			);
 			return answer.value as WriteReceipt;
+		},
+		blobDirs(ref) {
+			return ref.blobsDir === undefined || ref.palaceBlobsDir === undefined ? undefined : { blobsDir: ref.blobsDir, palaceBlobsDir: ref.palaceBlobsDir };
 		},
 	};
 }

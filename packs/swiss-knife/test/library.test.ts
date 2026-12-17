@@ -1,8 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm, utimes, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+import { ARTIFACTORY_HOST_CONTEXT_META_KEY } from "@dimension/sdk/artifactory";
+import { createPalaceLibrary, keptBlobFile } from "../src/library/palace-library";
+import { isOwnWrite } from "../src/library/revision";
 import type { ShareRow } from "../src/library/types";
+import { refFromMeta, viewerPalaceLink } from "../viewer/src/palace-link";
 import { FIXTURE_WORKSPACE_PATH, type PalaceFixture, palaceFixture } from "./palace-fixture";
 
 const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
@@ -36,6 +41,14 @@ async function made(name: string, bytes: Uint8Array | string = "hello"): Promise
 	await mkdir(join(root, "work"), { recursive: true });
 	await writeFile(path, bytes);
 	return path;
+}
+
+async function filesUnder(dir: string): Promise<string[]> {
+	const entries = await readdir(dir, { recursive: true, withFileTypes: true }).catch(() => []);
+	return entries
+		.filter(entry => entry.isFile())
+		.map(entry => relative(dir, join(entry.parentPath, entry.name)))
+		.sort();
 }
 
 function shareRow(artifactId: string, id = "share-1"): ShareRow {
@@ -91,6 +104,19 @@ describe("the Library over the palace", () => {
 		expect(await library.update(ref, item.id, { title: null, note: null })).not.toHaveProperty("note");
 	});
 
+	test("a write the View witnessed is its own on palace revisions; another session's write before it is not", async () => {
+		const { library } = fixture;
+		const ref = fixture.session();
+		const item = await library.stamp(ref, { path: await made("own.txt"), source: "present" });
+		const seen = await library.revision(ref);
+		const own = (await library.witnessed(ref, () => library.update(ref, item.id, { starred: true }))).span;
+		expect(own.after).not.toBe(own.before);
+		expect(isOwnWrite(own, seen)).toBe(true);
+		await library.update(fixture.session("s-2"), item.id, { note: "someone else" });
+		const next = (await library.witnessed(ref, () => library.update(ref, item.id, { starred: false }))).span;
+		expect(isOwnWrite(next, own.after)).toBe(false);
+	});
+
 	test("check marks a vanished file missing and a changed one live with its new size; restore brings back a discard", async () => {
 		const { library } = fixture;
 		const ref = fixture.session();
@@ -111,15 +137,46 @@ describe("the Library over the palace", () => {
 		expect((await library.restore(ref, item.id)).state).toBe("live");
 	});
 
-	test("a thumbnail is adopted from a session blob and served from the palace's blob store, refused when the bytes lie", async () => {
-		const { library } = fixture;
+	test("a thumbnail goes to the host's session blobs dir, is adopted by the palace, and is read from the store's kept-blob root, though the engine's home differs from the pack's", async () => {
+		const { library, blobDirs } = fixture;
 		const ref = fixture.session();
 		const item = await library.stamp(ref, { path: await made("shot.png", PNG), source: "present" });
 		await expect(library.setThumb(ref, item.id, PNG, "image/jpeg")).rejects.toThrow("not image/jpeg");
+		const keptBefore = await filesUnder(blobDirs.palaceBlobsDir);
 		await library.setThumb(ref, item.id, PNG, "image/png");
+		const sha = createHash("sha256").update(PNG).digest("hex");
+		expect(await readdir(blobDirs.blobsDir)).toEqual([`${sha}.png`]);
 		const thumb = await library.thumbPath(fixture.pack, item.id);
-		expect(thumb).toContain(join("palace", "personal", "blobs", "sha256"));
+		expect(thumb).toBe(keptBlobFile(blobDirs.palaceBlobsDir, sha));
+		expect(await readFile(thumb ?? "")).toEqual(PNG);
+		expect(await filesUnder(blobDirs.palaceBlobsDir)).toEqual([...keptBefore, join("sha256", sha.slice(0, 2), sha.slice(2, 4), sha)].sort());
+		expect(await readdir(fixture.home).catch(() => [])).not.toContain("blobs");
+		expect(await readdir(fixture.home).catch(() => [])).not.toContain("palace");
 		expect((await library.get(ref, item.id))?.hasThumb).toBe(true);
+	});
+
+	test("a host that names no blobs directory gets a refusal, not a thumbnail in a guessed place", async () => {
+		const blind = createPalaceLibrary({ home: fixture.home, link: { ...fixture.link, blobDirs: () => undefined } });
+		const ref = fixture.session();
+		const item = await blind.stamp(ref, { path: await made("shot.png", PNG), source: "present" });
+		await expect(blind.setThumb(ref, item.id, PNG, "image/png")).rejects.toThrow("named no blobs directory");
+		expect(await blind.thumbPath(ref, item.id)).toBeUndefined();
+	});
+
+	test("the viewer's link takes the blob dirs from the host's ref and never sends them back over the wire", async () => {
+		const sent: Record<string, unknown>[] = [];
+		const server = { server: { request: async (request: { params: Record<string, unknown> }) => (sent.push(request.params), { ok: true, value: "rev" }) } };
+		const link = viewerPalaceLink(server as never);
+		const ref = refFromMeta({ [ARTIFACTORY_HOST_CONTEXT_META_KEY]: { sessionId: "s-1", token: "t", ...fixture.blobDirs } });
+		expect(ref).toBeDefined();
+		expect(link.blobDirs(ref ?? { sessionId: "" })).toEqual(fixture.blobDirs);
+		expect(link.blobDirs({ sessionId: "s-1", token: "t" })).toBeUndefined();
+		await link.query(ref ?? { sessionId: "" }, { q: "revision" });
+		await link.query({ principal: "pack:swiss-knife", token: "p", ...fixture.blobDirs }, { q: "revision" });
+		expect(sent.map(params => Object.keys(params).sort())).toEqual([
+			["org", "q", "sessionId", "token"],
+			["org", "principal", "q", "token"],
+		]);
 	});
 
 	test("discard revokes the file's live shares before it is marked discarded", async () => {
@@ -155,7 +212,7 @@ describe("shares and comments: a session's and the pack's own principal", () => 
 		const remote = { shareId: "share-1", author: "Ana", body: "Lovely", createdAt: 40 };
 		expect(await library.comments.upsert(fixture.pack, { ...remote, id: "r-01", remoteId: "r-01" })).toBe(true);
 		expect(await library.comments.upsert(fixture.pack, { ...remote, id: "r-01", remoteId: "r-01" })).toBe(false);
-		expect(await library.comments.upsert(fixture.pack, { ...remote, id: "r-02", remoteId: "r-02", body: "Again", anchor: { startMs: 1_000 } })).toBe(true);
+		expect(await library.comments.upsert(fixture.pack, { ...remote, id: "r-02", remoteId: "r-02", body: "Again", anchor: { startMs: 1_000 }, createdAt: 41 })).toBe(true);
 		expect(await library.comments.latestRemoteId(fixture.pack, "share-1")).toBe("r-02");
 		const unread = await library.comments.forArtifact(ref, item.id, { unread: true });
 		expect(unread.map(comment => comment.remoteId)).toEqual(["r-01", "r-02"]);

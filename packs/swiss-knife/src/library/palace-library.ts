@@ -27,6 +27,7 @@ import { moveToTrash } from "./trash";
 import type {
 	ArtifactId,
 	ArtifactPatch,
+	BlobDirs,
 	CommentRow,
 	DiscardOutcome,
 	Library,
@@ -49,6 +50,7 @@ import type {
 export interface PalaceLink {
 	query<Q extends PalaceQuery>(ref: PalaceRef, q: Q): Promise<QueryResultOf<Q>>;
 	write(ref: PalaceRef, batch: readonly PalaceWrite[], cause?: string): Promise<WriteReceipt>;
+	blobDirs(ref: PalaceRef): BlobDirs | undefined;
 }
 
 export interface PalaceLibraryOptions {
@@ -105,8 +107,8 @@ export function shareUrl(baseUrl: string, remoteId: string): string {
 	return `${baseUrl.replace(/\/+$/, "")}/a/${encodeURIComponent(remoteId)}`;
 }
 
-export function blobFile(home: string, sha256: string): string {
-	return join(home, "palace", "personal", "blobs", "sha256", sha256.slice(0, 2), sha256.slice(2, 4), sha256);
+export function keptBlobFile(palaceBlobsDir: string, sha256: string): string {
+	return join(palaceBlobsDir, "sha256", sha256.slice(0, 2), sha256.slice(2, 4), sha256);
 }
 
 function anchorOf(typed: TypedAnchor | null): CommentAnchor | undefined {
@@ -348,15 +350,21 @@ export function createPalaceLibrary(options: PalaceLibraryOptions): Library {
 		return await requireItem(ref, id);
 	}
 
-	async function adoptedThumb(bytes: Uint8Array, mime: ThumbMime): Promise<string> {
+	function blobDirsOf(ref: PalaceRef): BlobDirs {
+		const dirs = link.blobDirs(ref);
+		if (dirs === undefined) throw new LibraryError("the host named no blobs directory, so the library cannot reach thumbnail bytes");
+		return dirs;
+	}
+
+	async function adoptedThumb(ref: SessionRef, bytes: Uint8Array, mime: ThumbMime): Promise<string> {
 		if (bytes.length === 0 || bytes.length > MAX_THUMB_BYTES) {
 			throw new LibraryError(`a thumbnail is 1 byte to ${MAX_THUMB_BYTES} bytes; this one is ${bytes.length}`);
 		}
 		if (thumbMimeOf(bytes) !== mime) throw new LibraryError(`the thumbnail bytes are not ${mime}`);
+		const { blobsDir } = blobDirsOf(ref);
 		const sha = createHash("sha256").update(bytes).digest("hex");
-		const directory = join(home, "blobs");
-		const target = join(directory, `${sha}.${THUMB_EXTENSIONS[mime]}`);
-		await mkdir(directory, { recursive: true });
+		const target = join(blobsDir, `${sha}.${THUMB_EXTENSIONS[mime]}`);
+		await mkdir(blobsDir, { recursive: true });
 		const staged = `${target}.${process.pid}.${Date.now()}.tmp`;
 		await writeFile(staged, bytes);
 		await rename(staged, target);
@@ -364,7 +372,7 @@ export function createPalaceLibrary(options: PalaceLibraryOptions): Library {
 	}
 
 	async function setThumb(ref: SessionRef, id: ArtifactId, bytes: Uint8Array, mime: ThumbMime): Promise<RevisionSpan> {
-		const adopt = await adoptedThumb(bytes, mime);
+		const adopt = await adoptedThumb(ref, bytes, mime);
 		return (await witnessed(ref, () => write(ref, [{ w: "file.thumb", recordId: id, adopt }]))).span;
 	}
 
@@ -663,7 +671,7 @@ export function createPalaceLibrary(options: PalaceLibraryOptions): Library {
 		async thumbPath(ref, id) {
 			const found = await fileItem(ref, id);
 			const sha = found === undefined || found.file.state === "discarded" ? null : (found.file.thumbSha256 ?? found.file.posterSha256);
-			return sha === null ? undefined : blobFile(home, sha);
+			return sha === null ? undefined : keptBlobFile(blobDirsOf(ref).palaceBlobsDir, sha);
 		},
 		async isLent(ref, realPath) {
 			const found = await link.query(ref, { q: "fileByPath", path: realPath });

@@ -226,25 +226,24 @@ describe("polling only while the Library is the one shown", () => {
 
 describe("writes the owner made itself", () => {
 	const writes: readonly { readonly name: string; readonly spans: readonly RevisionSpan[]; readonly next: string; readonly told: number }[] = [
-		{ name: "one alone: the next read finds the marker it adopted and tells nobody", spans: [{ before: "1:5", after: "2:5" }], next: "2:5", told: 0 },
+		{ name: "one alone: the next read finds the revision it adopted and tells nobody", spans: [{ before: "rep:5", after: "rep:6" }], next: "rep:6", told: 0 },
 		{
 			name: "two in a row are adopted in order and tell nobody",
 			spans: [
-				{ before: "1:5", after: "2:5" },
-				{ before: "2:5", after: "3:5" },
+				{ before: "rep:5", after: "rep:6" },
+				{ before: "rep:6", after: "rep:8" },
 			],
-			next: "3:5",
+			next: "rep:8",
 			told: 0,
 		},
-		{ name: "one followed by another process's commit: that commit is told", spans: [{ before: "1:5", after: "2:5" }], next: "2:6", told: 1 },
-		{ name: "one made after another process committed, with no read between: that commit is told", spans: [{ before: "1:6", after: "2:6" }], next: "2:6", told: 1 },
-		{ name: "one with another process's commit inside it: told", spans: [{ before: "1:5", after: "2:6" }], next: "2:6", told: 1 },
+		{ name: "one followed by another writer's commit: that commit is told", spans: [{ before: "rep:5", after: "rep:6" }], next: "rep:7", told: 1 },
+		{ name: "one made after another writer committed, with no read between: that commit is told", spans: [{ before: "rep:6", after: "rep:7" }], next: "rep:7", told: 1 },
 	];
 
 	for (const each of writes) {
 		test(each.name, async () => {
 			await env.mount(createElement(Probe, { active: true }));
-			await answer("1:5");
+			await answer("rep:5");
 			for (const span of each.spans) adopt(span);
 			await timeGoesBy();
 			await answer(each.next);
@@ -254,12 +253,12 @@ describe("writes the owner made itself", () => {
 
 	test("adopted before any read it is no baseline: the first read sets it, whatever it says, and tells nobody", async () => {
 		await env.mount(createElement(Probe, { active: true }));
-		adopt({ before: "1:5", after: "2:5" });
-		await answer("1:5");
+		adopt({ before: "rep:5", after: "rep:6" });
+		await answer("rep:5");
 		expect(changes).toBe(0);
 
 		await timeGoesBy();
-		await answer("1:5");
+		await answer("rep:5");
 		expect(changes).toBe(0);
 	});
 });

@@ -19,6 +19,7 @@ export function hostDoorLink(door: () => PalaceHostDoor | null): PalaceLink {
 	return {
 		query: (ref, q) => open().query(sessionOf(ref), PERSONAL_ORG, q),
 		write: (ref, batch, cause) => open().write(sessionOf(ref), PERSONAL_ORG, batch, cause),
+		blobDirs: () => door()?.blobDirs,
 	};
 }
 

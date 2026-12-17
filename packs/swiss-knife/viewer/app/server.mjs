@@ -32609,8 +32609,8 @@ function thumbMimeOf(bytes) {
 function shareUrl(baseUrl, remoteId) {
   return `${baseUrl.replace(/\/+$/, "")}/a/${encodeURIComponent(remoteId)}`;
 }
-function blobFile(home, sha256) {
-  return join(home, "palace", "personal", "blobs", "sha256", sha256.slice(0, 2), sha256.slice(2, 4), sha256);
+function keptBlobFile(palaceBlobsDir, sha256) {
+  return join(palaceBlobsDir, "sha256", sha256.slice(0, 2), sha256.slice(2, 4), sha256);
 }
 function anchorOf(typed) {
   if (typed === null) return void 0;
@@ -32831,22 +32831,27 @@ function createPalaceLibrary(options2) {
     if (writes.length > 0) await write(ref, writes);
     return await requireItem(ref, id2);
   }
-  async function adoptedThumb(bytes, mime) {
+  function blobDirsOf(ref) {
+    const dirs = link.blobDirs(ref);
+    if (dirs === void 0) throw new LibraryError("the host named no blobs directory, so the library cannot reach thumbnail bytes");
+    return dirs;
+  }
+  async function adoptedThumb(ref, bytes, mime) {
     if (bytes.length === 0 || bytes.length > MAX_THUMB_BYTES) {
       throw new LibraryError(`a thumbnail is 1 byte to ${MAX_THUMB_BYTES} bytes; this one is ${bytes.length}`);
     }
     if (thumbMimeOf(bytes) !== mime) throw new LibraryError(`the thumbnail bytes are not ${mime}`);
+    const { blobsDir } = blobDirsOf(ref);
     const sha = createHash("sha256").update(bytes).digest("hex");
-    const directory = join(home, "blobs");
-    const target = join(directory, `${sha}.${THUMB_EXTENSIONS[mime]}`);
-    await mkdir(directory, { recursive: true });
+    const target = join(blobsDir, `${sha}.${THUMB_EXTENSIONS[mime]}`);
+    await mkdir(blobsDir, { recursive: true });
     const staged = `${target}.${process.pid}.${Date.now()}.tmp`;
     await writeFile(staged, bytes);
     await rename(staged, target);
     return target;
   }
   async function setThumb(ref, id2, bytes, mime) {
-    const adopt = await adoptedThumb(bytes, mime);
+    const adopt = await adoptedThumb(ref, bytes, mime);
     return (await witnessed(ref, () => write(ref, [{ w: "file.thumb", recordId: id2, adopt }]))).span;
   }
   async function stamp(ref, input) {
@@ -33133,7 +33138,7 @@ function createPalaceLibrary(options2) {
     async thumbPath(ref, id2) {
       const found = await fileItem(ref, id2);
       const sha = found === void 0 || found.file.state === "discarded" ? null : found.file.thumbSha256 ?? found.file.posterSha256;
-      return sha === null ? void 0 : blobFile(home, sha);
+      return sha === null ? void 0 : keptBlobFile(blobDirsOf(ref).palaceBlobsDir, sha);
     },
     async isLent(ref, realPath) {
       const found = await link.query(ref, { q: "fileByPath", path: realPath });
@@ -33225,8 +33230,13 @@ var PERSONAL_ORG = "personal";
 
 // src/palace-link.ts
 var ANSWER = external_exports.object({ ok: external_exports.literal(true), value: external_exports.unknown() });
-var HOST_CONTEXT_REF = external_exports.object({ sessionId: external_exports.string().min(1), token: external_exports.string().min(1) });
-var PACK_REF = external_exports.object({ principal: external_exports.custom((value) => typeof value === "string" && value.startsWith("pack:")), token: external_exports.string().min(1) });
+var BLOB_DIRS = { blobsDir: external_exports.string().min(1).optional(), palaceBlobsDir: external_exports.string().min(1).optional() };
+var HOST_CONTEXT_REF = external_exports.object({ sessionId: external_exports.string().min(1), token: external_exports.string().min(1), ...BLOB_DIRS });
+var PACK_REF = external_exports.object({
+  principal: external_exports.custom((value) => typeof value === "string" && value.startsWith("pack:")),
+  token: external_exports.string().min(1),
+  ...BLOB_DIRS
+});
 function refFromMeta(meta3) {
   if (typeof meta3 !== "object" || meta3 === null) return void 0;
   const parsed = HOST_CONTEXT_REF.safeParse(meta3[ARTIFACTORY_HOST_CONTEXT_META_KEY]);
@@ -33237,21 +33247,27 @@ function callerRef(meta3) {
   if (ref === void 0) throw new LibraryError("this call carries no session ref from the host, so the library cannot act for it");
   return ref;
 }
+function wireRef(ref) {
+  return "principal" in ref ? { principal: ref.principal, token: ref.token } : { sessionId: ref.sessionId, token: ref.token };
+}
 function viewerPalaceLink(server2) {
   return {
     async query(ref, q) {
       const answer2 = await server2.server.request(
-        { method: ARTIFACTORY_PALACE_QUERY_METHOD, params: { ...ref, org: PERSONAL_ORG, q } },
+        { method: ARTIFACTORY_PALACE_QUERY_METHOD, params: { ...wireRef(ref), org: PERSONAL_ORG, q } },
         ANSWER
       );
       return answer2.value;
     },
     async write(ref, batch, cause) {
       const answer2 = await server2.server.request(
-        { method: ARTIFACTORY_PALACE_WRITE_METHOD, params: { ...ref, org: PERSONAL_ORG, batch, ...cause === void 0 ? {} : { cause } } },
+        { method: ARTIFACTORY_PALACE_WRITE_METHOD, params: { ...wireRef(ref), org: PERSONAL_ORG, batch, ...cause === void 0 ? {} : { cause } } },
         ANSWER
       );
       return answer2.value;
+    },
+    blobDirs(ref) {
+      return ref.blobsDir === void 0 || ref.palaceBlobsDir === void 0 ? void 0 : { blobsDir: ref.blobsDir, palaceBlobsDir: ref.palaceBlobsDir };
     }
   };
 }

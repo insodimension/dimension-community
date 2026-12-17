@@ -1772,18 +1772,6 @@ function registerArtifactsTool(pi, library) {
 // ../../../packages/palace-store/src/ports.ts
 var PERSONAL_ORG = "personal";
 
-// src/library/paths.ts
-import { resolve as resolve3 } from "node:path";
-function engineHome(env, userHome) {
-  const explicit = env.INSO_HOME?.trim();
-  if (explicit) return resolve3(explicit);
-  return resolve3(userHome, env.PI_CONFIG_DIR?.trim() || ".inso");
-}
-function pathKey(path, platform = process.platform) {
-  const slashed = platform === "win32" ? path.replaceAll("\\", "/") : path;
-  return platform === "win32" || platform === "darwin" ? slashed.toLowerCase() : slashed;
-}
-
 // src/library/present-file.ts
 var SNAPSHOT_REF = /^blob:sha256:([0-9a-f]{64})$/;
 function presentedFileWrites(details, sessionId) {
@@ -1794,6 +1782,7 @@ function presentedFileWrites(details, sessionId) {
       w: "file.put",
       input: {
         place: { session: sessionId },
+        madeIn: sessionId,
         kind: item.kind,
         fileKind: item.kind,
         name: item.name,
@@ -1807,7 +1796,7 @@ function presentedFileWrites(details, sessionId) {
           ...item.width !== void 0 ? { width: item.width } : {},
           ...item.height !== void 0 ? { height: item.height } : {}
         },
-        local: { originPath: item.path, pathKey: pathKey(item.path), mtimeMs: item.mtimeMs },
+        local: { originPath: item.path, mtimeMs: item.mtimeMs },
         ...kept && item.snapshot !== void 0 ? { adopt: item.snapshot.path } : {}
       }
     };
@@ -1948,6 +1937,18 @@ function commentMark(comment) {
   };
 }
 
+// src/library/paths.ts
+import { resolve as resolve3 } from "node:path";
+function engineHome(env, userHome) {
+  const explicit = env.INSO_HOME?.trim();
+  if (explicit) return resolve3(explicit);
+  return resolve3(userHome, env.PI_CONFIG_DIR?.trim() || ".inso");
+}
+function pathKey(path, platform = process.platform) {
+  const slashed = platform === "win32" ? path.replaceAll("\\", "/") : path;
+  return platform === "win32" || platform === "darwin" ? slashed.toLowerCase() : slashed;
+}
+
 // src/library/remote.ts
 import { setTimeout as sleep } from "node:timers/promises";
 var REVOKE_TIMEOUT_MS = 15e3;
@@ -2083,8 +2084,8 @@ function thumbMimeOf(bytes) {
 function shareUrl(baseUrl, remoteId) {
   return `${baseUrl.replace(/\/+$/, "")}/a/${encodeURIComponent(remoteId)}`;
 }
-function blobFile(home, sha256) {
-  return join2(home, "palace", "personal", "blobs", "sha256", sha256.slice(0, 2), sha256.slice(2, 4), sha256);
+function keptBlobFile(palaceBlobsDir, sha256) {
+  return join2(palaceBlobsDir, "sha256", sha256.slice(0, 2), sha256.slice(2, 4), sha256);
 }
 function anchorOf(typed) {
   if (typed === null) return void 0;
@@ -2305,22 +2306,27 @@ function createPalaceLibrary(options) {
     if (writes.length > 0) await write(ref, writes);
     return await requireItem(ref, id);
   }
-  async function adoptedThumb(bytes, mime) {
+  function blobDirsOf(ref) {
+    const dirs = link.blobDirs(ref);
+    if (dirs === void 0) throw new LibraryError("the host named no blobs directory, so the library cannot reach thumbnail bytes");
+    return dirs;
+  }
+  async function adoptedThumb(ref, bytes, mime) {
     if (bytes.length === 0 || bytes.length > MAX_THUMB_BYTES) {
       throw new LibraryError(`a thumbnail is 1 byte to ${MAX_THUMB_BYTES} bytes; this one is ${bytes.length}`);
     }
     if (thumbMimeOf(bytes) !== mime) throw new LibraryError(`the thumbnail bytes are not ${mime}`);
+    const { blobsDir } = blobDirsOf(ref);
     const sha = createHash("sha256").update(bytes).digest("hex");
-    const directory = join2(home, "blobs");
-    const target = join2(directory, `${sha}.${THUMB_EXTENSIONS[mime]}`);
-    await mkdir(directory, { recursive: true });
+    const target = join2(blobsDir, `${sha}.${THUMB_EXTENSIONS[mime]}`);
+    await mkdir(blobsDir, { recursive: true });
     const staged = `${target}.${process.pid}.${Date.now()}.tmp`;
     await writeFile(staged, bytes);
     await rename(staged, target);
     return target;
   }
   async function setThumb(ref, id, bytes, mime) {
-    const adopt = await adoptedThumb(bytes, mime);
+    const adopt = await adoptedThumb(ref, bytes, mime);
     return (await witnessed(ref, () => write(ref, [{ w: "file.thumb", recordId: id, adopt }]))).span;
   }
   async function stamp(ref, input) {
@@ -2607,7 +2613,7 @@ function createPalaceLibrary(options) {
     async thumbPath(ref, id) {
       const found = await fileItem(ref, id);
       const sha = found === void 0 || found.file.state === "discarded" ? null : found.file.thumbSha256 ?? found.file.posterSha256;
-      return sha === null ? void 0 : blobFile(home, sha);
+      return sha === null ? void 0 : keptBlobFile(blobDirsOf(ref).palaceBlobsDir, sha);
     },
     async isLent(ref, realPath) {
       const found = await link.query(ref, { q: "fileByPath", path: realPath });
@@ -2631,7 +2637,8 @@ function hostDoorLink(door) {
   };
   return {
     query: (ref, q) => open3().query(sessionOf(ref), PERSONAL_ORG, q),
-    write: (ref, batch, cause) => open3().write(sessionOf(ref), PERSONAL_ORG, batch, cause)
+    write: (ref, batch, cause) => open3().write(sessionOf(ref), PERSONAL_ORG, batch, cause),
+    blobDirs: () => door()?.blobDirs
   };
 }
 var shared;

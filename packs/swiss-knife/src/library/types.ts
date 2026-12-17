@@ -10,12 +10,17 @@ export type LibrarySort = "recent" | "name" | "size" | "opened" | "relevance";
 export type ShareHostId = "p2p" | (string & {});
 export type ThumbMime = "image/webp" | "image/png" | "image/jpeg";
 
-export interface SessionRef {
+export interface BlobDirs {
+	readonly blobsDir: string;
+	readonly palaceBlobsDir: string;
+}
+
+export interface SessionRef extends Partial<BlobDirs> {
 	readonly sessionId: string;
 	readonly token?: string;
 }
 
-export interface PackRef {
+export interface PackRef extends Partial<BlobDirs> {
 	readonly principal: `pack:${string}`;
 	readonly token: string;
 }

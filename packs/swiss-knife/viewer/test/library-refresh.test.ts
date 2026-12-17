@@ -23,13 +23,11 @@ interface ServedQuery {
 interface ServerState {
 	rows: LibraryItem[];
 	revision: number;
-	foreign: number;
 	holding: boolean;
 	holdingRevision: boolean;
 	failing: boolean;
 	pageRows: number;
 	comments: unknown[];
-	midWrite: (() => void) | null;
 }
 
 let env: ReactEnv;
@@ -98,7 +96,7 @@ function pageAt(cursor: string | undefined, starredOnly: boolean) {
 	return { items: rows.slice(offset, end), ...(end < rows.length ? { next: `c${end}` } : {}), total: rows.length };
 }
 
-const marker = (): string => `${server.revision}:${server.foreign}`;
+const marker = (): string => `rep:${server.revision}`;
 
 const app = {
 	callServerTool: (params: { name: string; arguments?: Record<string, unknown> }, options?: { signal?: AbortSignal }): Promise<CallToolResult> => {
@@ -129,7 +127,6 @@ const app = {
 				const before = marker();
 				server.revision += 1;
 				server.rows = server.rows.map(each => (each.id === args.id ? { ...each, starred: args.starred === true } : each));
-				server.midWrite?.();
 				return Promise.resolve(structured({ item: server.rows.find(each => each.id === args.id), revision: { before, after: marker() } }));
 			}
 			case "library_facets":
@@ -176,7 +173,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-	server = { rows: [], revision: 1, foreign: 0, holding: false, holdingRevision: false, failing: false, pageRows: PAGE_ROWS, comments: [], midWrite: null };
+	server = { rows: [], revision: 1, holding: false, holdingRevision: false, failing: false, pageRows: PAGE_ROWS, comments: [] };
 	queries = [];
 	held = [];
 	revisionReads = 0;
@@ -601,24 +598,10 @@ describe("a write the Library made itself is not a change to follow", () => {
 		expect(flashing(container)).toBe(false);
 	});
 
-	test("made after another process changed the library, it does not hide that change: the next beat reloads in place and the new row arrives", async () => {
+	test("made after another writer changed the library, it does not hide that change: the next beat reloads in place and the new row arrives", async () => {
 		const container = await mountSelecting();
-		server.foreign += 1;
+		server.revision += 1;
 		server.rows = [row("fresh"), ...server.rows];
-		await starSelected(container);
-		await beat();
-
-		expect(queries).toHaveLength(2);
-		expect(showing(container, "fresh.png")).toBe(true);
-		expect(flashing(container)).toBe(false);
-	});
-
-	test("with another process's commit landing inside it, that commit is not hidden either", async () => {
-		const container = await mountSelecting();
-		server.midWrite = () => {
-			server.foreign += 1;
-			server.rows = [row("fresh"), ...server.rows];
-		};
 		await starSelected(container);
 		await beat();
 

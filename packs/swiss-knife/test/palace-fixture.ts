@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { openPalace } from "@inso/palace-store";
+import type { PalaceHostDoor } from "@inso/palace-store/host-door";
 import {
 	isPackPrincipalQuery,
 	isPackPrincipalWrite,
@@ -10,16 +11,22 @@ import {
 	withAsker,
 } from "@inso/palace-store/ports";
 import { createPalaceLibrary, type PalaceLibraryOptions, type PalaceLink } from "../src/library/palace-library";
-import type { Library, PackRef, PalaceRef, SessionRef } from "../src/library/types";
+import type { BlobDirs, Library, PackRef, PalaceRef, SessionRef } from "../src/library/types";
 
 export const FIXTURE_PACK = "swiss-knife";
 export const FIXTURE_WORKSPACE = { workspaceId: "inso-1a2b3c4d", name: "inso" };
 export const FIXTURE_WORKSPACE_PATH = "/code/inso-1a2b3c4d/";
+export const FIXTURE_OTHER_WORKSPACE = { workspaceId: "game-5e6f7a8b", name: "game" };
+
+export type FixtureWorkspace = typeof FIXTURE_WORKSPACE;
 
 export interface PalaceFixture {
 	readonly home: string;
+	readonly palaceHome: string;
+	readonly blobDirs: BlobDirs;
 	readonly palace: PalaceHandle;
 	readonly link: PalaceLink;
+	readonly door: PalaceHostDoor;
 	readonly library: Library;
 	readonly pack: PackRef;
 	session(sessionId?: string): SessionRef;
@@ -28,20 +35,35 @@ export interface PalaceFixture {
 
 export type FixtureLibraryOptions = Omit<PalaceLibraryOptions, "home" | "link">;
 
-function factsOf(sessionId: string): SessionFacts {
-	return { sessionId, space: "code", workspace: FIXTURE_WORKSPACE, campaign: null, parentSessionId: null, name: `Session ${sessionId}`, createdAt: 1 };
-}
-
-export async function palaceFixture(home: string, options: FixtureLibraryOptions = {}): Promise<PalaceFixture> {
+export async function palaceFixture(
+	home: string,
+	options: FixtureLibraryOptions = {},
+	sessionWorkspaces: Readonly<Record<string, FixtureWorkspace>> = {},
+): Promise<PalaceFixture> {
+	const factsOf = (sessionId: string): SessionFacts => ({
+		sessionId,
+		space: "code",
+		workspace: sessionWorkspaces[sessionId] ?? FIXTURE_WORKSPACE,
+		campaign: null,
+		parentSessionId: null,
+		name: `Session ${sessionId}`,
+		createdAt: 1,
+	});
+	const palaceHome = join(home, "engine-agent");
+	const blobDirs: BlobDirs = {
+		blobsDir: join(home, "engine-data", "blobs"),
+		palaceBlobsDir: join(palaceHome, "palace", "personal", "blobs"),
+	};
 	const palace = await openPalace({
-		home,
+		home: palaceHome,
 		org: PERSONAL_ORG,
 		sessions: { session: factsOf },
-		sessionBlobs: join(home, "blobs"),
+		sessionBlobs: blobDirs.blobsDir,
 	});
 	const stamped = new Set<string>();
 	const pack: PackRef = { principal: `pack:${FIXTURE_PACK}`, token: "fixture" };
 	const link: PalaceLink = {
+		blobDirs: () => blobDirs,
 		async query(ref: PalaceRef, q) {
 			if ("principal" in ref) {
 				if (!isPackPrincipalQuery(q.q)) throw new Error(`${ref.principal} may not run the ${q.q} query`);
@@ -63,10 +85,18 @@ export async function palaceFixture(home: string, options: FixtureLibraryOptions
 		},
 	};
 	const library = createPalaceLibrary({ home, link, ...options });
+	const door: PalaceHostDoor = {
+		query: (sessionId, _org, q) => link.query({ sessionId }, q),
+		write: (sessionId, _org, batch, cause) => link.write({ sessionId }, batch, cause),
+		blobDirs,
+	};
 	return {
 		home,
+		palaceHome,
+		blobDirs,
 		palace,
 		link,
+		door,
 		library,
 		pack,
 		session: (sessionId = "s-1") => ({ sessionId, token: "fixture" }),

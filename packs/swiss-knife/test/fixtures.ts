@@ -208,7 +208,7 @@ export interface FakeBlobStore {
 	putBlob(data: Buffer, options?: PutBlobOptions): Promise<PutBlobResult>;
 }
 
-export function fakeBlobStore(directory = join(tmpdir(), "engine", "agent", "blobs")): FakeBlobStore {
+export function fakeBlobStore(directory = join(tmpdir(), "engine", "agent", "blobs"), onDisk = false): FakeBlobStore {
 	const stored: StoredBlob[] = [];
 	return {
 		stored,
@@ -223,6 +223,10 @@ export function fakeBlobStore(directory = join(tmpdir(), "engine", "agent", "blo
 				displayPath: extension === undefined ? path : `${path}.${extension}`,
 				ref: `blob:sha256:${hash}`,
 			};
+			if (onDisk) {
+				await mkdir(directory, { recursive: true });
+				await writeFile(result.displayPath, bytes);
+			}
 			stored.push({ ...result, bytes, extension });
 			return result;
 		},
@@ -235,7 +239,7 @@ export interface ToolContext {
 }
 
 export interface ExtensionDeps {
-	readonly library: () => Promise<Library>;
+	readonly library: () => Library;
 	readonly palace?: () => PalaceHostDoor | null;
 }
 

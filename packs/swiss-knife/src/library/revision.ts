@@ -3,12 +3,8 @@ export interface RevisionSpan {
 	readonly after: string;
 }
 
-function foreignOf(marker: string): string {
-	return marker.slice(marker.indexOf(":") + 1);
-}
-
 export function isOwnWrite(span: RevisionSpan, last: string | undefined): boolean {
-	return span.before === last && foreignOf(span.before) === foreignOf(span.after);
+	return span.before === last;
 }
 
 export function spanOf(content: unknown): RevisionSpan | undefined {

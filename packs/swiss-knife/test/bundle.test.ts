@@ -3,9 +3,8 @@ import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { formatByteSize, PRESENTED_KIND_LABELS } from "@dimension/sdk/presentation";
-import { createLibrary } from "../src/library/library";
-import type { Library } from "../src/library/types";
 import { fakeBlobStore, flatPng, loadTools, makeTempDir, removeTree, toolContext } from "./fixtures";
+import { FIXTURE_WORKSPACE_PATH, type PalaceFixture, palaceFixture } from "./palace-fixture";
 
 const PACK = join(import.meta.dir, "..");
 const DIST = join(PACK, "dist", "index.mjs");
@@ -50,19 +49,19 @@ describe("the committed bundle", () => {
 
 describe("the shipped bundle end to end", () => {
 	let base: string;
-	let library: Library;
+	let fixture: PalaceFixture;
 	beforeAll(async () => {
 		base = await makeTempDir();
 		await writeFile(join(base, "shot.png"), await flatPng(3000, 2000));
-		library = await createLibrary({ home: join(base, "home") });
+		fixture = await palaceFixture(join(base, "home"));
 	});
 	afterAll(async () => {
-		await library.close();
+		await fixture.close();
 		await removeTree(base);
 	});
 
 	test("registers `present` as a read-tier tool and `artifacts` with a tier per op: looking is never a prompt, changing the library is", async () => {
-		const { tools } = await loadTools(DIST, { library: async () => library });
+		const { tools } = await loadTools(DIST, { library: () => fixture.library, palace: () => fixture.door });
 		expect(tools.map(tool => tool.name)).toEqual(["present", "artifacts"]);
 		expect(tools[0]?.approval).toBe("read");
 		const tier = tools[1]?.approval;
@@ -72,10 +71,10 @@ describe("the shipped bundle end to end", () => {
 		expect(tier({ op: "teleport" })).toBe("write");
 	});
 
-	test("presents a file on disk: the result line, a thumbnail on the pixel lane, a copy of the file as presented, and a library row for it", async () => {
-		const { tools } = await loadTools(DIST, { library: async () => library });
+	test("presents a file on disk: the result line, a thumbnail on the pixel lane, a copy of the file as presented, and a palace file for it kept from that copy", async () => {
+		const { tools } = await loadTools(DIST, { library: () => fixture.library, palace: () => fixture.door });
 		const file = join(base, "shot.png");
-		const blobs = fakeBlobStore();
+		const blobs = fakeBlobStore(fixture.blobDirs.blobsDir, true);
 		const result = await tools[0]?.execute("t1", { path: file }, undefined, undefined, toolContext(base, blobs));
 
 		expect(result?.content).toHaveLength(1);
@@ -88,7 +87,18 @@ describe("the shipped bundle end to end", () => {
 		expect(result?.details.images).toHaveLength(1);
 		expect(result?.details.images?.[0]?.data.length).toBeGreaterThan(0);
 
-		expect((await library.getByPath(file))).toMatchObject({ name: "shot.png", kind: "image", source: "present", workspace: base, sessionId: "session-under-test", width: 3000, height: 2000, hasThumb: true });
+		const ref = fixture.session("session-under-test");
+		expect(await fixture.library.getByPath(ref, file)).toMatchObject({
+			name: "shot.png",
+			kind: "image",
+			source: "present",
+			workspace: FIXTURE_WORKSPACE_PATH,
+			sessionId: "session-under-test",
+			width: 3000,
+			height: 2000,
+		});
+		const filed = await fixture.palace.query({ q: "fileByPath", path: file });
+		expect(filed?.file).toMatchObject({ storage: "kept", sha256: copy?.hash });
 	});
 });
 
