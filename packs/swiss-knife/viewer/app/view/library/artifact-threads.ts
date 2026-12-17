@@ -37,7 +37,7 @@ function entryOf(comment: ShareComment, share: ShareSummary | undefined, now: nu
 		when: relativeAge(comment.createdAt, now),
 		body: comment.body,
 		...(comment.readAt === undefined || fresh.has(comment.id) ? { fresh: true } : {}),
-		...(share !== undefined && comment.version !== share.version ? { flag: "earlier version" } : {}),
+		...(share !== undefined && share.version > 1 && comment.createdAt < share.versionAt ? { flag: "earlier version" } : {}),
 	};
 }
 

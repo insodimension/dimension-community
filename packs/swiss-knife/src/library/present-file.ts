@@ -5,13 +5,14 @@ import type { PresentDetails } from "../present";
 const SNAPSHOT_REF = /^blob:sha256:([0-9a-f]{64})$/;
 
 export function presentedFileWrites(details: PresentDetails, sessionId: string): PalaceWrite[] {
-	return details.presentation.items.map(item => {
+	return details.presentation.items.map((item): PalaceWrite => {
 		const sha256 = item.snapshot === undefined ? undefined : SNAPSHOT_REF.exec(item.snapshot.ref)?.[1];
 		const kept = item.snapshot !== undefined && sha256 !== undefined;
 		return {
 			w: "file.put",
 			input: {
 				place: { session: sessionId },
+				madeIn: sessionId,
 				kind: item.kind,
 				fileKind: item.kind,
 				name: item.name,

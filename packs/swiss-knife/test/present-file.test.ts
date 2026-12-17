@@ -17,6 +17,10 @@ afterEach(async () => {
 	await removeTree(dir);
 });
 
+const noLibrary = (): never => {
+	throw new Error("no Library in this test");
+};
+
 function recordingDoor(): { door: PalaceHostDoor; calls: { sessionId: string; org: string; batch: readonly PalaceWrite[]; cause?: string }[] } {
 	const calls: { sessionId: string; org: string; batch: readonly PalaceWrite[]; cause?: string }[] = [];
 	const door: PalaceHostDoor = {
@@ -36,7 +40,7 @@ test("present files what it showed through the host's palace/file.put, a kept co
 	await writeFile(notes, "# notes\n");
 	const blobs = fakeBlobStore(join(dir, "agent", "blobs"));
 	const { door, calls } = recordingDoor();
-	const { tools } = await loadTools(ENTRY, { library: () => Promise.reject(new Error("no Library in this test")), palace: () => door });
+	const { tools } = await loadTools(ENTRY, { library: noLibrary, palace: () => door });
 	const present = tools.find(tool => tool.name === "present");
 	if (!present) throw new Error("present is not registered");
 	await present.execute("call-1", { path: [picture, notes] }, undefined, undefined, toolContext(dir, blobs));
@@ -48,6 +52,7 @@ test("present files what it showed through the host's palace/file.put, a kept co
 	const blob = blobs.stored.find(stored => stored.bytes.equals(TINY_PNG));
 	expect(shown).toMatchObject({
 		place: { session: "session-under-test" },
+		madeIn: "session-under-test",
 		kind: "image",
 		name: "hero.png",
 		storage: "kept",
@@ -64,7 +69,7 @@ test("present files what it showed through the host's palace/file.put, a kept co
 test("present still answers when no Palace door is installed", async () => {
 	const picture = join(dir, "hero.png");
 	await writeFile(picture, TINY_PNG);
-	const { tools } = await loadTools(ENTRY, { library: () => Promise.reject(new Error("no Library in this test")), palace: () => null });
+	const { tools } = await loadTools(ENTRY, { library: noLibrary, palace: () => null });
 	const present = tools.find(tool => tool.name === "present");
 	const result = await present?.execute("call-1", { path: picture }, undefined, undefined, toolContext(dir));
 	expect(result?.details.presentation.items.map(item => item.name)).toEqual(["hero.png"]);

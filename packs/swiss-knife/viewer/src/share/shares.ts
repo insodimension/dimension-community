@@ -22,8 +22,7 @@ import {
 import { errorMessage } from "../../../src/library/errors";
 import { deleteRemoteShare, revokeRemote } from "../../../src/library/remote";
 import type { RevisionSpan } from "../../../src/library/revision";
-import { shareUrl } from "../../../src/library/rows";
-import type { CommentRow, Library, LibraryItem, ShareRow, ShareSummary } from "../../../src/library/types";
+import type { CommentRow, Library, LibraryItem, SessionRef, ShareRow, ShareSummary } from "../../../src/library/types";
 import { fileChanged } from "../../../src/library/versions";
 import type { Fence } from "../fence";
 import { type ChunkSource, FileChangedError, openChunkSource } from "./chunk-source";
@@ -166,36 +165,36 @@ export class ShareService {
 		}
 	}
 
-	summarize(shareId: string): ShareSummary {
-		const summary = this.#library.shares.summary(shareId);
+	async summarize(ref: SessionRef, shareId: string): Promise<ShareSummary> {
+		const summary = await this.#library.shares.summary(ref, shareId);
 		if (summary === undefined) throw new ShareError("that share does not exist");
 		return summary;
 	}
 
-	#liveItem(artifactId: string): LibraryItem {
-		const item = this.#library.get(artifactId);
+	async #liveItem(ref: SessionRef, artifactId: string): Promise<LibraryItem> {
+		const item = await this.#library.get(ref, artifactId);
 		if (item === undefined) throw new ShareError("that file is not in your library");
 		if (item.state === "discarded") throw new ShareError("that file was discarded, so it cannot be shared");
 		if (item.state === "missing") throw new ShareError("that file is no longer on this computer");
 		return item;
 	}
 
-	async #realPath(item: LibraryItem): Promise<string> {
+	async #realPath(ref: SessionRef, item: LibraryItem): Promise<string> {
 		const verdict = await this.#options.fence.check(item.path);
 		if (!verdict.ok) throw new ShareError(`that file cannot be shared: ${verdict.reason}`);
-		if (this.#library.getByPath(verdict.real)?.id !== item.id) throw new ShareError("that file moved since it was added to your library; open the library to refresh it");
+		if ((await this.#library.getByPath(ref, verdict.real))?.id !== item.id) throw new ShareError("that file moved since it was added to your library; open the library to refresh it");
 		return verdict.real;
 	}
 
-	#liveRow(shareId: string): ShareRow {
-		const row = this.#library.shares.get(shareId);
+	async #liveRow(ref: SessionRef, shareId: string): Promise<ShareRow> {
+		const row = await this.#library.shares.get(ref, shareId);
 		if (row === undefined) throw new ShareError("that share does not exist");
 		if (row.revokedAt !== undefined) throw new ShareError("that link has been revoked");
 		return row;
 	}
 
-	linkOf(shareId: string): string {
-		const row = this.#liveRow(shareId);
+	async linkOf(ref: SessionRef, shareId: string): Promise<string> {
+		const row = await this.#liveRow(ref, shareId);
 		return shareLink({ base: row.baseUrl, id: row.remoteId, key: decodeBase64Url(row.key) });
 	}
 
@@ -215,37 +214,37 @@ export class ShareService {
 		}
 	}
 
-	#finish(artifactId: string, shareId: string, outcome: ShareOutcome): void {
+	async #finish(ref: SessionRef, artifactId: string, shareId: string, outcome: ShareOutcome): Promise<void> {
 		const { total } = this.progress(artifactId);
-		this.#report(artifactId, { phase: "done", sent: total, total, shareId, share: this.summarize(shareId), outcome });
+		this.#report(artifactId, { phase: "done", sent: total, total, shareId, share: await this.summarize(ref, shareId), outcome });
 	}
 
 	/**
 	 * One file, one link per server and audience: sharing a file that already has that link publishes the current file
 	 * to it as a new version when the file changed since, so the people who have it and their comments carry over.
 	 */
-	async create(input: CreateShareInput): Promise<CreatedShare> {
-		const item = this.#liveItem(input.artifactId);
+	async create(ref: SessionRef, input: CreateShareInput): Promise<CreatedShare> {
+		const item = await this.#liveItem(ref, input.artifactId);
 		const existing = sameLink(item.shares, input.host, input.audience, this.#now());
 		return this.#track(item.id, async () => {
 			const { id, outcome } =
 				existing !== undefined
-					? { id: existing.id, outcome: await this.#reuse(item, existing.id, input) }
-					: { id: (input.host === P2P_HOST_ID ? await this.#createP2p(input, item) : await this.#createHosted(input, item)).id, outcome: "created" as const };
-			this.#finish(item.id, id, outcome);
+					? { id: existing.id, outcome: await this.#reuse(ref, item, existing.id, input) }
+					: { id: (input.host === P2P_HOST_ID ? await this.#createP2p(ref, input, item) : await this.#createHosted(ref, input, item)).id, outcome: "created" as const };
+			await this.#finish(ref, item.id, id, outcome);
 			this.#options.onSharesChanged();
-			return { ...this.summarize(id), link: this.linkOf(id), outcome };
+			return { ...(await this.summarize(ref, id)), link: await this.linkOf(ref, id), outcome };
 		});
 	}
 
-	async #reuse(item: LibraryItem, shareId: string, input: CreateShareInput): Promise<ShareOutcome> {
-		const before = this.#liveRow(shareId);
+	async #reuse(ref: SessionRef, item: LibraryItem, shareId: string, input: CreateShareInput): Promise<ShareOutcome> {
+		const before = await this.#liveRow(ref, shareId);
 		if (before.allowComments !== input.allowComments || input.expiresInDays !== undefined) {
-			await this.update({ shareId, allowComments: input.allowComments, ...(input.expiresInDays === undefined ? {} : { expiresInDays: input.expiresInDays }) });
+			await this.update(ref, { shareId, allowComments: input.allowComments, ...(input.expiresInDays === undefined ? {} : { expiresInDays: input.expiresInDays }) });
 		}
-		const row = this.#liveRow(shareId);
-		if (!fileChanged(row, (await stat(await this.#realPath(item))).mtimeMs)) return "unchanged";
-		await this.#publishVersion(row);
+		const row = await this.#liveRow(ref, shareId);
+		if (!fileChanged(row, (await stat(await this.#realPath(ref, item))).mtimeMs)) return "unchanged";
+		await this.#publishVersion(ref, row);
 		return "updated";
 	}
 
@@ -257,14 +256,14 @@ export class ShareService {
 		if (size !== undefined && size > policy.maxBytes) throw new ShareError(`this server accepts files up to ${policy.maxBytes} bytes; this one is ${size}`);
 	}
 
-	async #createP2p(input: CreateShareInput, item: LibraryItem): Promise<ShareRow> {
+	async #createP2p(ref: SessionRef, input: CreateShareInput, item: LibraryItem): Promise<ShareRow> {
 		if (input.audience.kind !== "link") throw new ShareError(OPEN_LINK_ONLY);
-		const live = this.#options.p2p.liveRows().length;
+		const live = (await this.#options.p2p.liveRows()).length;
 		if (live >= TUNNEL_MAX_ANNOUNCED_SHARES) throw new ShareError(`this computer already shares ${live} links directly; stop one or use a share server`);
 		const { discovery } = await this.#options.directory.resolveRelay();
 		const refusal = audienceAllowedBy(input.audience, discovery.policy);
 		if (refusal !== undefined) throw new ShareError(refusal);
-		const real = await this.#realPath(item);
+		const real = await this.#realPath(ref, item);
 		const info = await stat(real);
 		if (!info.isFile()) throw new ShareError("only a regular file can be shared");
 		const fingerprint = { size: info.size, mtimeMs: info.mtimeMs };
@@ -288,7 +287,7 @@ export class ShareService {
 			};
 			await this.#options.p2p.server.create(row, item, fingerprint);
 			try {
-				this.#library.shares.insert(row);
+				await this.#library.shares.insert(ref, row);
 			} catch (error) {
 				await this.#options.p2p.server.forget(id);
 				throw error;
@@ -298,9 +297,9 @@ export class ShareService {
 		});
 	}
 
-	async #createHosted(input: CreateShareInput, item: LibraryItem): Promise<ShareRow> {
+	async #createHosted(ref: SessionRef, input: CreateShareInput, item: LibraryItem): Promise<ShareRow> {
 		const { host, client, discovery } = await this.#options.directory.resolve(input.host);
-		const source = await openChunkSource(await this.#realPath(item));
+		const source = await openChunkSource(await this.#realPath(ref, item));
 		try {
 			this.#checkPolicy(input.audience, input.expiresInDays, discovery.policy, discovery.auth.oidc !== undefined, source.size);
 			const sessionKey = `create|${item.id}|${host.id}`;
@@ -327,7 +326,7 @@ export class ShareService {
 				);
 				const expiresAt = created.expiresAt ?? requestedExpiry;
 				session = {
-					pending: await this.#pendingFor(item, key, created.id, created.ownerToken, created.version, source),
+					pending: await this.#pendingFor(ref, item, key, created.id, created.ownerToken, created.version, source),
 					keyBytes,
 					key,
 					baseUrl: client.baseUrl,
@@ -354,7 +353,7 @@ export class ShareService {
 				...(session.expiresAt === undefined ? {} : { expiresAt: session.expiresAt }),
 			};
 			try {
-				this.#library.shares.insert(row);
+				await this.#library.shares.insert(ref, row);
 			} catch (error) {
 				this.#dropSession(sessionKey, session);
 				throw error;
@@ -366,9 +365,9 @@ export class ShareService {
 		}
 	}
 
-	async #pendingFor(item: LibraryItem, key: CryptoKey, remoteId: string, ownerToken: string, version: number, source: ChunkSource): Promise<PendingUpload> {
+	async #pendingFor(ref: SessionRef, item: LibraryItem, key: CryptoKey, remoteId: string, ownerToken: string, version: number, source: ChunkSource): Promise<PendingUpload> {
 		const prefix = newVersionPrefix();
-		const manifest = await buildManifest(this.#library, item, version, source.size);
+		const manifest = await buildManifest(this.#library, ref, item, version, source.size);
 		return {
 			remoteId,
 			ownerToken,
@@ -412,25 +411,25 @@ export class ShareService {
 		}
 	}
 
-	async newVersion(shareId: string): Promise<ShareSummary> {
-		const row = this.#liveRow(shareId);
+	async newVersion(ref: SessionRef, shareId: string): Promise<ShareSummary> {
+		const row = await this.#liveRow(ref, shareId);
 		return this.#track(row.artifactId, async () => {
-			await this.#publishVersion(row);
-			this.#finish(row.artifactId, row.id, "updated");
-			return this.summarize(row.id);
+			await this.#publishVersion(ref, row);
+			await this.#finish(ref, row.artifactId, row.id, "updated");
+			return await this.summarize(ref, row.id);
 		});
 	}
 
-	async #publishVersion(row: ShareRow): Promise<void> {
+	async #publishVersion(ref: SessionRef, row: ShareRow): Promise<void> {
 		if (row.host === P2P_HOST_ID) await this.#options.p2p.server.newVersion(row);
-		else await this.#newHostedVersion(row);
+		else await this.#newHostedVersion(ref, row);
 		this.#options.p2p.announce();
 	}
 
-	async #newHostedVersion(row: ShareRow): Promise<void> {
-		const item = this.#liveItem(row.artifactId);
+	async #newHostedVersion(ref: SessionRef, row: ShareRow): Promise<void> {
+		const item = await this.#liveItem(ref, row.artifactId);
 		const { client, discovery } = await this.#options.directory.resolve(row.host, row.baseUrl);
-		const source = await openChunkSource(await this.#realPath(item));
+		const source = await openChunkSource(await this.#realPath(ref, item));
 		try {
 			this.#checkPolicy(row.audience, undefined, discovery.policy, discovery.auth.oidc !== undefined, source.size);
 			const sessionKey = `version|${row.id}`;
@@ -443,19 +442,19 @@ export class ShareService {
 				const version = await client.createVersion(row.ownerToken, row.remoteId, { chunks: source.chunks, sealedBytes: sealedSize(source.size) }, this.#abort.signal);
 				const keyBytes = decodeBase64Url(row.key);
 				const key = await importContentKey(keyBytes);
-				session = { pending: await this.#pendingFor(item, key, row.remoteId, row.ownerToken, version, source), keyBytes, key, baseUrl: client.baseUrl };
+				session = { pending: await this.#pendingFor(ref, item, key, row.remoteId, row.ownerToken, version, source), keyBytes, key, baseUrl: client.baseUrl };
 				this.#sessions.set(sessionKey, session);
 			}
 			await this.#upload(row.artifactId, sessionKey, session, client, source);
 			this.#sessions.delete(sessionKey);
-			this.#library.shares.update(row.id, { version: session.pending.version, versionAt: this.#now() });
+			await this.#library.shares.update(ref, row.id, { version: session.pending.version, versionAt: this.#now() });
 		} finally {
 			await source.close();
 		}
 	}
 
-	async update(input: ShareUpdateInput): Promise<ShareSummary> {
-		const row = this.#liveRow(input.shareId);
+	async update(ref: SessionRef, input: ShareUpdateInput): Promise<ShareSummary> {
+		const row = await this.#liveRow(ref, input.shareId);
 		const audience = input.audience ?? row.audience;
 		const patch: { audience?: Audience; expiresAt?: number; allowComments?: boolean } = {};
 		if (input.expiresInDays !== undefined) patch.expiresAt = this.#now() + input.expiresInDays * DAY_MS;
@@ -473,18 +472,18 @@ export class ShareService {
 				throw new ShareError(failureMessage(error));
 			}
 		}
-		this.#library.shares.update(row.id, patch);
+		await this.#library.shares.update(ref, row.id, patch);
 		this.#options.onSharesChanged();
-		return this.summarize(row.id);
+		return await this.summarize(ref, row.id);
 	}
 
-	async revoke(shareId: string): Promise<RevokeOutcome> {
-		const row = this.#library.shares.get(shareId);
+	async revoke(ref: SessionRef, shareId: string): Promise<RevokeOutcome> {
+		const row = await this.#library.shares.get(ref, shareId);
 		if (row === undefined) throw new ShareError("that share does not exist");
 		if (row.revokedAt !== undefined) return { shareId, revokedAt: row.revokedAt };
 		const revokedAt = this.#now();
 		if (row.host === P2P_HOST_ID) {
-			this.#library.shares.update(row.id, { revokedAt });
+			await this.#library.shares.update(ref, row.id, { revokedAt });
 			await this.#options.p2p.server.forget(row.id);
 			let warning: string | undefined;
 			try {
@@ -500,23 +499,23 @@ export class ShareService {
 		} catch (error) {
 			throw new ShareError(errorMessage(error));
 		}
-		this.#library.shares.update(row.id, { revokedAt });
+		await this.#library.shares.update(ref, row.id, { revokedAt });
 		this.#options.onSharesChanged();
 		return { shareId, revokedAt };
 	}
 
-	async comments(artifactId: string): Promise<readonly CommentWithUrl[]> {
-		const live = this.#library.shares.forArtifact(artifactId).filter(row => row.revokedAt === undefined);
+	async comments(ref: SessionRef, artifactId: string): Promise<readonly CommentWithUrl[]> {
+		const live = (await this.#library.shares.forArtifact(ref, artifactId)).filter(row => row.revokedAt === undefined);
 		await this.#options.sync.catchUp(live, AbortSignal.timeout(COMMENT_CATCH_UP_MS));
-		return this.#library.comments.forArtifact(artifactId);
+		return await this.#library.comments.forArtifact(ref, artifactId);
 	}
 
-	markRead(ids: readonly string[]): RevisionSpan {
-		return this.#library.witnessed(() => this.#library.comments.markRead(ids, this.#now())).span;
+	async markRead(ref: SessionRef, ids: readonly string[]): Promise<RevisionSpan> {
+		return (await this.#library.witnessed(ref, () => this.#library.comments.markRead(ref, ids))).span;
 	}
 
-	async reply(shareId: string, body: string, anchor?: CommentAnchor): Promise<CommentWithUrl> {
-		const row = this.#liveRow(shareId);
+	async reply(ref: SessionRef, shareId: string, body: string, anchor?: CommentAnchor): Promise<CommentWithUrl> {
+		const row = await this.#liveRow(ref, shareId);
 		if (!row.allowComments) throw new ShareError("comments are turned off for this link");
 		const author = ((await this.#options.displayName?.()) ?? userInfo().username).slice(0, MAX_AUTHOR_CHARS);
 		const at = this.#now();
@@ -533,18 +532,18 @@ export class ShareService {
 		} catch (error) {
 			throw new ShareError(failureMessage(error));
 		}
-		this.#library.comments.upsert({
+		await this.#library.comments.upsert(ref, {
 			id: posted.id,
+			remoteId: posted.id,
 			shareId: row.id,
 			author,
 			body: body.trim(),
 			...(anchor === undefined ? {} : { anchor }),
-			version: row.version,
 			createdAt: posted.at,
 		});
-		this.#library.comments.markRead([posted.id], at);
-		const stored = this.#library.comments.get(posted.id);
+		const stored = await this.#library.comments.byRemoteId(ref, row.id, posted.id);
 		if (stored === undefined) throw new ShareError("the reply was posted but could not be read back");
-		return stored;
+		await this.#library.comments.markRead(ref, [stored.id]);
+		return (await this.#library.comments.get(ref, stored.id)) ?? stored;
 	}
 }

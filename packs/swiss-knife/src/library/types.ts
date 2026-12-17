@@ -4,11 +4,28 @@ import type { RevisionSpan } from "./revision";
 
 export type ArtifactId = string;
 export type EpochMs = number;
-export type ArtifactSource = "present" | "stamp" | "human";
+export type ArtifactSource = "present" | "stamp" | "human" | "pack" | "import" | "share-back";
 export type ArtifactState = "live" | "missing" | "discarded";
 export type LibrarySort = "recent" | "name" | "size" | "opened" | "relevance";
 export type ShareHostId = "p2p" | (string & {});
 export type ThumbMime = "image/webp" | "image/png" | "image/jpeg";
+
+export interface BlobDirs {
+	readonly blobsDir: string;
+	readonly palaceBlobsDir: string;
+}
+
+export interface SessionRef extends Partial<BlobDirs> {
+	readonly sessionId: string;
+	readonly token?: string;
+}
+
+export interface PackRef extends Partial<BlobDirs> {
+	readonly principal: `pack:${string}`;
+	readonly token: string;
+}
+
+export type PalaceRef = SessionRef | PackRef;
 
 export interface ShareRow {
 	readonly id: string;
@@ -31,10 +48,10 @@ export interface ShareRow {
 export interface CommentRow {
 	readonly id: string;
 	readonly shareId: string;
+	readonly remoteId?: string;
 	readonly author: string;
 	readonly body: string;
 	readonly anchor?: CommentAnchor;
-	readonly version: number;
 	readonly createdAt: EpochMs;
 	readonly readAt?: EpochMs;
 	readonly resolvedAt?: EpochMs;
@@ -78,6 +95,7 @@ export interface LibraryItem {
 	readonly openedAt?: EpochMs;
 	readonly discardedAt?: EpochMs;
 	readonly hasThumb: boolean;
+	readonly thumbKey?: string;
 	readonly shares: readonly ShareSummary[];
 }
 
@@ -144,44 +162,48 @@ export interface DiscardOutcome {
 	readonly unrevoked: readonly UnrevokedShare[];
 }
 
+export type SharePatch = Partial<Pick<ShareRow, "version" | "versionAt" | "audience" | "expiresAt" | "revokedAt" | "allowComments" | "commentsSeenAt">>;
+
 export interface LibraryShares {
-	insert(row: ShareRow): void;
-	update(id: string, patch: Partial<Pick<ShareRow, "version" | "versionAt" | "audience" | "expiresAt" | "revokedAt" | "allowComments" | "commentsSeenAt">>): void;
-	get(id: string): ShareRow | undefined;
-	summary(id: string): ShareSummary | undefined;
-	forArtifact(artifactId: ArtifactId): readonly ShareRow[];
-	live(): readonly ShareRow[];
+	insert(ref: PalaceRef, row: ShareRow): Promise<void>;
+	update(ref: PalaceRef, id: string, patch: SharePatch): Promise<void>;
+	get(ref: PalaceRef, id: string): Promise<ShareRow | undefined>;
+	summary(ref: PalaceRef, id: string): Promise<ShareSummary | undefined>;
+	forArtifact(ref: PalaceRef, artifactId: ArtifactId): Promise<readonly ShareRow[]>;
+	live(ref: PalaceRef): Promise<readonly ShareRow[]>;
 }
 
+export type CommentWithUrl = CommentRow & { readonly shareUrl: string };
+
 export interface LibraryComments {
-	upsert(row: CommentRow): boolean;
-	forArtifact(artifactId: ArtifactId, options?: { readonly unread?: boolean }): readonly (CommentRow & { readonly shareUrl: string })[];
-	get(id: string): (CommentRow & { readonly shareUrl: string }) | undefined;
-	latestId(shareId: string): string | undefined;
-	markRead(ids: readonly string[], at: EpochMs): void;
+	upsert(ref: PalaceRef, row: CommentRow): Promise<boolean>;
+	forArtifact(ref: PalaceRef, artifactId: ArtifactId, options?: { readonly unread?: boolean }): Promise<readonly CommentWithUrl[]>;
+	get(ref: PalaceRef, id: string): Promise<CommentWithUrl | undefined>;
+	byRemoteId(ref: PalaceRef, shareId: string, remoteId: string): Promise<CommentWithUrl | undefined>;
+	latestRemoteId(ref: PalaceRef, shareId: string): Promise<string | undefined>;
+	markRead(ref: PalaceRef, ids: readonly string[]): Promise<void>;
 }
 
 export interface Library {
 	readonly home: string;
-	workspaceOf(cwd: string): string;
-	query(query: LibraryQuery): LibraryPage;
-	revision(): string;
-	witnessed<T>(write: () => T): { readonly value: T; readonly span: RevisionSpan };
-	facets(scope: { readonly workspace?: string; readonly state?: "live" | "discarded" }): LibraryFacets;
-	get(id: ArtifactId): LibraryItem | undefined;
-	getByPath(realPath: string): LibraryItem | undefined;
-	stamp(input: StampInput): Promise<LibraryItem>;
-	update(id: ArtifactId, patch: ArtifactPatch): LibraryItem;
-	discard(id: ArtifactId, options: { readonly trash: boolean }): Promise<DiscardOutcome>;
-	restore(id: ArtifactId): LibraryItem;
-	check(ids: readonly ArtifactId[]): Promise<readonly Pick<LibraryItem, "id" | "state" | "size" | "mtimeMs">[]>;
-	markOpened(id: ArtifactId): void;
-	setThumb(id: ArtifactId, bytes: Uint8Array, mime: ThumbMime): Promise<RevisionSpan>;
-	thumbPath(id: ArtifactId): string | undefined;
-	isLent(realPath: string): boolean;
+	workspaceOf(ref: SessionRef): Promise<string | undefined>;
+	query(ref: SessionRef, query: LibraryQuery): Promise<LibraryPage>;
+	revision(ref: PalaceRef): Promise<string>;
+	witnessed<T>(ref: PalaceRef, write: () => Promise<T>): Promise<{ readonly value: T; readonly span: RevisionSpan }>;
+	facets(ref: PalaceRef, scope: { readonly workspace?: string; readonly state?: "live" | "discarded" }): Promise<LibraryFacets>;
+	get(ref: PalaceRef, id: ArtifactId): Promise<LibraryItem | undefined>;
+	getByPath(ref: PalaceRef, realPath: string): Promise<LibraryItem | undefined>;
+	stamp(ref: SessionRef, input: StampInput): Promise<LibraryItem>;
+	update(ref: SessionRef, id: ArtifactId, patch: ArtifactPatch): Promise<LibraryItem>;
+	discard(ref: SessionRef, id: ArtifactId, options: { readonly trash: boolean }): Promise<DiscardOutcome>;
+	restore(ref: SessionRef, id: ArtifactId): Promise<LibraryItem>;
+	check(ref: PalaceRef, ids: readonly ArtifactId[]): Promise<readonly Pick<LibraryItem, "id" | "state" | "size" | "mtimeMs">[]>;
+	markOpened(ref: SessionRef, id: ArtifactId): Promise<void>;
+	setThumb(ref: SessionRef, id: ArtifactId, bytes: Uint8Array, mime: ThumbMime): Promise<RevisionSpan>;
+	thumbPath(ref: PalaceRef, id: ArtifactId): Promise<string | undefined>;
+	isLent(ref: PalaceRef, realPath: string): Promise<boolean>;
 	readonly shares: LibraryShares;
 	readonly comments: LibraryComments;
-	close(): void;
 }
 
 export type RevokeRemote = (share: ShareRow) => Promise<void>;

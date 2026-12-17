@@ -1,18 +1,17 @@
+/** The Library's revision marker around one call's writes. `foreign` says another writer committed inside it. */
 export interface RevisionSpan {
 	readonly before: string;
 	readonly after: string;
+	readonly foreign?: true;
 }
 
-export function revisionMarker(own: number, foreign: number): string {
-	return `${own}:${foreign}`;
-}
-
-function foreignOf(marker: string): string {
-	return marker.slice(marker.indexOf(":") + 1);
+/** The seq of a `<replica>:<seq>` marker. */
+export function seqOf(revision: string): number {
+	return Number(revision.slice(revision.lastIndexOf(":") + 1));
 }
 
 export function isOwnWrite(span: RevisionSpan, last: string | undefined): boolean {
-	return span.before === last && foreignOf(span.before) === foreignOf(span.after);
+	return span.before === last && span.foreign !== true;
 }
 
 export function spanOf(content: unknown): RevisionSpan | undefined {
@@ -20,5 +19,6 @@ export function spanOf(content: unknown): RevisionSpan | undefined {
 	const { revision } = content;
 	if (typeof revision !== "object" || revision === null || !("before" in revision) || !("after" in revision)) return undefined;
 	const { before, after } = revision;
-	return typeof before === "string" && typeof after === "string" ? { before, after } : undefined;
+	if (typeof before !== "string" || typeof after !== "string") return undefined;
+	return "foreign" in revision && revision.foreign === true ? { before, after, foreign: true } : { before, after };
 }

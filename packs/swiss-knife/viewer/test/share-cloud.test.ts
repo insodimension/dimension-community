@@ -65,6 +65,7 @@ beforeEach(async () => {
 	content = randomFile(SIZE);
 	item = await world.addFile("clip.bin", content);
 	runtime = startShareRuntime({
+		background: world.background,
 		library: world.library,
 		fence: world.fence,
 		home: world.home,
@@ -85,10 +86,10 @@ describe("sharing to Dimension cloud, a real artifact host that is also the buil
 		const listing = await runtime.directory.list();
 		expect(listing.hosts.map(entry => `${entry.id}:${entry.status}`)).toEqual(["p2p:ok", "cloud:ok"]);
 
-		const created = await runtime.service.create({ artifactId: item.id, host: "cloud", audience: link, allowComments: false });
+		const created = await runtime.service.create(world.ref, { artifactId: item.id, host: "cloud", audience: link, allowComments: false });
 		expect(placeOf(created)).toBe("On Dimension cloud");
 		expect(parseShareLink(created.link)?.base).toBe(DEFAULT_RELAY_URL);
-		expect(world.library.shares.get(created.id)).toMatchObject({ host: "cloud", baseUrl: DEFAULT_RELAY_URL });
+		expect((await world.library.shares.get(world.ref, created.id))).toMatchObject({ host: "cloud", baseUrl: DEFAULT_RELAY_URL });
 
 		const opened = await readBack(created.link, 1);
 		expect(opened).toMatchObject({ name: "clip.bin", size: SIZE });
@@ -97,26 +98,26 @@ describe("sharing to Dimension cloud, a real artifact host that is also the buil
 
 	test("an existing cloud share keeps updating where it lives, even after sharing is pointed at another relay", async () => {
 		await world.writeHosts({ hosts: [] });
-		const created = await runtime.service.create({ artifactId: item.id, host: "cloud", audience: link, allowComments: false });
+		const created = await runtime.service.create(world.ref, { artifactId: item.id, host: "cloud", audience: link, allowComments: false });
 		const edited = randomFile(ASP_CHUNK_BYTES + 5);
 		await writeFile(item.path, edited);
 		await world.writeHosts({ relay: "https://relay.elsewhere.example", hosts: [] });
 
-		const updated = await runtime.service.newVersion(created.id);
+		const updated = await runtime.service.newVersion(world.ref, created.id);
 		expect(updated).toMatchObject({ host: "cloud", version: 2 });
 		const opened = await readBack(created.link, 2);
 		expect(opened.size).toBe(edited.byteLength);
 		expect(Buffer.compare(opened.bytes, edited)).toBe(0);
 
 		const day = 86_400_000;
-		const shortened = await runtime.service.update({ shareId: created.id, expiresInDays: 7 });
+		const shortened = await runtime.service.update(world.ref, { shareId: created.id, expiresInDays: 7 });
 		expect(shortened.expiresAt).toBeGreaterThan(Date.now() + 6 * day);
 		expect(shortened.expiresAt).toBeLessThan(Date.now() + 8 * day);
 	});
 
 	test("when the administrator's approved servers leave cloud out, the share is refused in words and none is made", async () => {
 		await world.writeHosts({ policy: { only: ["corp"] }, hosts: [] });
-		await expect(runtime.service.create({ artifactId: item.id, host: "cloud", audience: link, allowComments: false })).rejects.toThrow("administrator");
-		expect(world.library.shares.live()).toHaveLength(0);
+		await expect(runtime.service.create(world.ref, { artifactId: item.id, host: "cloud", audience: link, allowComments: false })).rejects.toThrow("administrator");
+		expect((await world.library.shares.live(world.ref))).toHaveLength(0);
 	});
 });

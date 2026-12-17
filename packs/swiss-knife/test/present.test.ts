@@ -6,7 +6,6 @@ import { mkdir, open, readFile, realpath, rm, stat, symlink, writeFile } from "n
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { formatByteSize, PRESENTED_KIND_LABELS, type PresentedItem, type PresentedSnapshot } from "@dimension/sdk/presentation";
-import { createLibrary } from "../src/library/library";
 import {
 	type KeepSnapshot,
 	MAX_RESULT_SNAPSHOT_BYTES,
@@ -20,6 +19,11 @@ import {
 } from "../src/present";
 import { denyReason } from "../viewer/src/fence";
 import { blankPng, decodeThumb, fakeBlobStore, flatPng, loadTools, makeTempDir, noisePng, orientedJpeg, tinyBmp, toolContext } from "./fixtures";
+import { palaceFixture } from "./palace-fixture";
+
+const noLibrary = (): never => {
+	throw new Error("present never opens the Library");
+};
 
 const PACK = join(import.meta.dir, "..");
 const KIB = 1024;
@@ -401,11 +405,11 @@ describe("present: what the model is told", () => {
 	test("the result content is one short text block: no pixels, no base64", async () => {
 		const file = join(base, "noisy.png");
 		await writeFile(file, noisePng(800, 600, 1));
-		const library = await createLibrary({ home: join(base, "library-home") });
+		const fixture = await palaceFixture(join(base, "palace-home"));
 		try {
-			const { tools } = await loadTools(join(PACK, "src", "index.ts"), { library: async () => library });
+			const { tools } = await loadTools(join(PACK, "src", "index.ts"), { library: noLibrary, palace: () => fixture.door });
 			const tool = tools.find(candidate => candidate.name === "present");
-			const result = await tool?.execute("t1", { path: file }, undefined, undefined, toolContext(base));
+			const result = await tool?.execute("t1", { path: file }, undefined, undefined, toolContext(base, fakeBlobStore(fixture.blobDirs.blobsDir, true)));
 
 			const image = result?.details.images?.[0];
 			expect(image?.data.length, "the lane does carry a thumbnail").toBeGreaterThan(1000);
@@ -415,17 +419,20 @@ describe("present: what the model is told", () => {
 			expect(block?.text).toStartWith(`Presented noisy.png (${PRESENTED_KIND_LABELS.image}, `);
 			expect(block?.text).not.toContain(image?.data ?? "");
 			expect(block?.text).not.toMatch(/[A-Za-z0-9+/=]{100,}/);
+			expect((await fixture.palace.query({ q: "fileByPath", path: file }))?.file.name).toBe("noisy.png");
 		} finally {
-			library.close();
+			await fixture.close();
 		}
 	}, 30_000);
 
-	test("a library that cannot be opened never fails the presentation", async () => {
+	test("a palace that refuses the filing never fails the presentation", async () => {
 		const file = join(base, "shot.png");
 		const { tools } = await loadTools(join(PACK, "src", "index.ts"), {
-			library: async () => {
-				throw new Error("library.db is locked");
-			},
+			library: noLibrary,
+			palace: () => ({
+				query: () => Promise.reject(new Error("present never reads the Palace")),
+				write: () => Promise.reject(new Error("the personal store writer stopped")),
+			}),
 		});
 		const tool = tools.find(candidate => candidate.name === "present");
 		const result = await tool?.execute("t1", { path: file }, undefined, undefined, toolContext(base));
@@ -708,16 +715,16 @@ describe("present: the copy a card opens is the file as it was presented", () =>
 		});
 	});
 
-	test("through the tool the copy goes to the session's blob store: the file's own bytes, its extension, and the store's own path and ref", async () => {
+	test("through the tool the copy goes to the session's blob store: the file's own bytes, its extension, and the store's own path and ref, and the palace keeps that copy", async () => {
 		await inFolder("through-the-tool", async folder => {
 			const notes = join(folder, "Notes.MD");
 			const shot = join(folder, "shot.png");
 			await writeFile(notes, "# Notes\n\nhello\n");
 			await writeFile(shot, noisePng(64, 64, 9));
-			const blobs = fakeBlobStore();
-			const library = await createLibrary({ home: join(base, "library-home-copies") });
+			const fixture = await palaceFixture(join(base, "palace-home-copies"));
+			const blobs = fakeBlobStore(fixture.blobDirs.blobsDir, true);
 			try {
-				const { tools } = await loadTools(join(PACK, "src", "index.ts"), { library: async () => library });
+				const { tools } = await loadTools(join(PACK, "src", "index.ts"), { library: noLibrary, palace: () => fixture.door });
 				const tool = tools.find(candidate => candidate.name === "present");
 				const result = await tool?.execute("t1", { path: [notes, shot] }, undefined, undefined, toolContext(base, blobs));
 
@@ -726,9 +733,10 @@ describe("present: the copy a card opens is the file as it was presented", () =>
 					const blob = blobs.stored[index];
 					expect(blob?.bytes.equals(await readFile(file)), `${file} was copied whole`).toBe(true);
 					expect(result?.details.presentation.items[index]?.snapshot).toStrictEqual({ path: blob?.displayPath, ref: blob?.ref });
+					expect((await fixture.palace.query({ q: "fileByPath", path: file }))?.file).toMatchObject({ storage: "kept", sha256: blob?.hash });
 				}
 			} finally {
-				library.close();
+				await fixture.close();
 			}
 		});
 	}, 30_000);

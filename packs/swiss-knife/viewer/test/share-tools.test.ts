@@ -3,6 +3,7 @@ import { parseShareLink } from "@dimension/sdk/artifact-share";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { ARTIFACTORY_HOST_CONTEXT_META_KEY } from "@dimension/sdk/artifactory";
 import { z } from "zod";
 import type { ShareRow } from "../../src/library/types";
 import { registerShareTools, type ShareRuntime, startShareRuntime } from "../src/share";
@@ -29,15 +30,15 @@ let runtime: ShareRuntime;
 let client: Client;
 
 async function call(name: string, args: Record<string, unknown>) {
-	return client.callTool({ name, arguments: args });
+	return client.callTool({ name, arguments: args, _meta: { [ARTIFACTORY_HOST_CONTEXT_META_KEY]: world.ref } });
 }
 
 beforeEach(async () => {
 	world = await makeWorld();
 	host = FakeHost.start({ uploadToken: "up-token" });
-	runtime = startShareRuntime({ library: world.library, fence: world.fence, home: world.home, log: () => undefined });
+	runtime = startShareRuntime({ library: world.library, background: world.background, fence: world.fence, home: world.home, log: () => undefined });
 	const server = new McpServer({ name: "share-test", version: "0" });
-	registerShareTools(server, runtime);
+	registerShareTools(server, () => runtime);
 	const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
 	client = new Client({ name: "view", version: "0" });
 	await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
@@ -99,19 +100,20 @@ describe("the share tools the Library View calls", () => {
 			allowComments: true,
 			createdAt: world.clock.now,
 		};
-		world.library.shares.insert(share);
-		world.library.comments.upsert({ id: "c1", shareId: share.id, author: "Ana", body: "first", version: 1, createdAt: world.clock.now });
-		const unread = world.library.revision();
+		await world.library.shares.insert(world.ref, share);
+		await world.library.comments.upsert(world.ref, { id: "c1", shareId: share.id, author: "Ana", body: "first", createdAt: world.clock.now });
+		const commentId = (await world.library.comments.byRemoteId(world.ref, share.id, "c1"))?.id ?? "";
+		const unread = (await world.library.revision(world.ref));
 
-		const marked = await call("share_mark_read", { ids: ["c1"] });
-		const read = world.library.revision();
+		const marked = await call("share_mark_read", { ids: [commentId] });
+		const read = (await world.library.revision(world.ref));
 
 		expect(marked.isError).toBeFalsy();
 		expect(read).not.toBe(unread);
 		expect(marked.structuredContent).toEqual({ revision: { before: unread, after: read } });
-		expect(world.library.get(item.id)?.shares[0]).toMatchObject({ comments: 1, unread: 0 });
+		expect((await world.library.get(world.ref, item.id))?.shares[0]).toMatchObject({ comments: 1, unread: 0 });
 
-		const again = await call("share_mark_read", { ids: ["c1", "no-such-comment"] });
+		const again = await call("share_mark_read", { ids: [commentId, "no-such-comment"] });
 
 		expect(again.structuredContent).toEqual({ revision: { before: read, after: read } });
 	});

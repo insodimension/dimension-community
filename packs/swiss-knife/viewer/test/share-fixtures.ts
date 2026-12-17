@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Server } from "bun";
 import type { SharePolicy } from "@dimension/sdk/artifact-share";
-import { createLibrary } from "../../src/library/library";
-import type { Library, LibraryItem } from "../../src/library/types";
+import type { Library, LibraryItem, PackRef, SessionRef } from "../../src/library/types";
+import { palaceFixture } from "../../test/palace-fixture";
 import { createFence, type Fence } from "../src/fence";
 
 export interface World {
@@ -13,6 +13,9 @@ export interface World {
 	readonly library: Library;
 	readonly fence: Fence;
 	readonly clock: { now: number };
+	readonly ref: SessionRef;
+	readonly pack: PackRef;
+	readonly background: () => Promise<PackRef>;
 	addFile(name: string, content: Uint8Array | string): Promise<LibraryItem>;
 	writeHosts(value: unknown): Promise<void>;
 	cleanup(): Promise<void>;
@@ -22,26 +25,31 @@ export async function makeWorld(): Promise<World> {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "share-client-")));
 	const home = join(root, "home");
 	const clock = { now: Date.now() };
-	const library = await createLibrary({ home, now: () => clock.now, revokeRemote: async () => undefined, trash: async () => undefined });
-	const fence = createFence({ home: root, env: {}, indexed: library });
+	const palace = await palaceFixture(home, { revokeRemote: async () => undefined, trash: async () => undefined });
+	const { library, pack } = palace;
+	const ref = palace.session();
+	const fence = createFence({ home: root, env: {}, indexed: async real => library.isLent(pack, real) });
 	return {
 		root,
 		home,
 		library,
 		fence,
 		clock,
+		ref,
+		pack,
+		background: async () => pack,
 		async addFile(name, content) {
 			const path = join(root, "files", name);
 			await mkdir(join(root, "files"), { recursive: true });
 			await writeFile(path, content);
-			return library.stamp({ path, source: "human" });
+			return library.stamp(ref, { path, source: "human" });
 		},
 		async writeHosts(value) {
 			await mkdir(join(home, "artifacts"), { recursive: true });
 			await writeFile(join(home, "artifacts", "hosts.json"), JSON.stringify(value));
 		},
 		async cleanup() {
-			library.close();
+			await palace.close();
 			await rm(root, { recursive: true, force: true });
 		},
 	};
@@ -258,9 +266,9 @@ export class FakeHost {
 	}
 }
 
-export async function until(condition: () => boolean, label: string, timeoutMs = 4000): Promise<void> {
+export async function until(condition: () => boolean | Promise<boolean>, label: string, timeoutMs = 4000): Promise<void> {
 	const deadline = Date.now() + timeoutMs;
-	while (!condition()) {
+	while (!(await condition())) {
 		if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
 		await new Promise<void>(resolve => setImmediate(resolve));
 	}

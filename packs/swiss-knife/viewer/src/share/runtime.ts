@@ -1,4 +1,5 @@
-import type { Library } from "../../../src/library/types";
+import type { Library, PackRef } from "../../../src/library/types";
+import { errorMessage } from "../../../src/library/errors";
 import type { Fence } from "../fence";
 import { CommentSync } from "./comments";
 import { HostDirectory } from "./directory";
@@ -13,6 +14,7 @@ export const RECONCILE_INTERVAL_MS = 30_000;
 
 export interface ShareRuntimeDeps {
 	readonly library: Library;
+	readonly background: () => Promise<PackRef>;
 	readonly fence: Fence;
 	readonly home: string;
 	readonly fetch?: typeof fetch;
@@ -38,6 +40,7 @@ export function startShareRuntime(deps: ShareRuntimeDeps): ShareRuntime {
 	const directory = new HostDirectory(store, { ...(deps.fetch === undefined ? {} : { fetch: deps.fetch }), ...(deps.retry === undefined ? {} : { retry: deps.retry }) });
 	const p2p = new P2pRuntime({
 		library: deps.library,
+		ref: deps.background,
 		fence: deps.fence,
 		store: new P2pStore(deps.home),
 		relay: async () => {
@@ -50,6 +53,7 @@ export function startShareRuntime(deps: ShareRuntimeDeps): ShareRuntime {
 	});
 	const sync: CommentSync = new CommentSync({
 		library: deps.library,
+		ref: deps.background,
 		log,
 		onShareEnded: () => reconcile(),
 		...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
@@ -66,7 +70,11 @@ export function startShareRuntime(deps: ShareRuntimeDeps): ShareRuntime {
 
 	function reconcile(): void {
 		const now = Date.now();
-		sync.reconcile(deps.library.shares.live().filter(row => row.expiresAt === undefined || row.expiresAt > now));
+		void deps
+			.background()
+			.then(ref => deps.library.shares.live(ref))
+			.then(rows => sync.reconcile(rows.filter(row => row.expiresAt === undefined || row.expiresAt > now)))
+			.catch(error => log(`could not read the live shares: ${errorMessage(error)}`));
 		void p2p.reconcile();
 	}
 

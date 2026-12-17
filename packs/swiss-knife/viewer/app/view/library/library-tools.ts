@@ -158,8 +158,8 @@ export function createLibraryTools(app: Pick<App, "callServerTool" | "sendMessag
 	};
 }
 
-export function thumbUrl(base: string, item: Pick<LibraryItem, "id" | "presentedAt">, bump: number): string {
-	return `${base}/${encodeURIComponent(item.id)}?v=${item.presentedAt}-${bump}`;
+export function thumbUrl(base: string, item: Pick<LibraryItem, "id" | "presentedAt" | "thumbKey">, bump: number): string {
+	return `${base}/${encodeURIComponent(item.id)}?v=${item.thumbKey ?? item.presentedAt}-${bump}`;
 }
 
 export function errorText(error: unknown): string {

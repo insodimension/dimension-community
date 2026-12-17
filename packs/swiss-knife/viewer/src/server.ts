@@ -2,15 +2,19 @@ import { readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ARTIFACTORY_HOST_CONTEXT_ENDED_METHOD } from "@dimension/sdk/artifactory";
 import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { createLibrary, engineHome, type Library } from "../../src/library";
+import { engineHome } from "../../src/library/paths";
+import { createPalaceLibrary, type PalaceLink } from "../../src/library/palace-library";
+import type { Library, PackRef } from "../../src/library/types";
 import { readChunk } from "./chunk";
 import { MAX_CHUNK_BYTES, mediaTokenSchema, VIEWER_VIEW_URI } from "./contract";
 import { createFence, type Fence } from "./fence";
 import { registerLibraryTools } from "./library-tools";
 import { type MediaServer, startMediaServer } from "./media-server";
+import { declareLibraryCutover, refFromMeta, viewerPackRef, viewerPalaceLink } from "./palace-link";
 import { registerShareTools, type ShareRuntime, startShareRuntime } from "./share";
 import { APP_ONLY, describeError, failure, openViewedFile } from "./tool-support";
 
@@ -32,54 +36,65 @@ export interface ViewerServerOptions {
 	readonly fence?: Fence;
 	readonly env?: NodeJS.ProcessEnv;
 	readonly home?: string;
-	readonly library?: Library;
-}
-
-async function openOwnLibrary(home: string): Promise<Library | undefined> {
-	try {
-		return await createLibrary({ home });
-	} catch (error) {
-		console.error(`viewer library: the artifact library is unavailable (${describeError(error)}); documents still open`);
-		return undefined;
-	}
+	readonly link?: PalaceLink;
+	readonly packRef?: () => Promise<PackRef>;
 }
 
 export async function createViewerServer(options: ViewerServerOptions = {}): Promise<McpServer> {
 	const env = options.env ?? process.env;
 	const userHome = options.home ?? homedir();
 	const home = engineHome(env, userHome);
-	const ownedLibrary = options.library === undefined ? await openOwnLibrary(home) : undefined;
-	const library = options.library ?? ownedLibrary;
+	const server = new McpServer({ name: "dimension-community-viewer", version: "0.1.0" });
+	const link = options.link ?? viewerPalaceLink(server);
+	const library = createPalaceLibrary({ home, link });
+	const background = options.packRef ?? viewerPackRef(server);
+	server.server.oninitialized = () => {
+		declareLibraryCutover(link, background).catch(error => {
+			if (!closed) console.error(`viewer: the host was not told the Library runs on the Palace: ${describeError(error)}`);
+		});
+	};
 	const fence =
 		options.fence ??
 		createFence({
 			home: userHome,
 			env,
-			...(library === undefined ? {} : { indexed: library }),
+			indexed: async (real, meta) => {
+				try {
+					return await library.isLent(refFromMeta(meta) ?? (await background()), real);
+				} catch (error) {
+					console.error(`viewer fence: the library could not be asked about ${JSON.stringify(real)}: ${describeError(error)}`);
+					return false;
+				}
+			},
 			log: detail => console.error(`viewer fence: ${detail}`),
 		});
 	const viewDir = options.viewDir ?? fileURLToPath(new URL("./dist/", import.meta.url));
-	const server = new McpServer({ name: "dimension-community-viewer", version: "0.1.0" });
 
 	let media: MediaServer | undefined;
 	let share: ShareRuntime | undefined;
+	let closed = false;
+	const shareRuntime = (): ShareRuntime => {
+		if (closed) throw new Error("the viewer is shutting down");
+		share ??= startShareRuntime({ library, background, fence, home });
+		return share;
+	};
 	async function release(): Promise<void> {
-		try {
-			await Promise.all([media?.close(), share?.close()]);
-		} finally {
-			ownedLibrary?.close();
-		}
+		closed = true;
+		await Promise.all([media?.close(), share?.close()]);
 	}
 
 	try {
 		const html = await readFile(join(viewDir, "index.html"), "utf8");
-		media = await startMediaServer(fence, Date.now, library);
-		share = library === undefined ? undefined : startShareRuntime({ library, fence, home });
+		media = await startMediaServer(fence, Date.now, (ref, id) => library.thumbPath(ref, id));
+		server.server.setNotificationHandler(
+			z.object({ method: z.literal(ARTIFACTORY_HOST_CONTEXT_ENDED_METHOD), params: z.object({ sessionId: z.string() }).passthrough() }),
+			async notification => media?.forgetSession(notification.params.sessionId),
+		);
 		server.server.onclose = () => {
 			void release().catch(error => console.error(error));
 		};
-		await registerViewer(server, { fence, html, viewDir, media, library });
-		if (share !== undefined) registerShareTools(server, share);
+		await registerViewer(server, { fence, html, viewDir, media, library, wakeSharing: () => void shareRuntime() });
+		registerShareTools(server, shareRuntime);
 	} catch (error) {
 		await release();
 		throw error;
@@ -92,10 +107,11 @@ interface ViewerParts {
 	readonly html: string;
 	readonly viewDir: string;
 	readonly media: MediaServer;
-	readonly library: Library | undefined;
+	readonly library: Library;
+	readonly wakeSharing: () => void;
 }
 
-async function registerViewer(server: McpServer, { fence, html, viewDir, media, library }: ViewerParts): Promise<void> {
+async function registerViewer(server: McpServer, { fence, html, viewDir, media, library, wakeSharing }: ViewerParts): Promise<void> {
 	const metadata = { ui: { prefersBorder: false, permissions: { clipboardWrite: {} }, csp: { resourceDomains: [media.origin] } } };
 	registerAppResource(server, "Viewer", VIEWER_VIEW_URI, { _meta: metadata }, async () => ({
 		contents: [{ uri: VIEWER_VIEW_URI, mimeType: RESOURCE_MIME_TYPE, text: html, _meta: metadata }],
@@ -207,5 +223,5 @@ async function registerViewer(server: McpServer, { fence, html, viewDir, media, 
 		return { content: [{ type: "text", text: alive ? "Recording still held." : "Recording no longer held." }], structuredContent: { alive } };
 	});
 
-	if (library !== undefined) registerLibraryTools(server, { library, fence, media });
+	registerLibraryTools(server, { library, fence, media, wakeSharing });
 }
