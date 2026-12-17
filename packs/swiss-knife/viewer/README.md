@@ -21,7 +21,7 @@ folder is the deep reference. The View is `app/view` (built to `app/dist`); the 
 | `library_facets { workspace?, state? }` | the View only | `{ kinds, workspaces, tags, starred, shared, discarded }` for the filter column. `tags` is `[{ tag, count }]` for the files in scope, most used first (at most 200), one entry per tag whatever its capitals. |
 | `library_revision {}` | the View only | `{ revision }`: one marker, `<replica>:<seq>`, the Personal Palace store's replica id and the newest op sequence it has written, so it moves on any write to the Library: this View's, the share runtime's (the comment stream), an agent's, or another window's. The View reads it every 3 s while its document is visible and its tab is the one in front, and reloads the list in place when it moves. |
 | `library_check { ids }` | the View only | Stats up to 200 files in batches of 32, marks a gone file `missing` (and a returned one `live`), refreshes size and mtime, and answers `{ items: [{ id, state, size, mtimeMs }] }`. |
-| `library_update { id, title?, note?, tags?, starred?, durationMs? }` | the View only | `{ item, revision }`. `null` clears a title or note. `revision` is `{ before, after }`, the marker read either side of the write itself; every tool that records a write of the View's own (this one, `library_open`, `library_set_thumb`, `share_mark_read`) answers with one. |
+| `library_update { id, title?, note?, tags?, starred?, durationMs? }` | the View only | `{ item, revision }`. `null` clears a title or note. `revision` is `{ before, after, foreign? }`, the marker read either side of the write itself, with `foreign: true` when the marker moved by more than the call's own ops (another writer committed inside it); every tool that records a write of the View's own (this one, `library_open`, `library_set_thumb`, `share_mark_read`) answers with one. |
 | `library_stamp { path }` | the View only | A person's Add file: `{ item }`. The deny table refuses secrets; a discarded file comes back for a human add. |
 | `library_discard { id, trash }` / `library_restore { id }` | the View only | `{ item, trashed, trashError?, revoked, unrevoked }`: shares revoked on their host (`unrevoked` names any the host would not revoke; they are stopped here anyway), the thumbnail deleted, and with `trash` the file sent to the OS recycle bin (never deleted outright; a failed trash is `trashError`). Restore works for 30 days. |
 | `library_discard_default { id }` | the View only | `{ trash }`: the Discard dialog's box, ticked unless `git ls-files --error-unmatch` finds the file tracked. |
@@ -246,9 +246,10 @@ the shared cell with an artifact's kind, badges and shares):
   same key as any answer); one that fails keeps the rows on screen and is tried again on the next beat. The open
   Comments sheet refetches when the item's comment or unread count moves. The View's own writes do not reload the list:
   each answers with its `revision` span (`src/library/revision.ts`), and the poll takes the span's `after` as the marker
-  it holds when `before` is the marker it last read. A write before the span still moves the marker and reloads. Every
-  writer moves the one `<replica>:<seq>` counter, so a write from another connection (an agent, the comment stream,
-  another window) that commits inside the span is absorbed with it and shows at the next marker move.
+  it holds only when `before` is the marker it last read and the span is not `foreign`. Every writer moves the one
+  `<replica>:<seq>` counter, so the span counts its own ops from its write receipts: when the marker moved by more,
+  another connection (an agent, the comment stream, another window) committed inside it, and the list reloads. A write
+  before the span reloads it too.
 - **Artifact page** (`library/artifact-page.tsx`). Clicking or Enter on a card opens the file on its own page, drawn by
   the same document renderer as a tab. One bar on top: back to the Library, the name (rename in place), star, and View,
   Comments (count and unread dot), Share and Details, each named by its text at every width (visually hidden below `sm`, with a tooltip). Comments, Share and Details open as sheets under the bar, never a
