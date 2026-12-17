@@ -31668,8 +31668,8 @@ function pathKey(path3, platform = process.platform) {
 // ../src/library/palace-library.ts
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { mkdir, open, realpath, rename, stat, writeFile } from "node:fs/promises";
-import { basename as basename2, isAbsolute, join, resolve as resolve2 } from "node:path";
+import { open, realpath, stat } from "node:fs/promises";
+import { basename as basename3, isAbsolute, join as join2, resolve as resolve2 } from "node:path";
 
 // ../../../../packages/palace-store/src/anchors.ts
 var AnchorError = class extends Error {
@@ -31789,6 +31789,222 @@ function commentMark(comment) {
       blockId: projected.blockId
     }
   };
+}
+
+// ../../../lib/durable-file.mjs
+import { randomBytes } from "node:crypto";
+import * as fs from "node:fs";
+import * as path from "node:path";
+var BACKUP_SUFFIX = ".bak";
+var RENAME_RETRY_CODES = { EPERM: true, EBUSY: true, EACCES: true };
+var RENAME_BACKOFF_MS = [1, 2, 4, 8, 16, 32, 64, 128, 256, 256, 256, 256, 256];
+var syncSleepCell = new Int32Array(new SharedArrayBuffer(4));
+var foldersHaveNoFsync = process.platform === "win32";
+var filesHaveNoModes = process.platform === "win32";
+var DurableFileUnreadableError = class extends Error {
+  constructor(filePath, reason, quarantinedAt) {
+    super(
+      `${filePath} could not be read (${reason}) and has no readable backup; it was left in place${quarantinedAt ? ` and copied to ${quarantinedAt}` : ""}. Restore it before writing.`
+    );
+    this.name = "DurableFileUnreadableError";
+    this.filePath = filePath;
+    this.reason = reason;
+    this.quarantinedAt = quarantinedAt;
+  }
+};
+function backupPathOf(filePath) {
+  return `${filePath}${BACKUP_SUFFIX}`;
+}
+function parseJsonBytes(bytes) {
+  return JSON.parse(bytes.toString("utf8"));
+}
+var codeOf = (error51) => typeof error51 === "object" && error51 !== null ? error51.code : void 0;
+var isMissing = (error51) => codeOf(error51) === "ENOENT";
+var isHeldByAnotherProcess = (error51) => Object.hasOwn(RENAME_RETRY_CODES, codeOf(error51));
+var stagingPathOf = (filePath) => `${filePath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+var toBuffer = (data) => typeof data === "string" ? Buffer.from(data, "utf8") : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+function defectOf(bytes) {
+  if (bytes.length === 0) return "zero-length";
+  for (let index = 0; index < bytes.length; index++) if (bytes[index] !== 0) return void 0;
+  return "NUL-filled";
+}
+function parsesWhole(bytes, parse4) {
+  if (defectOf(bytes) !== void 0) return false;
+  try {
+    parse4(bytes);
+    return true;
+  } catch {
+    return false;
+  }
+}
+var permissionsOf = (stats) => stats === void 0 || filesHaveNoModes ? void 0 : stats.mode & 511;
+async function existingMode(filePath) {
+  if (filesHaveNoModes) return void 0;
+  try {
+    return permissionsOf(await fs.promises.stat(filePath));
+  } catch (error51) {
+    if (isMissing(error51)) return void 0;
+    throw error51;
+  }
+}
+var narrowerMode = (left, right) => left === void 0 ? right : right === void 0 ? left : left & right;
+async function fsyncDirectory(directory) {
+  if (foldersHaveNoFsync) return;
+  let handle;
+  try {
+    handle = await fs.promises.open(directory, "r");
+    await handle.sync();
+  } catch {
+    return;
+  } finally {
+    await handle?.close();
+  }
+}
+async function stage(stagedPath, bytes, mode) {
+  const handle = await fs.promises.open(stagedPath, "wx", mode);
+  try {
+    if (mode !== void 0 && !filesHaveNoModes) await handle.chmod(mode);
+    await handle.writeFile(bytes);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+async function renameOverHeldTarget(from, to) {
+  for (const backoffMs of RENAME_BACKOFF_MS) {
+    try {
+      await fs.promises.rename(from, to);
+      return;
+    } catch (error51) {
+      if (!isHeldByAnotherProcess(error51)) throw error51;
+    }
+    await new Promise((resolve3) => setTimeout(resolve3, backoffMs));
+  }
+  await fs.promises.rename(from, to);
+}
+async function publish(targetPath, bytes, mode) {
+  const stagedPath = stagingPathOf(targetPath);
+  try {
+    await stage(stagedPath, bytes, mode);
+    await renameOverHeldTarget(stagedPath, targetPath);
+  } catch (error51) {
+    await fs.promises.rm(stagedPath, { force: true });
+    throw error51;
+  }
+}
+async function readPrevious(filePath) {
+  let handle;
+  try {
+    handle = await fs.promises.open(filePath, "r");
+  } catch (error51) {
+    if (isMissing(error51)) return void 0;
+    throw error51;
+  }
+  try {
+    return { mode: permissionsOf(await handle.stat()), bytes: await handle.readFile() };
+  } finally {
+    await handle.close();
+  }
+}
+async function writeFileAtomic(filePath, data, options2 = {}) {
+  const directory = path.dirname(filePath);
+  await fs.promises.mkdir(directory, { recursive: true });
+  const bytes = toBuffer(data);
+  const backup = options2.backup;
+  if (backup === void 0) {
+    await publish(filePath, bytes, options2.mode ?? await existingMode(filePath));
+  } else {
+    const previous = await readPrevious(filePath);
+    if (previous !== void 0 && parsesWhole(previous.bytes, backup.parse)) {
+      await publish(backupPathOf(filePath), previous.bytes, narrowerMode(options2.mode, previous.mode));
+    }
+    await publish(filePath, bytes, options2.mode ?? previous?.mode);
+  }
+  await fsyncDirectory(directory);
+}
+async function readIfPresent(filePath) {
+  try {
+    return await fs.promises.readFile(filePath);
+  } catch (error51) {
+    if (isMissing(error51)) return void 0;
+    throw error51;
+  }
+}
+var quarantineName = (filePath, stats) => `${filePath}.corrupt-${stats ? Math.trunc(stats.mtimeMs).toString(36) : Date.now().toString(36)}`;
+var describeFailure = (error51) => error51 instanceof Error ? error51.message : String(error51);
+async function quarantine(filePath, bytes) {
+  try {
+    const stats = await fs.promises.stat(filePath).catch(() => void 0);
+    const target = quarantineName(filePath, stats);
+    const existing = await fs.promises.lstat(target).catch((error51) => {
+      if (isMissing(error51)) return void 0;
+      throw error51;
+    });
+    if (existing === void 0) await publish(target, bytes, permissionsOf(stats));
+    return target;
+  } catch (error51) {
+    console.error(`Could not keep a copy of the unreadable ${filePath}: ${describeFailure(error51)}`);
+    return void 0;
+  }
+}
+function parseBytes(bytes, parse4) {
+  const defect = defectOf(bytes);
+  if (defect !== void 0) return { ok: false, reason: defect };
+  try {
+    return { ok: true, value: parse4(bytes) };
+  } catch (error51) {
+    return { ok: false, reason: describeFailure(error51) };
+  }
+}
+function recoverFromBackup(filePath, reason, quarantinedAt, backup, parse4) {
+  const restored = backup === void 0 ? void 0 : parseBytes(backup, parse4);
+  const kept = quarantinedAt ? ` (kept as ${quarantinedAt})` : "";
+  if (restored?.ok) {
+    console.error(`${filePath} was unreadable (${reason})${kept}; read from its backup.`);
+    return restored.value;
+  }
+  console.error(`${filePath} is unreadable (${reason})${kept} and has no readable backup.`);
+  throw new DurableFileUnreadableError(filePath, reason, quarantinedAt);
+}
+async function readDurableFile(filePath, parse4, options2 = {}) {
+  const bytes = await readIfPresent(filePath);
+  if (bytes === void 0) {
+    const backup = await readIfPresent(backupPathOf(filePath));
+    if (backup === void 0) return void 0;
+    return recoverFromBackup(filePath, "missing while its backup exists", void 0, backup, parse4);
+  }
+  const parsed = parseBytes(bytes, parse4);
+  if (parsed.ok) return parsed.value;
+  const quarantinedAt = options2.keepDamagedCopy === false ? void 0 : await quarantine(filePath, bytes);
+  return recoverFromBackup(filePath, parsed.reason, quarantinedAt, await readIfPresent(backupPathOf(filePath)), parse4);
+}
+async function removeDurableFile(filePath) {
+  const directory = path.dirname(filePath);
+  await fs.promises.rm(backupPathOf(filePath), { force: true });
+  await fsyncDirectory(directory);
+  await fs.promises.rm(filePath, { force: true });
+  await fsyncDirectory(directory);
+}
+async function removeSecretCopies(filePath) {
+  const directory = path.dirname(filePath);
+  const quarantinePrefix = `${path.basename(filePath)}.corrupt-`;
+  const entries = await fs.promises.readdir(directory).catch((error51) => {
+    if (isMissing(error51)) return [];
+    throw error51;
+  });
+  const copies = [backupPathOf(filePath), ...entries.filter((name) => name.startsWith(quarantinePrefix)).map((name) => path.join(directory, name))];
+  for (const copy of copies) await fs.promises.rm(copy, { force: true });
+}
+async function writeSecretFileAtomic(filePath, data, options2 = {}) {
+  await writeFileAtomic(filePath, data, { mode: options2.mode });
+  await removeSecretCopies(filePath);
+  await fsyncDirectory(path.dirname(filePath));
+}
+async function removeSecretFile(filePath) {
+  const directory = path.dirname(filePath);
+  await removeSecretCopies(filePath);
+  await fs.promises.rm(filePath, { force: true });
+  await fsyncDirectory(directory);
 }
 
 // ../../../../fraym/packages/driver/src/classify-file.ts
@@ -32502,7 +32718,7 @@ var MAX_TAG_CHARS = 48;
 // ../src/library/trash.ts
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { basename, dirname } from "node:path";
+import { basename as basename2, dirname as dirname2 } from "node:path";
 var execFileAsync = promisify(execFile);
 var TRASH_TIMEOUT_MS = 6e4;
 var GIT_TIMEOUT_MS = 5e3;
@@ -32562,7 +32778,7 @@ async function moveToTrash(path3, platform = process.platform) {
 }
 async function defaultTrash(path3) {
   try {
-    const outcome = await run("git", ["ls-files", "--error-unmatch", "--", basename(path3)], { timeout: GIT_TIMEOUT_MS, cwd: dirname(path3) });
+    const outcome = await run("git", ["ls-files", "--error-unmatch", "--", basename2(path3)], { timeout: GIT_TIMEOUT_MS, cwd: dirname2(path3) });
     return outcome.code !== 0;
   } catch {
     return true;
@@ -32610,7 +32826,7 @@ function shareUrl(baseUrl, remoteId) {
   return `${baseUrl.replace(/\/+$/, "")}/a/${encodeURIComponent(remoteId)}`;
 }
 function keptBlobFile(palaceBlobsDir, sha256) {
-  return join(palaceBlobsDir, "sha256", sha256.slice(0, 2), sha256.slice(2, 4), sha256);
+  return join2(palaceBlobsDir, "sha256", sha256.slice(0, 2), sha256.slice(2, 4), sha256);
 }
 function anchorOf(typed) {
   if (typed === null) return void 0;
@@ -32843,11 +33059,8 @@ function createPalaceLibrary(options2) {
     if (thumbMimeOf(bytes) !== mime) throw new LibraryError(`the thumbnail bytes are not ${mime}`);
     const { blobsDir } = blobDirsOf(ref);
     const sha = createHash("sha256").update(bytes).digest("hex");
-    const target = join(blobsDir, `${sha}.${THUMB_EXTENSIONS[mime]}`);
-    await mkdir(blobsDir, { recursive: true });
-    const staged = `${target}.${process.pid}.${Date.now()}.tmp`;
-    await writeFile(staged, bytes);
-    await rename(staged, target);
+    const target = join2(blobsDir, `${sha}.${THUMB_EXTENSIONS[mime]}`);
+    await writeFileAtomic(target, bytes);
     return target;
   }
   async function setThumb(ref, id2, bytes, mime) {
@@ -32878,7 +33091,7 @@ function createPalaceLibrary(options2) {
       if (!opened.isFile()) throw refuse2("it is not a regular file");
       const head = Buffer.allocUnsafe(Math.min(HEAD_BYTES, opened.size));
       const { bytesRead } = await handle.read(head, 0, head.length, 0);
-      const { kind, mime } = classifyFile(basename2(real), head.subarray(0, bytesRead));
+      const { kind, mime } = classifyFile(basename3(real), head.subarray(0, bytesRead));
       facts = { kind, mime, size: opened.size, mtimeMs: opened.mtimeMs };
     } finally {
       await handle.close();
@@ -32894,7 +33107,7 @@ function createPalaceLibrary(options2) {
           madeIn: ref.sessionId,
           kind: facts.kind,
           fileKind: facts.kind,
-          name: basename2(real),
+          name: basename3(real),
           ...title === void 0 ? {} : { title },
           ...note === void 0 ? {} : { note },
           storage: "linked",
@@ -33280,7 +33493,7 @@ function viewerPackRef(server2) {
 }
 
 // src/tool-support.ts
-import { basename as basename3 } from "node:path";
+import { basename as basename4 } from "node:path";
 
 // src/kind.ts
 var KIND_HEAD_BYTES = 8192;
@@ -33448,7 +33661,7 @@ async function openViewedFile(fence, request, meta3) {
   if (!verdict.ok) return failure(verdict.reason);
   try {
     const head = await readRange(verdict.real, 0, KIND_HEAD_BYTES);
-    const shown = request.filename ?? basename3(verdict.real);
+    const shown = request.filename ?? basename4(verdict.real);
     const file2 = {
       path: verdict.real,
       filename: shown,
@@ -33474,7 +33687,7 @@ var WRITES = { readOnlyHint: false, destructiveHint: false, idempotentHint: true
 var DESTROYS = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true };
 var THUMB_BASE64_LIMIT = Math.ceil(MAX_THUMB_BYTES * 4 / 3) + 8;
 var id = external_exports.string().min(1).max(64);
-var path = external_exports.string().min(1).max(4096);
+var path2 = external_exports.string().min(1).max(4096);
 async function answer(run2) {
   try {
     const { text: text2, data } = await run2();
@@ -33491,7 +33704,7 @@ function registerLibraryTools(server2, { library, fence, media, wakeSharing }) {
       title: "Library",
       description: "Open the artifact library beside the conversation: every file shown or made, searchable, with shares and comments.",
       inputSchema: {
-        workspace: path.optional().describe("Show only this workspace's artifacts: its place path as the Library lists it, such as /code/inso-1a2b3c4d/"),
+        workspace: path2.optional().describe("Show only this workspace's artifacts: its place path as the Library lists it, such as /code/inso-1a2b3c4d/"),
         query: external_exports.string().max(200).optional().describe("Start with this search")
       },
       annotations: READ_ONLY,
@@ -33513,7 +33726,7 @@ function registerLibraryTools(server2, { library, fence, media, wakeSharing }) {
         q: external_exports.string().max(200).optional(),
         kinds: external_exports.array(external_exports.enum(PRESENTED_KINDS)).max(PRESENTED_KINDS.length).optional(),
         tags: external_exports.array(external_exports.string().max(100)).max(MAX_TAGS).optional(),
-        workspace: path.optional(),
+        workspace: path2.optional(),
         state: external_exports.enum(["live", "discarded"]).optional(),
         starred: external_exports.boolean().optional(),
         shared: external_exports.boolean().optional(),
@@ -33536,7 +33749,7 @@ function registerLibraryTools(server2, { library, fence, media, wakeSharing }) {
     {
       title: "Library facets",
       description: "Counts for the Library's filter column.",
-      inputSchema: { workspace: path.optional(), state: external_exports.enum(["live", "discarded"]).optional() },
+      inputSchema: { workspace: path2.optional(), state: external_exports.enum(["live", "discarded"]).optional() },
       annotations: READ_ONLY,
       _meta: APP_ONLY
     },
@@ -33595,7 +33808,7 @@ function registerLibraryTools(server2, { library, fence, media, wakeSharing }) {
     {
       title: "Add a file to the library",
       description: "A person adds one file by path. Secrets are refused.",
-      inputSchema: { path },
+      inputSchema: { path: path2 },
       annotations: WRITES,
       _meta: APP_ONLY
     },
@@ -33647,7 +33860,7 @@ function registerLibraryTools(server2, { library, fence, media, wakeSharing }) {
     {
       title: "The artifact at a path",
       description: "The library's live artifact for a file the View has open, with its links, so a document tab wears the same Share and Comments as the library's page; `item` is null for a file the library does not hold.",
-      inputSchema: { path },
+      inputSchema: { path: path2 },
       annotations: READ_ONLY,
       _meta: APP_ONLY
     },
@@ -33710,11 +33923,11 @@ function registerLibraryTools(server2, { library, fence, media, wakeSharing }) {
 }
 
 // src/media-server.ts
-import { createHash as createHash2, createHmac, randomBytes } from "node:crypto";
+import { createHash as createHash2, createHmac, randomBytes as randomBytes2 } from "node:crypto";
 import { constants as constants3 } from "node:fs";
 import { open as open3, readFile, realpath as realpath2 } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname as dirname2, isAbsolute as isAbsolute2, join as join2, parse as parse3, relative } from "node:path";
+import { dirname as dirname3, isAbsolute as isAbsolute2, join as join3, parse as parse3, relative } from "node:path";
 import { createServer } from "node:http";
 import { pipeline } from "node:stream/promises";
 
@@ -33838,7 +34051,7 @@ async function presentedFrom(copy, size, origin) {
 }
 function lendsFolder(folder, home) {
   if (parse3(folder).root === folder || insideRoot(home, folder, process.platform)) return false;
-  return UNLENT_HOME_FOLDERS.every((name) => relative(join2(home, name), folder) !== "");
+  return UNLENT_HOME_FOLDERS.every((name) => relative(join3(home, name), folder) !== "");
 }
 async function admitPage(fence, path3, meta3, origin, home) {
   const verdict = await fence.check(path3, meta3);
@@ -33847,7 +34060,7 @@ async function admitPage(fence, path3, meta3, origin, home) {
   if (detectKind(verdict.real, page.bytes.subarray(0, KIND_HEAD_BYTES), page.size) !== "html") throw new Error("This file is not a page.");
   const recordings = pageRecordings(page.bytes.toString("utf8"));
   if (recordings.size === 0) return void 0;
-  const folder = dirname2(origin === void 0 ? verdict.real : await presentedFrom(verdict.real, page.size, origin));
+  const folder = dirname3(origin === void 0 ? verdict.real : await presentedFrom(verdict.real, page.size, origin));
   if (!lendsFolder(folder, home)) throw new Error("A page in a home, Downloads or Desktop folder, or at a drive's root, does not lend its recordings.");
   return { kind: "page", path: verdict.real, folder, recordings, meta: meta3, responses: /* @__PURE__ */ new Set(), lastSeen: 0 };
 }
@@ -33923,7 +34136,7 @@ async function streamRecording(req, res, lease) {
 async function streamPageRecording(req, res, page, route) {
   const segments = routeSegments(route);
   if (segments === void 0 || !page.recordings.has(segments.join("/"))) return false;
-  const real = await realpath2(join2(page.folder, ...segments)).catch(() => void 0);
+  const real = await realpath2(join3(page.folder, ...segments)).catch(() => void 0);
   if (real === void 0 || !insideRoot(real, page.folder, process.platform) || denyReason(real) !== void 0) return false;
   const file2 = await open3(real, OPEN_FLAGS2).catch(() => void 0);
   if (file2 === void 0) return false;
@@ -33941,7 +34154,7 @@ async function streamPageRecording(req, res, page, route) {
   }
 }
 async function startMediaServer(fence, now = Date.now, thumbPath, home = homedir()) {
-  const thumbKey = randomBytes(32);
+  const thumbKey = randomBytes2(32);
   const thumbCallers = /* @__PURE__ */ new Map();
   const leases = /* @__PURE__ */ new Map();
   async function serveThumb(req, res, capability, id2) {
@@ -34159,17 +34372,17 @@ function subtle() {
   if (api === void 0) throw new AspError("WebCrypto is not available in this runtime");
   return api;
 }
-function randomBytes2(length) {
+function randomBytes3(length) {
   return globalThis.crypto.getRandomValues(new Uint8Array(length));
 }
 function asBuffer(bytes) {
   return bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength && bytes.buffer instanceof ArrayBuffer ? bytes.buffer : Uint8Array.prototype.slice.call(bytes).buffer;
 }
 function generateContentKey() {
-  return randomBytes2(ASP_KEY_BYTES);
+  return randomBytes3(ASP_KEY_BYTES);
 }
 function newVersionPrefix() {
-  return randomBytes2(ASP_PREFIX_BYTES);
+  return randomBytes3(ASP_PREFIX_BYTES);
 }
 function chunkCount(size, chunkBytes = ASP_CHUNK_BYTES) {
   if (!Number.isSafeInteger(size) || size < 0) throw new AspError("size must be a non-negative integer");
@@ -34292,7 +34505,7 @@ async function sealManifest(key, prefix, manifest) {
 async function sealComment(commentKey, comment) {
   const checked = parseComment(comment);
   if (checked === void 0) throw new AspError("the comment is malformed");
-  const nonce = randomBytes2(ASP_NONCE_BYTES);
+  const nonce = randomBytes3(ASP_NONCE_BYTES);
   const sealed = await encrypt(
     commentKey,
     nonce,
@@ -34705,222 +34918,6 @@ var HostClient = class {
 
 // src/share/hosts.ts
 import { join as join4 } from "node:path";
-
-// ../../../lib/durable-file.mjs
-import { randomBytes as randomBytes3 } from "node:crypto";
-import * as fs from "node:fs";
-import * as path2 from "node:path";
-var BACKUP_SUFFIX = ".bak";
-var RENAME_RETRY_CODES = { EPERM: true, EBUSY: true, EACCES: true };
-var RENAME_BACKOFF_MS = [1, 2, 4, 8, 16, 32, 64, 128, 256, 256, 256, 256, 256];
-var syncSleepCell = new Int32Array(new SharedArrayBuffer(4));
-var foldersHaveNoFsync = process.platform === "win32";
-var filesHaveNoModes = process.platform === "win32";
-var DurableFileUnreadableError = class extends Error {
-  constructor(filePath, reason, quarantinedAt) {
-    super(
-      `${filePath} could not be read (${reason}) and has no readable backup; it was left in place${quarantinedAt ? ` and copied to ${quarantinedAt}` : ""}. Restore it before writing.`
-    );
-    this.name = "DurableFileUnreadableError";
-    this.filePath = filePath;
-    this.reason = reason;
-    this.quarantinedAt = quarantinedAt;
-  }
-};
-function backupPathOf(filePath) {
-  return `${filePath}${BACKUP_SUFFIX}`;
-}
-function parseJsonBytes(bytes) {
-  return JSON.parse(bytes.toString("utf8"));
-}
-var codeOf = (error51) => typeof error51 === "object" && error51 !== null ? error51.code : void 0;
-var isMissing = (error51) => codeOf(error51) === "ENOENT";
-var isHeldByAnotherProcess = (error51) => Object.hasOwn(RENAME_RETRY_CODES, codeOf(error51));
-var stagingPathOf = (filePath) => `${filePath}.${process.pid}.${randomBytes3(4).toString("hex")}.tmp`;
-var toBuffer = (data) => typeof data === "string" ? Buffer.from(data, "utf8") : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
-function defectOf(bytes) {
-  if (bytes.length === 0) return "zero-length";
-  for (let index = 0; index < bytes.length; index++) if (bytes[index] !== 0) return void 0;
-  return "NUL-filled";
-}
-function parsesWhole(bytes, parse4) {
-  if (defectOf(bytes) !== void 0) return false;
-  try {
-    parse4(bytes);
-    return true;
-  } catch {
-    return false;
-  }
-}
-var permissionsOf = (stats) => stats === void 0 || filesHaveNoModes ? void 0 : stats.mode & 511;
-async function existingMode(filePath) {
-  if (filesHaveNoModes) return void 0;
-  try {
-    return permissionsOf(await fs.promises.stat(filePath));
-  } catch (error51) {
-    if (isMissing(error51)) return void 0;
-    throw error51;
-  }
-}
-var narrowerMode = (left, right) => left === void 0 ? right : right === void 0 ? left : left & right;
-async function fsyncDirectory(directory) {
-  if (foldersHaveNoFsync) return;
-  let handle;
-  try {
-    handle = await fs.promises.open(directory, "r");
-    await handle.sync();
-  } catch {
-    return;
-  } finally {
-    await handle?.close();
-  }
-}
-async function stage(stagedPath, bytes, mode) {
-  const handle = await fs.promises.open(stagedPath, "wx", mode);
-  try {
-    if (mode !== void 0 && !filesHaveNoModes) await handle.chmod(mode);
-    await handle.writeFile(bytes);
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-}
-async function renameOverHeldTarget(from, to) {
-  for (const backoffMs of RENAME_BACKOFF_MS) {
-    try {
-      await fs.promises.rename(from, to);
-      return;
-    } catch (error51) {
-      if (!isHeldByAnotherProcess(error51)) throw error51;
-    }
-    await new Promise((resolve3) => setTimeout(resolve3, backoffMs));
-  }
-  await fs.promises.rename(from, to);
-}
-async function publish(targetPath, bytes, mode) {
-  const stagedPath = stagingPathOf(targetPath);
-  try {
-    await stage(stagedPath, bytes, mode);
-    await renameOverHeldTarget(stagedPath, targetPath);
-  } catch (error51) {
-    await fs.promises.rm(stagedPath, { force: true });
-    throw error51;
-  }
-}
-async function readPrevious(filePath) {
-  let handle;
-  try {
-    handle = await fs.promises.open(filePath, "r");
-  } catch (error51) {
-    if (isMissing(error51)) return void 0;
-    throw error51;
-  }
-  try {
-    return { mode: permissionsOf(await handle.stat()), bytes: await handle.readFile() };
-  } finally {
-    await handle.close();
-  }
-}
-async function writeFileAtomic(filePath, data, options2 = {}) {
-  const directory = path2.dirname(filePath);
-  await fs.promises.mkdir(directory, { recursive: true });
-  const bytes = toBuffer(data);
-  const backup = options2.backup;
-  if (backup === void 0) {
-    await publish(filePath, bytes, options2.mode ?? await existingMode(filePath));
-  } else {
-    const previous = await readPrevious(filePath);
-    if (previous !== void 0 && parsesWhole(previous.bytes, backup.parse)) {
-      await publish(backupPathOf(filePath), previous.bytes, narrowerMode(options2.mode, previous.mode));
-    }
-    await publish(filePath, bytes, options2.mode ?? previous?.mode);
-  }
-  await fsyncDirectory(directory);
-}
-async function readIfPresent(filePath) {
-  try {
-    return await fs.promises.readFile(filePath);
-  } catch (error51) {
-    if (isMissing(error51)) return void 0;
-    throw error51;
-  }
-}
-var quarantineName = (filePath, stats) => `${filePath}.corrupt-${stats ? Math.trunc(stats.mtimeMs).toString(36) : Date.now().toString(36)}`;
-var describeFailure = (error51) => error51 instanceof Error ? error51.message : String(error51);
-async function quarantine(filePath, bytes) {
-  try {
-    const stats = await fs.promises.stat(filePath).catch(() => void 0);
-    const target = quarantineName(filePath, stats);
-    const existing = await fs.promises.lstat(target).catch((error51) => {
-      if (isMissing(error51)) return void 0;
-      throw error51;
-    });
-    if (existing === void 0) await publish(target, bytes, permissionsOf(stats));
-    return target;
-  } catch (error51) {
-    console.error(`Could not keep a copy of the unreadable ${filePath}: ${describeFailure(error51)}`);
-    return void 0;
-  }
-}
-function parseBytes(bytes, parse4) {
-  const defect = defectOf(bytes);
-  if (defect !== void 0) return { ok: false, reason: defect };
-  try {
-    return { ok: true, value: parse4(bytes) };
-  } catch (error51) {
-    return { ok: false, reason: describeFailure(error51) };
-  }
-}
-function recoverFromBackup(filePath, reason, quarantinedAt, backup, parse4) {
-  const restored = backup === void 0 ? void 0 : parseBytes(backup, parse4);
-  const kept = quarantinedAt ? ` (kept as ${quarantinedAt})` : "";
-  if (restored?.ok) {
-    console.error(`${filePath} was unreadable (${reason})${kept}; read from its backup.`);
-    return restored.value;
-  }
-  console.error(`${filePath} is unreadable (${reason})${kept} and has no readable backup.`);
-  throw new DurableFileUnreadableError(filePath, reason, quarantinedAt);
-}
-async function readDurableFile(filePath, parse4, options2 = {}) {
-  const bytes = await readIfPresent(filePath);
-  if (bytes === void 0) {
-    const backup = await readIfPresent(backupPathOf(filePath));
-    if (backup === void 0) return void 0;
-    return recoverFromBackup(filePath, "missing while its backup exists", void 0, backup, parse4);
-  }
-  const parsed = parseBytes(bytes, parse4);
-  if (parsed.ok) return parsed.value;
-  const quarantinedAt = options2.keepDamagedCopy === false ? void 0 : await quarantine(filePath, bytes);
-  return recoverFromBackup(filePath, parsed.reason, quarantinedAt, await readIfPresent(backupPathOf(filePath)), parse4);
-}
-async function removeDurableFile(filePath) {
-  const directory = path2.dirname(filePath);
-  await fs.promises.rm(backupPathOf(filePath), { force: true });
-  await fsyncDirectory(directory);
-  await fs.promises.rm(filePath, { force: true });
-  await fsyncDirectory(directory);
-}
-async function removeSecretCopies(filePath) {
-  const directory = path2.dirname(filePath);
-  const quarantinePrefix = `${path2.basename(filePath)}.corrupt-`;
-  const entries = await fs.promises.readdir(directory).catch((error51) => {
-    if (isMissing(error51)) return [];
-    throw error51;
-  });
-  const copies = [backupPathOf(filePath), ...entries.filter((name) => name.startsWith(quarantinePrefix)).map((name) => path2.join(directory, name))];
-  for (const copy of copies) await fs.promises.rm(copy, { force: true });
-}
-async function writeSecretFileAtomic(filePath, data, options2 = {}) {
-  await writeFileAtomic(filePath, data, { mode: options2.mode });
-  await removeSecretCopies(filePath);
-  await fsyncDirectory(path2.dirname(filePath));
-}
-async function removeSecretFile(filePath) {
-  const directory = path2.dirname(filePath);
-  await removeSecretCopies(filePath);
-  await fs.promises.rm(filePath, { force: true });
-  await fsyncDirectory(directory);
-}
 
 // src/share/fs-json.ts
 var StoredFileError = class extends Error {

@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { mkdir, open, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { open, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { commentMark } from "@inso/palace-store/anchors";
+import { writeFileAtomic } from "../../../../lib/durable-file.mjs";
 import type {
 	CommentView,
 	FileItem,
@@ -364,10 +365,7 @@ export function createPalaceLibrary(options: PalaceLibraryOptions): Library {
 		const { blobsDir } = blobDirsOf(ref);
 		const sha = createHash("sha256").update(bytes).digest("hex");
 		const target = join(blobsDir, `${sha}.${THUMB_EXTENSIONS[mime]}`);
-		await mkdir(blobsDir, { recursive: true });
-		const staged = `${target}.${process.pid}.${Date.now()}.tmp`;
-		await writeFile(staged, bytes);
-		await rename(staged, target);
+		await writeFileAtomic(target, bytes);
 		return target;
 	}
 

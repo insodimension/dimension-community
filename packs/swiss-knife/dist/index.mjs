@@ -1090,12 +1090,12 @@ var PALETTE = {
       ),
       rows: items({ k: "list", of: { k: "cell" }, min: 0, max: L.maxTableColumns }, L.maxTableRows)
     },
-    check(node, path, issue) {
+    check(node, path2, issue) {
       const columns = Array.isArray(node.columns) ? node.columns.length : 0;
       const rows = Array.isArray(node.rows) ? node.rows : [];
       rows.forEach((row, index) => {
         if (Array.isArray(row) && row.length > columns) {
-          issue(`${path}.rows[${index}]`, `has ${row.length} cells but there are only ${columns} columns`);
+          issue(`${path2}.rows[${index}]`, `has ${row.length} cells but there are only ${columns} columns`);
         }
       });
     }
@@ -1156,15 +1156,15 @@ var PALETTE = {
       ),
       "unit?": label(16)
     },
-    check(node, path, issue) {
+    check(node, path2, issue) {
       const labels = Array.isArray(node.labels) ? node.labels.length : 0;
       const series = Array.isArray(node.series) ? node.series : [];
       if (String(node.kind).trim().toLowerCase() === "donut" && series.length > 1)
-        issue(`${path}.series`, "a donut takes exactly one series");
+        issue(`${path2}.series`, "a donut takes exactly one series");
       series.forEach((entry, index) => {
         const values = isRecord2(entry) && Array.isArray(entry.values) ? entry.values.length : labels;
         if (values !== labels)
-          issue(`${path}.series[${index}].values`, `has ${values} values but there are ${labels} labels`);
+          issue(`${path2}.series[${index}].values`, `has ${values} values but there are ${labels} labels`);
       });
     }
   },
@@ -1264,7 +1264,7 @@ import * as nodePath from "node:path";
 var PACK_CONNECTION_REPORT_MAX_BYTES = 64 * 1024;
 
 // viewer/src/fence.ts
-var segmentsOf = (path) => path.toLowerCase().split(/[\\/]+/).filter((part) => part !== "");
+var segmentsOf = (path2) => path2.toLowerCase().split(/[\\/]+/).filter((part) => part !== "");
 var SECRET_DIRECTORIES = {
   ".ssh": true,
   ".gnupg": true,
@@ -1351,8 +1351,8 @@ function isBlobSidecar(segments, blobsAt) {
   const name = segments[blobsAt + 1] ?? "";
   return segments[blobsAt] === "blobs" && segments.length === blobsAt + 2 && BLOB_SIDECAR.test(name) && withoutDurableCopySuffixes(name) === name && !DATABASE_FILE.test(name);
 }
-function denyReason(path, { allowBlobCopy = false } = {}) {
-  const segments = segmentsOf(path);
+function denyReason(path2, { allowBlobCopy = false } = {}) {
+  const segments = segmentsOf(path2);
   const named = segments[segments.length - 1] ?? "";
   if (named.length > LONGEST_FILE_NAME) return `its name is longer than ${LONGEST_FILE_NAME} characters, which no file can be`;
   const base = withoutDurableCopySuffixes(named);
@@ -1552,15 +1552,15 @@ async function presentPaths(input, options) {
   };
   let thumbBytes = 0;
   let snapshotBytes = 0;
-  for (const path of requested) {
+  for (const path2 of requested) {
     options.signal?.throwIfAborted();
-    const outcome = await presentOne(path, run2, {
+    const outcome = await presentOne(path2, run2, {
       thumbBytes: MAX_RESULT_THUMB_BYTES - thumbBytes,
       snapshotBytes: MAX_RESULT_SNAPSHOT_BYTES - snapshotBytes
     });
     if (outcome === void 0) continue;
     if ("refused" in outcome) {
-      const shown = oneLine(String(path), MAX_ECHO).trim() || "(empty path)";
+      const shown = oneLine(String(path2), MAX_ECHO).trim() || "(empty path)";
       lines.push(`Could not present ${shown}: ${outcome.refused}.`);
       continue;
     }
@@ -1814,8 +1814,8 @@ import { homedir } from "node:os";
 // src/library/palace-library.ts
 import { createHash } from "node:crypto";
 import { constants as constants2 } from "node:fs";
-import { mkdir, open as open2, realpath as realpath3, rename, stat as stat2, writeFile } from "node:fs/promises";
-import { basename as basename3, isAbsolute, join as join2, resolve as resolve4 } from "node:path";
+import { open as open2, realpath as realpath3, stat as stat2 } from "node:fs/promises";
+import { basename as basename4, isAbsolute, join as join3, resolve as resolve4 } from "node:path";
 
 // ../../../packages/palace-store/src/anchors.ts
 var AnchorError = class extends Error {
@@ -1937,6 +1937,124 @@ function commentMark(comment) {
   };
 }
 
+// ../../lib/durable-file.mjs
+import { randomBytes } from "node:crypto";
+import * as fs from "node:fs";
+import * as path from "node:path";
+var BACKUP_SUFFIX = ".bak";
+var RENAME_RETRY_CODES = { EPERM: true, EBUSY: true, EACCES: true };
+var RENAME_BACKOFF_MS = [1, 2, 4, 8, 16, 32, 64, 128, 256, 256, 256, 256, 256];
+var syncSleepCell = new Int32Array(new SharedArrayBuffer(4));
+var foldersHaveNoFsync = process.platform === "win32";
+var filesHaveNoModes = process.platform === "win32";
+function backupPathOf(filePath) {
+  return `${filePath}${BACKUP_SUFFIX}`;
+}
+var codeOf = (error) => typeof error === "object" && error !== null ? error.code : void 0;
+var isMissing = (error) => codeOf(error) === "ENOENT";
+var isHeldByAnotherProcess = (error) => Object.hasOwn(RENAME_RETRY_CODES, codeOf(error));
+var stagingPathOf = (filePath) => `${filePath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+var toBuffer = (data) => typeof data === "string" ? Buffer.from(data, "utf8") : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+function defectOf(bytes) {
+  if (bytes.length === 0) return "zero-length";
+  for (let index = 0; index < bytes.length; index++) if (bytes[index] !== 0) return void 0;
+  return "NUL-filled";
+}
+function parsesWhole(bytes, parse) {
+  if (defectOf(bytes) !== void 0) return false;
+  try {
+    parse(bytes);
+    return true;
+  } catch {
+    return false;
+  }
+}
+var permissionsOf = (stats) => stats === void 0 || filesHaveNoModes ? void 0 : stats.mode & 511;
+async function existingMode(filePath) {
+  if (filesHaveNoModes) return void 0;
+  try {
+    return permissionsOf(await fs.promises.stat(filePath));
+  } catch (error) {
+    if (isMissing(error)) return void 0;
+    throw error;
+  }
+}
+var narrowerMode = (left, right) => left === void 0 ? right : right === void 0 ? left : left & right;
+async function fsyncDirectory(directory) {
+  if (foldersHaveNoFsync) return;
+  let handle;
+  try {
+    handle = await fs.promises.open(directory, "r");
+    await handle.sync();
+  } catch {
+    return;
+  } finally {
+    await handle?.close();
+  }
+}
+async function stage(stagedPath, bytes, mode) {
+  const handle = await fs.promises.open(stagedPath, "wx", mode);
+  try {
+    if (mode !== void 0 && !filesHaveNoModes) await handle.chmod(mode);
+    await handle.writeFile(bytes);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+async function renameOverHeldTarget(from, to) {
+  for (const backoffMs of RENAME_BACKOFF_MS) {
+    try {
+      await fs.promises.rename(from, to);
+      return;
+    } catch (error) {
+      if (!isHeldByAnotherProcess(error)) throw error;
+    }
+    await new Promise((resolve5) => setTimeout(resolve5, backoffMs));
+  }
+  await fs.promises.rename(from, to);
+}
+async function publish(targetPath, bytes, mode) {
+  const stagedPath = stagingPathOf(targetPath);
+  try {
+    await stage(stagedPath, bytes, mode);
+    await renameOverHeldTarget(stagedPath, targetPath);
+  } catch (error) {
+    await fs.promises.rm(stagedPath, { force: true });
+    throw error;
+  }
+}
+async function readPrevious(filePath) {
+  let handle;
+  try {
+    handle = await fs.promises.open(filePath, "r");
+  } catch (error) {
+    if (isMissing(error)) return void 0;
+    throw error;
+  }
+  try {
+    return { mode: permissionsOf(await handle.stat()), bytes: await handle.readFile() };
+  } finally {
+    await handle.close();
+  }
+}
+async function writeFileAtomic(filePath, data, options = {}) {
+  const directory = path.dirname(filePath);
+  await fs.promises.mkdir(directory, { recursive: true });
+  const bytes = toBuffer(data);
+  const backup = options.backup;
+  if (backup === void 0) {
+    await publish(filePath, bytes, options.mode ?? await existingMode(filePath));
+  } else {
+    const previous = await readPrevious(filePath);
+    if (previous !== void 0 && parsesWhole(previous.bytes, backup.parse)) {
+      await publish(backupPathOf(filePath), previous.bytes, narrowerMode(options.mode, previous.mode));
+    }
+    await publish(filePath, bytes, options.mode ?? previous?.mode);
+  }
+  await fsyncDirectory(directory);
+}
+
 // src/library/paths.ts
 import { resolve as resolve3 } from "node:path";
 function engineHome(env, userHome) {
@@ -1944,8 +2062,8 @@ function engineHome(env, userHome) {
   if (explicit) return resolve3(explicit);
   return resolve3(userHome, env.PI_CONFIG_DIR?.trim() || ".inso");
 }
-function pathKey(path, platform = process.platform) {
-  const slashed = platform === "win32" ? path.replaceAll("\\", "/") : path;
+function pathKey(path2, platform = process.platform) {
+  const slashed = platform === "win32" ? path2.replaceAll("\\", "/") : path2;
   return platform === "win32" || platform === "darwin" ? slashed.toLowerCase() : slashed;
 }
 
@@ -1999,20 +2117,20 @@ var WINDOWS_RECYCLE = [
   "} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }"
 ].join("\n");
 var MACOS_FINDER = ["on run argv", 'tell application "Finder" to delete (POSIX file (item 1 of argv) as alias)', "end run"];
-function commandFor(path, platform) {
+function commandFor(path2, platform) {
   if (platform === "win32") {
     const encoded = Buffer.from(WINDOWS_RECYCLE, "utf16le").toString("base64");
     return {
       program: "powershell.exe",
       args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
-      env: { [PATH_VARIABLE]: path },
+      env: { [PATH_VARIABLE]: path2 },
       tool: "PowerShell"
     };
   }
   if (platform === "darwin") {
-    return { program: "osascript", args: [...MACOS_FINDER.flatMap((line) => ["-e", line]), path], tool: "Finder" };
+    return { program: "osascript", args: [...MACOS_FINDER.flatMap((line) => ["-e", line]), path2], tool: "Finder" };
   }
-  return { program: "gio", args: ["trash", "--", path], tool: "gio" };
+  return { program: "gio", args: ["trash", "--", path2], tool: "gio" };
 }
 async function run(program, args, options) {
   try {
@@ -2030,8 +2148,8 @@ async function run(program, args, options) {
     throw error;
   }
 }
-async function moveToTrash(path, platform = process.platform) {
-  const command = commandFor(path, platform);
+async function moveToTrash(path2, platform = process.platform) {
+  const command = commandFor(path2, platform);
   let outcome;
   try {
     outcome = await run(command.program, command.args, { timeout: TRASH_TIMEOUT_MS, ...command.env === void 0 ? {} : { env: command.env } });
@@ -2085,7 +2203,7 @@ function shareUrl(baseUrl, remoteId) {
   return `${baseUrl.replace(/\/+$/, "")}/a/${encodeURIComponent(remoteId)}`;
 }
 function keptBlobFile(palaceBlobsDir, sha256) {
-  return join2(palaceBlobsDir, "sha256", sha256.slice(0, 2), sha256.slice(2, 4), sha256);
+  return join3(palaceBlobsDir, "sha256", sha256.slice(0, 2), sha256.slice(2, 4), sha256);
 }
 function anchorOf(typed) {
   if (typed === null) return void 0;
@@ -2161,7 +2279,7 @@ function createPalaceLibrary(options) {
   const { home, link } = options;
   const platform = options.platform ?? process.platform;
   const revokeRemote2 = options.revokeRemote ?? revokeRemote;
-  const trashFile = options.trash ?? ((path) => moveToTrash(path, platform));
+  const trashFile = options.trash ?? ((path2) => moveToTrash(path2, platform));
   const sessionWorkspaces = /* @__PURE__ */ new Map();
   let knownWorkspaces;
   const write = (ref, batch) => link.write(ref, batch, LIBRARY_CAUSE);
@@ -2318,11 +2436,8 @@ function createPalaceLibrary(options) {
     if (thumbMimeOf(bytes) !== mime) throw new LibraryError(`the thumbnail bytes are not ${mime}`);
     const { blobsDir } = blobDirsOf(ref);
     const sha = createHash("sha256").update(bytes).digest("hex");
-    const target = join2(blobsDir, `${sha}.${THUMB_EXTENSIONS[mime]}`);
-    await mkdir(blobsDir, { recursive: true });
-    const staged = `${target}.${process.pid}.${Date.now()}.tmp`;
-    await writeFile(staged, bytes);
-    await rename(staged, target);
+    const target = join3(blobsDir, `${sha}.${THUMB_EXTENSIONS[mime]}`);
+    await writeFileAtomic(target, bytes);
     return target;
   }
   async function setThumb(ref, id, bytes, mime) {
@@ -2353,7 +2468,7 @@ function createPalaceLibrary(options) {
       if (!opened.isFile()) throw refuse("it is not a regular file");
       const head = Buffer.allocUnsafe(Math.min(HEAD_BYTES2, opened.size));
       const { bytesRead } = await handle.read(head, 0, head.length, 0);
-      const { kind, mime } = classifyFile(basename3(real), head.subarray(0, bytesRead));
+      const { kind, mime } = classifyFile(basename4(real), head.subarray(0, bytesRead));
       facts = { kind, mime, size: opened.size, mtimeMs: opened.mtimeMs };
     } finally {
       await handle.close();
@@ -2369,7 +2484,7 @@ function createPalaceLibrary(options) {
           madeIn: ref.sessionId,
           kind: facts.kind,
           fileKind: facts.kind,
-          name: basename3(real),
+          name: basename4(real),
           ...title === void 0 ? {} : { title },
           ...note === void 0 ? {} : { note },
           storage: "linked",
