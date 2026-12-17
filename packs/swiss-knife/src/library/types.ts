@@ -145,43 +145,43 @@ export interface DiscardOutcome {
 }
 
 export interface LibraryShares {
-	insert(row: ShareRow): void;
-	update(id: string, patch: Partial<Pick<ShareRow, "version" | "versionAt" | "audience" | "expiresAt" | "revokedAt" | "allowComments" | "commentsSeenAt">>): void;
-	get(id: string): ShareRow | undefined;
-	summary(id: string): ShareSummary | undefined;
-	forArtifact(artifactId: ArtifactId): readonly ShareRow[];
-	live(): readonly ShareRow[];
+	insert(row: ShareRow): Promise<void>;
+	update(id: string, patch: Partial<Pick<ShareRow, "version" | "versionAt" | "audience" | "expiresAt" | "revokedAt" | "allowComments" | "commentsSeenAt">>): Promise<void>;
+	get(id: string): Promise<ShareRow | undefined>;
+	summary(id: string): Promise<ShareSummary | undefined>;
+	forArtifact(artifactId: ArtifactId): Promise<readonly ShareRow[]>;
+	live(): Promise<readonly ShareRow[]>;
 }
 
 export interface LibraryComments {
-	upsert(row: CommentRow): boolean;
-	forArtifact(artifactId: ArtifactId, options?: { readonly unread?: boolean }): readonly (CommentRow & { readonly shareUrl: string })[];
-	get(id: string): (CommentRow & { readonly shareUrl: string }) | undefined;
-	latestId(shareId: string): string | undefined;
-	markRead(ids: readonly string[], at: EpochMs): void;
+	upsert(row: CommentRow): Promise<boolean>;
+	forArtifact(artifactId: ArtifactId, options?: { readonly unread?: boolean }): Promise<readonly (CommentRow & { readonly shareUrl: string })[]>;
+	get(id: string): Promise<(CommentRow & { readonly shareUrl: string }) | undefined>;
+	latestId(shareId: string): Promise<string | undefined>;
+	markRead(ids: readonly string[], at: EpochMs): Promise<void>;
 }
 
 export interface Library {
 	readonly home: string;
-	workspaceOf(cwd: string): string;
-	query(query: LibraryQuery): LibraryPage;
-	revision(): string;
-	witnessed<T>(write: () => T): { readonly value: T; readonly span: RevisionSpan };
-	facets(scope: { readonly workspace?: string; readonly state?: "live" | "discarded" }): LibraryFacets;
-	get(id: ArtifactId): LibraryItem | undefined;
-	getByPath(realPath: string): LibraryItem | undefined;
+	workspaceOf(cwd: string): Promise<string>;
+	query(query: LibraryQuery): Promise<LibraryPage>;
+	revision(): Promise<string>;
+	witnessed<T>(write: () => Promise<T>): Promise<{ readonly value: T; readonly span: RevisionSpan }>;
+	facets(scope: { readonly workspace?: string; readonly state?: "live" | "discarded" }): Promise<LibraryFacets>;
+	get(id: ArtifactId): Promise<LibraryItem | undefined>;
+	getByPath(realPath: string): Promise<LibraryItem | undefined>;
 	stamp(input: StampInput): Promise<LibraryItem>;
-	update(id: ArtifactId, patch: ArtifactPatch): LibraryItem;
+	update(id: ArtifactId, patch: ArtifactPatch): Promise<LibraryItem>;
 	discard(id: ArtifactId, options: { readonly trash: boolean }): Promise<DiscardOutcome>;
-	restore(id: ArtifactId): LibraryItem;
+	restore(id: ArtifactId): Promise<LibraryItem>;
 	check(ids: readonly ArtifactId[]): Promise<readonly Pick<LibraryItem, "id" | "state" | "size" | "mtimeMs">[]>;
-	markOpened(id: ArtifactId): void;
+	markOpened(id: ArtifactId): Promise<void>;
 	setThumb(id: ArtifactId, bytes: Uint8Array, mime: ThumbMime): Promise<RevisionSpan>;
-	thumbPath(id: ArtifactId): string | undefined;
-	isLent(realPath: string): boolean;
+	thumbPath(id: ArtifactId): Promise<string | undefined>;
+	isLent(realPath: string): Promise<boolean>;
 	readonly shares: LibraryShares;
 	readonly comments: LibraryComments;
-	close(): void;
+	close(): Promise<void>;
 }
 
 export type RevokeRemote = (share: ShareRow) => Promise<void>;

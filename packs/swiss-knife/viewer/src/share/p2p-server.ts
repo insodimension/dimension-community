@@ -130,7 +130,7 @@ export class P2pServer {
 		const match = ROUTE.exec(new URL(request.path, "http://share.invalid").pathname);
 		if (match === null) throw new P2pRefusal(404, "not_found", "There is nothing at this address.");
 		const [, shareId = "", version, leaf, chunkIndex] = match;
-		const row = this.#live(shareId);
+		const row = await this.#live(shareId);
 		const file = await this.#file(row);
 		const state = await this.#current(row, file);
 		if (leaf === undefined) return this.#meta(request, row, state);
@@ -141,8 +141,8 @@ export class P2pServer {
 		return bytesResponse(request, await this.#sealed(row, file, state, index));
 	}
 
-	#live(shareId: string): ShareRow {
-		const row = this.#library.shares.get(shareId);
+	async #live(shareId: string): Promise<ShareRow> {
+		const row = await this.#library.shares.get(shareId);
 		if (row === undefined || row.host !== "p2p") throw new P2pRefusal(404, "not_found", "This share does not exist.");
 		if (row.revokedAt !== undefined) throw new P2pRefusal(410, "revoked", "The person who shared this has stopped sharing it.");
 		if (row.expiresAt !== undefined && row.expiresAt <= this.#now()) throw new P2pRefusal(410, "expired", "This link has expired.");
@@ -150,7 +150,7 @@ export class P2pServer {
 	}
 
 	async #file(row: ShareRow): Promise<ShareFile> {
-		const item = this.#library.get(row.artifactId);
+		const item = await this.#library.get(row.artifactId);
 		if (item === undefined || item.state === "discarded") throw new P2pRefusal(410, "revoked", "The person who shared this has stopped sharing it.");
 		const verdict = await this.#fence.check(item.path);
 		const gone = new P2pRefusal(404, "not_found", "The file is no longer on the sharing computer.");
@@ -223,7 +223,7 @@ export class P2pServer {
 		this.#states.set(row.id, state);
 		this.#cache.dropWithPrefix(`${row.id}:`);
 		if (row.version !== version) {
-			this.#library.shares.update(row.id, { version, versionAt: this.#now() });
+			await this.#library.shares.update(row.id, { version, versionAt: this.#now() });
 			this.#onVersionChange();
 		}
 		return state;

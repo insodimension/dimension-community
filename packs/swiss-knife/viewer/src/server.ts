@@ -67,7 +67,7 @@ export async function createViewerServer(options: ViewerServerOptions = {}): Pro
 		try {
 			await Promise.all([media?.close(), share?.close()]);
 		} finally {
-			ownedLibrary?.close();
+			await ownedLibrary?.close();
 		}
 	}
 

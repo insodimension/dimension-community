@@ -1,4 +1,5 @@
 import type { Library } from "../../../src/library/types";
+import { errorMessage } from "../../../src/library/errors";
 import type { Fence } from "../fence";
 import { CommentSync } from "./comments";
 import { HostDirectory } from "./directory";
@@ -66,7 +67,10 @@ export function startShareRuntime(deps: ShareRuntimeDeps): ShareRuntime {
 
 	function reconcile(): void {
 		const now = Date.now();
-		sync.reconcile(deps.library.shares.live().filter(row => row.expiresAt === undefined || row.expiresAt > now));
+		void deps.library.shares
+			.live()
+			.then(rows => sync.reconcile(rows.filter(row => row.expiresAt === undefined || row.expiresAt > now)))
+			.catch(error => log(`could not read the live shares: ${errorMessage(error)}`));
 		void p2p.reconcile();
 	}
 

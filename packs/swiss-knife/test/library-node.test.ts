@@ -31,28 +31,28 @@ for (const name of ["16-locomotion-slice.mp4", "notes.txt", "Notes Two.txt"]) {
 const paged = [];
 let cursor;
 do {
-	const page = library.query({ sort: "name", limit: 1, ...(cursor ? { cursor } : {}) });
+	const page = await library.query({ sort: "name", limit: 1, ...(cursor ? { cursor } : {}) });
 	paged.push(...names(page));
 	cursor = page.next;
 } while (cursor);
-const slice = library.query({ q: "locom" }).items[0];
+const slice = (await library.query({ q: "locom" })).items[0];
 const discarded = await library.discard(slice.id, { trash: false });
-const afterDiscard = library.query({ q: "locom" }).total;
-library.restore(slice.id);
-library.update(slice.id, { title: "Hero cut", tags: ["demo"] });
+const afterDiscard = (await library.query({ q: "locom" })).total;
+await library.restore(slice.id);
+await library.update(slice.id, { title: "Hero cut", tags: ["demo"] });
 const result = {
 	runtime: typeof Bun === "undefined" ? "node" : "bun",
-	substring: names(library.query({ q: "LOCOMOTION" })),
-	prefix: names(library.query({ q: "no", sort: "name" })),
-	relevance: library.query({ q: "notes", sort: "relevance" }).total,
+	substring: names(await library.query({ q: "LOCOMOTION" })),
+	prefix: names(await library.query({ q: "no", sort: "name" })),
+	relevance: (await library.query({ q: "notes", sort: "relevance" })).total,
 	paged,
-	facets: library.facets({}).kinds,
+	facets: (await library.facets({})).kinds,
 	discarded: discarded.item.state,
 	afterDiscard,
-	restored: library.query({ q: "hero" }).total,
-	lent: library.isLent(join(files, "notes.txt")),
+	restored: (await library.query({ q: "hero" })).total,
+	lent: await library.isLent(join(files, "notes.txt")),
 };
-library.close();
+await library.close();
 console.log(JSON.stringify(result));
 `;
 

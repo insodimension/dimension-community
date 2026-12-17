@@ -6,7 +6,7 @@ const MAX_NAME_CHARS = 255;
 const MAX_TITLE_CHARS = 500;
 
 async function posterOf(library: Library, artifactId: string): Promise<string | undefined> {
-	const path = library.thumbPath(artifactId);
+	const path = await library.thumbPath(artifactId);
 	if (path === undefined) return undefined;
 	try {
 		const bytes = await readFile(path);

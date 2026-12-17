@@ -80,7 +80,7 @@ describe("uploading a file to a host", () => {
 		const remote = parsed?.id ?? "";
 		expect(host.shares.get(remote)?.versions.get(1)?.committed).toBe(true);
 		expect(Buffer.compare(await openAll(remote, 1, parsed?.key ?? new Uint8Array()), content)).toBe(0);
-		const row = world.library.shares.get(created.id);
+		const row = (await world.library.shares.get(created.id));
 		expect(row).toMatchObject({ host: "h1", remoteId: remote, ownerToken: `owner-${remote}`, version: 1, allowComments: true });
 		expect(decodeBase64Url(row?.key ?? "")).toEqual(parsed?.key ?? new Uint8Array());
 		expect(runtime.service.progress(item.id)).toMatchObject({ phase: "done", shareId: created.id });
@@ -90,7 +90,7 @@ describe("uploading a file to a host", () => {
 		host.failures.set(`${FIRST_SHARE}:1:3`, { remaining: 100, status: 503 });
 		await expect(runtime.service.create({ artifactId: item.id, host: "h1", audience: link, allowComments: false })).rejects.toThrow("the server is busy");
 		expect(runtime.service.progress(item.id).phase).toBe("failed");
-		expect(world.library.shares.live()).toHaveLength(0);
+		expect((await world.library.shares.live())).toHaveLength(0);
 		host.failures.clear();
 		const created = await runtime.service.create({ artifactId: item.id, host: "h1", audience: link, allowComments: false });
 		expect(host.creates).toBe(1);
@@ -109,7 +109,7 @@ describe("uploading a file to a host", () => {
 		await writeFile(item.path, edited);
 		const updated = await runtime.service.newVersion(created.id);
 		expect(updated.version).toBe(2);
-		expect(world.library.shares.get(created.id)?.version).toBe(2);
+		expect((await world.library.shares.get(created.id))?.version).toBe(2);
 		expect(Buffer.compare(await openAll(FIRST_SHARE, 2, key), edited)).toBe(0);
 		const stored = host.shares.get(FIRST_SHARE);
 		const cryptoKey = await importContentKey(key);
@@ -135,11 +135,11 @@ describe("revoking and commenting", () => {
 		const first = await runtime.service.create({ artifactId: item.id, host: "h1", audience: link, allowComments: true });
 		await runtime.service.revoke(first.id);
 		expect(host.shares.get(FIRST_SHARE)?.revoked).toBe(true);
-		expect(world.library.shares.get(first.id)?.revokedAt).toBeDefined();
+		expect((await world.library.shares.get(first.id))?.revokedAt).toBeDefined();
 		const second = await runtime.service.create({ artifactId: item.id, host: "h1", audience: link, allowComments: true });
 		host.stop();
 		await expect(runtime.service.revoke(second.id)).rejects.toThrow("could not be revoked");
-		expect(world.library.shares.get(second.id)?.revokedAt).toBeUndefined();
+		expect((await world.library.shares.get(second.id))?.revokedAt).toBeUndefined();
 	});
 
 	test("a reply is sealed under the comment key, posted, and stored as read", async () => {

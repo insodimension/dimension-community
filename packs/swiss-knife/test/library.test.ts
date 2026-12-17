@@ -60,15 +60,15 @@ function shareFor(artifactId: string, id = `share-${artifactId}`): ShareRow {
 	};
 }
 
-function allIds(library: Library, query: LibraryQuery = {}): string[] {
-	return library.query({ ...query, limit: 200 }).items.map(item => item.id);
+async function allIds(library: Library, query: LibraryQuery = {}): Promise<string[]> {
+	return (await library.query({ ...query, limit: 200 })).items.map(item => item.id);
 }
 
-function pagedIds(library: Library, query: LibraryQuery, limit: number): string[] {
+async function pagedIds(library: Library, query: LibraryQuery, limit: number): Promise<string[]> {
 	const ids: string[] = [];
 	let cursor: string | undefined;
 	for (let pages = 0; pages < 100; pages++) {
-		const page = library.query({ ...query, limit, ...(cursor === undefined ? {} : { cursor }) });
+		const page = (await library.query({ ...query, limit, ...(cursor === undefined ? {} : { cursor }) }));
 		ids.push(...page.items.map(item => item.id));
 		if (page.next === undefined) return ids;
 		cursor = page.next;
@@ -85,7 +85,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-	for (const library of libraries) library.close();
+	for (const library of libraries) await library.close();
 	await rm(root, { recursive: true, force: true });
 });
 
@@ -102,7 +102,7 @@ describe("stamping", () => {
 		expect(second.id).toBe(first.id);
 		expect(second).toMatchObject({ size: 13, title: "Quarterly report", tags: ["Finance", "q3"], source: "present", workspace: join(root, "ws") });
 		expect(second.presentedAt).toBe(clock);
-		expect(library.query({}).total).toBe(1);
+		expect((await library.query({})).total).toBe(1);
 	});
 
 	test("a file that went missing shows as missing and a re-present revives it", async () => {
@@ -111,8 +111,8 @@ describe("stamping", () => {
 		const { id } = await library.stamp({ path: file, source: "present" });
 		await rm(file);
 		expect(await library.check([id])).toEqual([expect.objectContaining({ id, state: "missing" })]);
-		expect(library.query({}).items[0]?.state).toBe("missing");
-		expect(library.isLent(file)).toBe(true);
+		expect((await library.query({})).items[0]?.state).toBe("missing");
+		expect((await library.isLent(file))).toBe(true);
 
 		await put("clip.mp4", MP4);
 		expect((await library.stamp({ path: file, source: "present" })).state).toBe("live");
@@ -127,8 +127,8 @@ describe("stamping", () => {
 
 		clock += 10_000;
 		expect((await library.stamp({ path: file, source: "present" })).state).toBe("discarded");
-		expect(library.isLent(file)).toBe(false);
-		expect(library.query({}).total).toBe(0);
+		expect((await library.isLent(file))).toBe(false);
+		expect((await library.query({})).total).toBe(0);
 
 		clock += 10_000;
 		await utimes(file, new Date(clock), new Date(clock));
@@ -156,7 +156,7 @@ describe("stamping", () => {
 		for (const [path, reason] of refused) {
 			await expect(library.stamp({ path, source: "stamp" })).rejects.toThrow(reason);
 		}
-		expect(library.query({}).total).toBe(0);
+		expect((await library.query({})).total).toBe(0);
 	});
 
 	test("a link into a secret is refused for what it resolves to", async () => {
@@ -169,7 +169,7 @@ describe("stamping", () => {
 		);
 		if (!linked) return;
 		await expect(library.stamp({ path: link, source: "stamp" })).rejects.toThrow(/protected location|environment file/);
-		expect(library.query({}).total).toBe(0);
+		expect((await library.query({})).total).toBe(0);
 	});
 
 	test("path keys fold case on Windows and macOS and slashes on Windows only", () => {
@@ -201,47 +201,47 @@ describe("search", () => {
 	test("a substring of 3 or more characters finds a name in the middle, case-insensitively", async () => {
 		const library = await openLibrary();
 		const ids = await seed(library);
-		expect(new Set(allIds(library, { q: "locom" }))).toEqual(new Set([ids["16-locomotion-slice.mp4"], ids["16-locomotion-intro.mp4"], ids["Locomotion Spec.md"]]));
-		expect(allIds(library, { q: "LOCOMOTION-SLICE" })).toEqual([ids["16-locomotion-slice.mp4"]]);
-		expect(allIds(library, { q: "locomotion slice" })).toEqual([ids["16-locomotion-slice.mp4"]]);
-		expect(allIds(library, { q: "nothing-like-this" })).toEqual([]);
+		expect(new Set((await allIds(library, { q: "locom" })))).toEqual(new Set([ids["16-locomotion-slice.mp4"], ids["16-locomotion-intro.mp4"], ids["Locomotion Spec.md"]]));
+		expect((await allIds(library, { q: "LOCOMOTION-SLICE" }))).toEqual([ids["16-locomotion-slice.mp4"]]);
+		expect((await allIds(library, { q: "locomotion slice" }))).toEqual([ids["16-locomotion-slice.mp4"]]);
+		expect((await allIds(library, { q: "nothing-like-this" }))).toEqual([]);
 	});
 
 	test("a query shorter than 3 characters is a name prefix, and a quote in the query is only text", async () => {
 		const library = await openLibrary();
 		const ids = await seed(library);
-		expect(allIds(library, { q: "ab" })).toEqual([ids["ab.txt"]]);
-		expect(allIds(library, { q: "no" })).toEqual([ids["notes.txt"]]);
-		expect(allIds(library, { q: "lo" })).toEqual([ids["Locomotion Spec.md"]]);
-		expect(allIds(library, { q: 'spec" OR "notes' })).toEqual([]);
+		expect((await allIds(library, { q: "ab" }))).toEqual([ids["ab.txt"]]);
+		expect((await allIds(library, { q: "no" }))).toEqual([ids["notes.txt"]]);
+		expect((await allIds(library, { q: "lo" }))).toEqual([ids["Locomotion Spec.md"]]);
+		expect((await allIds(library, { q: 'spec" OR "notes' }))).toEqual([]);
 	});
 
 	test("title, note, tags and the folder name are searchable once set", async () => {
 		const library = await openLibrary();
 		const ids = await seed(library);
-		library.update(ids["notes.txt"] as string, { title: "Standup minutes", tags: ["retro"] });
-		expect(allIds(library, { q: "standup" })).toEqual([ids["notes.txt"]]);
-		expect(allIds(library, { q: "retro" })).toEqual([ids["notes.txt"]]);
-		expect(allIds(library, { q: "files" }).length).toBe(6);
-		library.update(ids["notes.txt"] as string, { title: null });
-		expect(allIds(library, { q: "standup" })).toEqual([]);
+		await library.update(ids["notes.txt"] as string, { title: "Standup minutes", tags: ["retro"] });
+		expect((await allIds(library, { q: "standup" }))).toEqual([ids["notes.txt"]]);
+		expect((await allIds(library, { q: "retro" }))).toEqual([ids["notes.txt"]]);
+		expect((await allIds(library, { q: "files" })).length).toBe(6);
+		await library.update(ids["notes.txt"] as string, { title: null });
+		expect((await allIds(library, { q: "standup" }))).toEqual([]);
 	});
 
 	test("kind, workspace, starred and shared narrow the list and the facets count what is shown", async () => {
 		const library = await openLibrary();
 		const ids = await seed(library);
-		library.update(ids["notes.txt"] as string, { starred: true });
-		library.shares.insert(shareFor(ids["quarterly-report.pdf"] as string));
+		await library.update(ids["notes.txt"] as string, { starred: true });
+		await library.shares.insert(shareFor(ids["quarterly-report.pdf"] as string));
 
-		expect(allIds(library, { kinds: ["video"] }).length).toBe(2);
-		expect(allIds(library, { workspace: join(root, "beta") }).length).toBe(2);
-		expect(allIds(library, { starred: true })).toEqual([ids["notes.txt"]]);
-		expect(allIds(library, { shared: true })).toEqual([ids["quarterly-report.pdf"]]);
-		expect(allIds(library, { q: "locom", kinds: ["video"], workspace: join(root, "alpha") }).length).toBe(2);
+		expect((await allIds(library, { kinds: ["video"] })).length).toBe(2);
+		expect((await allIds(library, { workspace: join(root, "beta") })).length).toBe(2);
+		expect((await allIds(library, { starred: true }))).toEqual([ids["notes.txt"]]);
+		expect((await allIds(library, { shared: true }))).toEqual([ids["quarterly-report.pdf"]]);
+		expect((await allIds(library, { q: "locom", kinds: ["video"], workspace: join(root, "alpha") })).length).toBe(2);
 
-		expect(library.facets({})).toMatchObject({ kinds: { video: 2, markdown: 1, pdf: 1, text: 2 }, starred: 1, shared: 1, discarded: 0 });
-		expect(library.facets({ workspace: join(root, "beta") })).toMatchObject({ kinds: { markdown: 1, pdf: 1 }, starred: 0, shared: 1 });
-		expect(library.facets({}).workspaces).toEqual([
+		expect((await library.facets({}))).toMatchObject({ kinds: { video: 2, markdown: 1, pdf: 1, text: 2 }, starred: 1, shared: 1, discarded: 0 });
+		expect((await library.facets({ workspace: join(root, "beta") }))).toMatchObject({ kinds: { markdown: 1, pdf: 1 }, starred: 0, shared: 1 });
+		expect((await library.facets({})).workspaces).toEqual([
 			{ path: join(root, "alpha"), count: 4 },
 			{ path: join(root, "beta"), count: 2 },
 		]);
@@ -250,35 +250,35 @@ describe("search", () => {
 	test("totals and facets are never stale: a write here or from another process shows on the next ask", async () => {
 		const library = await openLibrary();
 		const ids = await seed(library);
-		const before = library.query({}).total;
-		expect(library.facets({}).starred).toBe(0);
+		const before = (await library.query({})).total;
+		expect((await library.facets({})).starred).toBe(0);
 
-		library.update(ids["notes.txt"] as string, { starred: true });
-		expect(library.facets({}).starred).toBe(1);
+		await library.update(ids["notes.txt"] as string, { starred: true });
+		expect((await library.facets({})).starred).toBe(1);
 		await library.discard(ids["notes.txt"] as string, { trash: false });
-		expect(library.query({}).total).toBe(before - 1);
-		expect(library.facets({}).discarded).toBe(1);
+		expect((await library.query({})).total).toBe(before - 1);
+		expect((await library.facets({})).discarded).toBe(1);
 
 		const other = await openLibrary();
 		await other.stamp({ path: await put("late.txt"), source: "present" });
-		expect(library.query({}).total).toBe(before);
-		expect(library.facets({}).kinds.text).toBe(2);
+		expect((await library.query({})).total).toBe(before);
+		expect((await library.facets({})).kinds.text).toBe(2);
 
 		clock += 2 * 60_000;
-		library.shares.insert(shareFor(ids["quarterly-report.pdf"] as string));
-		expect(library.query({ shared: true }).total).toBe(1);
-		expect(library.facets({}).shared).toBe(1);
+		await library.shares.insert(shareFor(ids["quarterly-report.pdf"] as string));
+		expect((await library.query({ shared: true })).total).toBe(1);
+		expect((await library.facets({})).shared).toBe(1);
 	});
 
 	test("a revoked or expired share does not make an artifact shared", async () => {
 		const library = await openLibrary();
 		const ids = await seed(library);
 		const pdf = ids["quarterly-report.pdf"] as string;
-		library.shares.insert(shareFor(pdf, "revoked"));
-		library.shares.update("revoked", { revokedAt: clock });
-		library.shares.insert({ ...shareFor(pdf, "expired"), expiresAt: clock - 1 });
-		expect(allIds(library, { shared: true })).toEqual([]);
-		expect(library.facets({}).shared).toBe(0);
+		await library.shares.insert(shareFor(pdf, "revoked"));
+		await library.shares.update("revoked", { revokedAt: clock });
+		await library.shares.insert({ ...shareFor(pdf, "expired"), expiresAt: clock - 1 });
+		expect((await allIds(library, { shared: true }))).toEqual([]);
+		expect((await library.facets({})).shared).toBe(0);
 	});
 
 	test("keyset pages cover every row exactly once, in the same order as one big page, for every sort and with ties", async () => {
@@ -289,31 +289,31 @@ describe("search", () => {
 			const id = (await library.stamp({ path: await put(`item-${String(index).padStart(2, "0")}.txt`, "x".repeat(index % 4)), source: "present" })).id;
 			if (index % 3 === 0) {
 				clock = tied + index * 1_000;
-				library.markOpened(id);
+				await library.markOpened(id);
 			}
 		}
 		clock = tied + 1_000_000;
 		for (const sort of ["recent", "name", "size", "opened"] as const) {
-			const whole = allIds(library, { sort });
+			const whole = (await allIds(library, { sort }));
 			expect(whole.length).toBe(23);
 			expect(new Set(whole).size).toBe(23);
-			for (const limit of [1, 4, 7, 23]) expect(pagedIds(library, { sort }, limit)).toEqual(whole);
+			for (const limit of [1, 4, 7, 23]) expect((await pagedIds(library, { sort }, limit))).toEqual(whole);
 		}
 		const searched = { q: "item-", sort: "relevance" } as const;
-		const whole = allIds(library, searched);
+		const whole = (await allIds(library, searched));
 		expect(whole.length).toBe(23);
-		for (const limit of [3, 10]) expect(pagedIds(library, searched, limit)).toEqual(whole);
-		expect(library.query({ sort: "opened", limit: 5 }).total).toBe(23);
+		for (const limit of [3, 10]) expect((await pagedIds(library, searched, limit))).toEqual(whole);
+		expect((await library.query({ sort: "opened", limit: 5 })).total).toBe(23);
 	});
 
 	test("a cursor from another query is refused", async () => {
 		const library = await openLibrary();
 		await library.stamp({ path: await put("a.txt"), source: "present" });
 		await library.stamp({ path: await put("b.txt"), source: "present" });
-		const cursor = library.query({ sort: "name", limit: 1 }).next;
+		const cursor = (await library.query({ sort: "name", limit: 1 })).next;
 		expect(cursor).toBeDefined();
-		expect(() => library.query({ sort: "size", limit: 1, cursor: cursor as string })).toThrow(/cursor/);
-		expect(() => library.query({ cursor: "not-a-cursor" })).toThrow(/cursor/);
+		await expect(library.query({ sort: "size", limit: 1, cursor: cursor as string })).rejects.toThrow(/cursor/);
+		await expect(library.query({ cursor: "not-a-cursor" })).rejects.toThrow(/cursor/);
 	});
 });
 
@@ -360,9 +360,9 @@ describe("tags", () => {
 		return ids;
 	}
 
-	function namesOf(library: Library, ids: Record<string, string>, query: LibraryQuery): string[] {
+	async function namesOf(library: Library, ids: Record<string, string>, query: LibraryQuery): Promise<string[]> {
 		const nameOf = new Map(Object.entries(ids).map(([name, id]) => [id, name]));
-		return allIds(library, query)
+		return (await allIds(library, query))
 			.map(id => nameOf.get(id) ?? id)
 			.sort();
 	}
@@ -379,7 +379,7 @@ describe("tags", () => {
 				tags: ROTATION[index % 3] as readonly string[],
 			});
 			ids.push(item.id);
-			if (index % 3 === 0) library.markOpened(item.id);
+			if (index % 3 === 0) await library.markOpened(item.id);
 		}
 		return (...indexes) => indexes.map(index => ids[index] as string).sort();
 	}
@@ -405,8 +405,8 @@ describe("tags", () => {
 		test(`filtering by tags: ${name}`, async () => {
 			const library = await openLibrary();
 			const ids = await seedTags(library, CATALOGUE);
-			expect(namesOf(library, ids, { tags })).toEqual(expected);
-			expect(library.query({ tags }).total).toBe(expected.length);
+			expect((await namesOf(library, ids, { tags }))).toEqual(expected);
+			expect((await library.query({ tags })).total).toBe(expected.length);
 		});
 	}
 
@@ -414,9 +414,9 @@ describe("tags", () => {
 		const library = await openLibrary();
 		const every = Array.from({ length: MAX_TAGS }, (_, index) => `t${index}`);
 		const item = await library.stamp({ path: await put("full.txt"), source: "present", tags: every });
-		expect(allIds(library, { tags: every })).toEqual([item.id]);
-		expect(allIds(library, { tags: [...every, "T0"] })).toEqual([item.id]);
-		expect(() => library.query({ tags: [...every, "extra"] })).toThrow(`filter by at most ${MAX_TAGS} tags`);
+		expect((await allIds(library, { tags: every }))).toEqual([item.id]);
+		expect((await allIds(library, { tags: [...every, "T0"] }))).toEqual([item.id]);
+		await expect(library.query({ tags: [...every, "extra"] })).rejects.toThrow(`filter by at most ${MAX_TAGS} tags`);
 	});
 
 	test("paging a tag filter covers exactly the matching rows for every sort, with an honest total", async () => {
@@ -425,12 +425,12 @@ describe("tags", () => {
 		const film = at(0, 1, 3, 4, 6, 7, 9, 10, 12, 13);
 		for (const sort of ["recent", "name", "size", "opened"] as const) {
 			const query = { tags: ["film"], sort } as const;
-			const whole = allIds(library, query);
+			const whole = (await allIds(library, query));
 			expect([...whole].sort()).toEqual(film);
-			for (const limit of [1, 4]) expect(pagedIds(library, query, limit)).toEqual(whole);
-			expect(library.query({ ...query, limit: 4 }).total).toBe(film.length);
+			for (const limit of [1, 4]) expect((await pagedIds(library, query, limit))).toEqual(whole);
+			expect((await library.query({ ...query, limit: 4 })).total).toBe(film.length);
 		}
-		expect(pagedIds(library, { tags: ["FILM", "x"] }, 2).sort()).toEqual(at(0, 3, 6, 9, 12));
+		expect((await pagedIds(library, { tags: ["FILM", "x"] }, 2)).sort()).toEqual(at(0, 3, 6, 9, 12));
 	});
 
 	test("the filter holds inside the discarded and shared scopes, page by page", async () => {
@@ -438,46 +438,46 @@ describe("tags", () => {
 		const at = await seedRotation(library);
 		const idOf = (index: number): string => at(index)[0] as string;
 		for (const index of [0, 1, 2]) await library.discard(idOf(index), { trash: false });
-		for (const index of [3, 5, 6]) library.shares.insert(shareFor(idOf(index)));
+		for (const index of [3, 5, 6]) await library.shares.insert(shareFor(idOf(index)));
 
 		const discarded = { tags: ["FILM"], state: "discarded" } as const;
-		expect(pagedIds(library, discarded, 1).sort()).toEqual(at(0, 1));
-		expect(library.query(discarded).total).toBe(2);
-		expect(pagedIds(library, { tags: ["films"], state: "discarded" }, 1)).toEqual(at(2));
+		expect((await pagedIds(library, discarded, 1)).sort()).toEqual(at(0, 1));
+		expect((await library.query(discarded)).total).toBe(2);
+		expect((await pagedIds(library, { tags: ["films"], state: "discarded" }, 1))).toEqual(at(2));
 
-		expect(pagedIds(library, { tags: ["film"] }, 3).sort()).toEqual(at(3, 4, 6, 7, 9, 10, 12, 13));
+		expect((await pagedIds(library, { tags: ["film"] }, 3)).sort()).toEqual(at(3, 4, 6, 7, 9, 10, 12, 13));
 		const shared = { tags: ["film"], shared: true } as const;
-		expect(pagedIds(library, shared, 1).sort()).toEqual(at(3, 6));
-		expect(library.query(shared).total).toBe(2);
+		expect((await pagedIds(library, shared, 1)).sort()).toEqual(at(3, 6));
+		expect((await library.query(shared)).total).toBe(2);
 		const unshared = { tags: ["film"], shared: false } as const;
-		expect(pagedIds(library, unshared, 2).sort()).toEqual(at(4, 7, 9, 10, 12, 13));
-		expect(library.query(unshared).total).toBe(6);
+		expect((await pagedIds(library, unshared, 2)).sort()).toEqual(at(4, 7, 9, 10, 12, 13));
+		expect((await library.query(unshared)).total).toBe(6);
 	});
 
 	test("the filter narrows a kind, workspace, starred or text search further and never widens it", async () => {
 		const library = await openLibrary();
 		const at = await seedRotation(library);
-		for (const index of [0, 9, 11, 12]) library.update(at(index)[0] as string, { starred: true });
+		for (const index of [0, 9, 11, 12]) await library.update(at(index)[0] as string, { starred: true });
 
-		expect(pagedIds(library, { tags: ["film"], kinds: ["markdown"] }, 1).sort()).toEqual(at(4, 9));
-		expect(pagedIds(library, { tags: ["film"], kinds: ["markdown"], workspace: join(root, "alpha") }, 1)).toEqual(at(4));
-		expect(pagedIds(library, { tags: ["film"], workspace: join(root, "beta"), starred: true }, 1).sort()).toEqual(at(9, 12));
+		expect((await pagedIds(library, { tags: ["film"], kinds: ["markdown"] }, 1)).sort()).toEqual(at(4, 9));
+		expect((await pagedIds(library, { tags: ["film"], kinds: ["markdown"], workspace: join(root, "alpha") }, 1))).toEqual(at(4));
+		expect((await pagedIds(library, { tags: ["film"], workspace: join(root, "beta"), starred: true }, 1)).sort()).toEqual(at(9, 12));
 
 		const searched = { q: "item-1", tags: ["film"], sort: "relevance" } as const;
-		expect(pagedIds(library, searched, 1).sort()).toEqual(at(10, 12, 13));
-		expect(library.query(searched).total).toBe(3);
+		expect((await pagedIds(library, searched, 1)).sort()).toEqual(at(10, 12, 13));
+		expect((await library.query(searched)).total).toBe(3);
 	});
 
 	test("tag facets count each tag over the items in scope, folding case into one entry, most used first", async () => {
 		const library = await openLibrary();
 		await seedTags(library, SHELF);
-		expect(tagCounts(library.facets({}))).toEqual([
+		expect(tagCounts((await library.facets({})))).toEqual([
 			["zine", 5],
 			["launch", 3],
 			["retro", 2],
 			["apple", 1],
 		]);
-		expect(tagCounts(library.facets({ workspace: join(root, "beta") }))).toEqual([
+		expect(tagCounts((await library.facets({ workspace: join(root, "beta") })))).toEqual([
 			["zine", 3],
 			["retro", 2],
 			["launch", 1],
@@ -487,11 +487,11 @@ describe("tags", () => {
 	test("a discarded item leaves the tag counts and a tag only it carried leaves the list", async () => {
 		const library = await openLibrary();
 		const ids = await seedTags(library, SHELF);
-		expect(Object.fromEntries(tagCounts(library.facets({})))).toEqual({ zine: 5, launch: 3, retro: 2, apple: 1 });
+		expect(Object.fromEntries(tagCounts((await library.facets({}))))).toEqual({ zine: 5, launch: 3, retro: 2, apple: 1 });
 
 		await library.discard(ids["b"] as string, { trash: false });
-		expect(Object.fromEntries(tagCounts(library.facets({})))).toEqual({ zine: 4, launch: 2, retro: 2 });
-		expect(Object.fromEntries(tagCounts(library.facets({ state: "discarded" })))).toEqual({ zine: 1, launch: 1, apple: 1 });
+		expect(Object.fromEntries(tagCounts((await library.facets({}))))).toEqual({ zine: 4, launch: 2, retro: 2 });
+		expect(Object.fromEntries(tagCounts((await library.facets({ state: "discarded" }))))).toEqual({ zine: 1, launch: 1, apple: 1 });
 	});
 });
 
@@ -500,29 +500,29 @@ describe("discard and restore", () => {
 		const library = await openLibrary();
 		const file = await put("hero.png", TINY_PNG);
 		const item = await library.stamp({ path: file, source: "present", thumb: { bytes: TINY_PNG, mime: "image/png" } });
-		const thumb = library.thumbPath(item.id);
+		const thumb = (await library.thumbPath(item.id));
 		expect(thumb).toBeDefined();
 		expect((await stat(thumb as string)).isFile()).toBe(true);
-		library.shares.insert(shareFor(item.id));
+		await library.shares.insert(shareFor(item.id));
 
 		clock += 1_000;
 		const outcome = await library.discard(item.id, { trash: false });
 		expect(outcome).toMatchObject({ trashed: false, revoked: 1, unrevoked: [], item: { state: "discarded", hasThumb: false } });
 		expect(revoked.map(share => share.id)).toEqual([`share-${item.id}`]);
-		expect(library.shares.get(`share-${item.id}`)?.revokedAt).toBe(clock);
-		expect(library.thumbPath(item.id)).toBeUndefined();
+		expect((await library.shares.get(`share-${item.id}`))?.revokedAt).toBe(clock);
+		expect((await library.thumbPath(item.id))).toBeUndefined();
 		expect(await readdir(join(root, "home", "artifacts", "thumbs"))).toEqual([]);
-		expect(allIds(library)).toEqual([]);
-		expect(allIds(library, { q: "hero" })).toEqual([]);
-		expect(allIds(library, { state: "discarded" })).toEqual([item.id]);
-		expect(library.facets({})).toMatchObject({ discarded: 1 });
-		expect(library.isLent(file)).toBe(false);
+		expect((await allIds(library))).toEqual([]);
+		expect((await allIds(library, { q: "hero" }))).toEqual([]);
+		expect((await allIds(library, { state: "discarded" }))).toEqual([item.id]);
+		expect((await library.facets({}))).toMatchObject({ discarded: 1 });
+		expect((await library.isLent(file))).toBe(false);
 		expect((await stat(file)).isFile()).toBe(true);
 
-		const restored = library.restore(item.id);
+		const restored = (await library.restore(item.id));
 		expect(restored).toMatchObject({ state: "live" });
-		expect(allIds(library, { q: "hero" })).toEqual([item.id]);
-		expect(library.shares.get(`share-${item.id}`)?.revokedAt).toBeDefined();
+		expect((await allIds(library, { q: "hero" }))).toEqual([item.id]);
+		expect((await library.shares.get(`share-${item.id}`))?.revokedAt).toBeDefined();
 	});
 
 	test("a hosted share the host would not revoke stays live and is reported, and a later discard revokes it", async () => {
@@ -535,7 +535,7 @@ describe("discard and restore", () => {
 		});
 		const item = await library.stamp({ path: await put("page.html", "<p>x</p>"), source: "present" });
 		const hosted: ShareRow = { ...shareFor(item.id), host: "static-host" };
-		library.shares.insert(hosted);
+		await library.shares.insert(hosted);
 
 		const first = await library.discard(item.id, { trash: false });
 		expect(first).toMatchObject({
@@ -544,7 +544,7 @@ describe("discard and restore", () => {
 			item: { state: "discarded" },
 		});
 		expect(first.item.shares.map(share => share.revokedAt)).toEqual([undefined]);
-		expect(library.shares.live().map(share => share.id)).toEqual([hosted.id]);
+		expect((await library.shares.live()).map(share => share.id)).toEqual([hosted.id]);
 		expect(revoked).toEqual([]);
 
 		reachable = true;
@@ -552,8 +552,8 @@ describe("discard and restore", () => {
 		const retry = await library.discard(item.id, { trash: false });
 		expect(retry).toMatchObject({ revoked: 1, unrevoked: [] });
 		expect(revoked.map(share => share.id)).toEqual([hosted.id]);
-		expect(library.shares.get(hosted.id)?.revokedAt).toBe(clock);
-		expect(library.shares.live()).toEqual([]);
+		expect((await library.shares.get(hosted.id))?.revokedAt).toBe(clock);
+		expect((await library.shares.live())).toEqual([]);
 	});
 
 	test("a p2p share is stopped locally even when the relay revoke fails, because the desktop serves it", async () => {
@@ -563,12 +563,12 @@ describe("discard and restore", () => {
 			},
 		});
 		const item = await library.stamp({ path: await put("page.html", "<p>x</p>"), source: "present" });
-		library.shares.insert(shareFor(item.id));
+		await library.shares.insert(shareFor(item.id));
 
 		const outcome = await library.discard(item.id, { trash: false });
 		expect(outcome).toMatchObject({ revoked: 1, unrevoked: [] });
-		expect(library.shares.get(`share-${item.id}`)?.revokedAt).toBe(clock);
-		expect(library.shares.live()).toEqual([]);
+		expect((await library.shares.get(`share-${item.id}`))?.revokedAt).toBe(clock);
+		expect((await library.shares.live())).toEqual([]);
 	});
 
 	test("trash moves the file out through the OS hook; a failed trash is reported and the file stays", async () => {
@@ -652,18 +652,18 @@ describe("discard and restore", () => {
 		const library = await openLibrary();
 		const old = await library.stamp({ path: await put("old.txt"), source: "present" });
 		const recent = await library.stamp({ path: await put("recent.txt"), source: "present" });
-		library.shares.insert(shareFor(old.id));
+		await library.shares.insert(shareFor(old.id));
 		await library.discard(old.id, { trash: false });
 		clock += 20 * DAY;
 		await library.discard(recent.id, { trash: false });
-		library.close();
+		await library.close();
 
 		clock += 11 * DAY;
 		const reopened = await openLibrary();
-		expect(reopened.get(old.id)).toBeUndefined();
-		expect(reopened.shares.get(`share-${old.id}`)).toBeUndefined();
-		expect(reopened.get(recent.id)?.state).toBe("discarded");
-		expect(allIds(reopened, { q: "old" })).toEqual([]);
+		expect((await reopened.get(old.id))).toBeUndefined();
+		expect((await reopened.shares.get(`share-${old.id}`))).toBeUndefined();
+		expect((await reopened.get(recent.id))?.state).toBe("discarded");
+		expect((await allIds(reopened, { q: "old" }))).toEqual([]);
 	});
 });
 
@@ -677,8 +677,8 @@ describe("thumbnails", () => {
 		const jpeg = Buffer.from(await new Bun.Image(TINY_PNG).jpeg().bytes());
 		await library.setThumb(item.id, jpeg, "image/jpeg");
 		expect(await readdir(join(root, "home", "artifacts", "thumbs"))).toEqual([`${item.id}.jpg`]);
-		expect(library.thumbPath(item.id)).toBe(join(root, "home", "artifacts", "thumbs", `${item.id}.jpg`));
-		expect(library.get(item.id)?.hasThumb).toBe(true);
+		expect((await library.thumbPath(item.id))).toBe(join(root, "home", "artifacts", "thumbs", `${item.id}.jpg`));
+		expect((await library.get(item.id))?.hasThumb).toBe(true);
 	});
 });
 
@@ -709,20 +709,20 @@ describe("shares and comments", () => {
 	test("comments sync is idempotent, counts unread per share and marks read in one call", async () => {
 		const library = await openLibrary();
 		const item = await library.stamp({ path: await put("deck.pptx"), source: "present" });
-		library.shares.insert(shareFor(item.id));
+		await library.shares.insert(shareFor(item.id));
 		const comment = (id: string, createdAt: number) => ({ id, shareId: `share-${item.id}`, author: "Ana", body: `body ${id}`, version: 1, createdAt, anchor: { startMs: 1500 } });
-		expect(library.comments.upsert(comment("c1", 10))).toBe(true);
-		expect(library.comments.upsert(comment("c1", 10))).toBe(false);
-		expect(library.comments.upsert(comment("c2", 20))).toBe(true);
+		expect((await library.comments.upsert(comment("c1", 10)))).toBe(true);
+		expect((await library.comments.upsert(comment("c1", 10)))).toBe(false);
+		expect((await library.comments.upsert(comment("c2", 20)))).toBe(true);
 
-		expect(library.get(item.id)?.shares[0]).toMatchObject({ unread: 2, url: `https://relay.example/p/tunnel/a/remote-share-${item.id}`, audience: { kind: "link" } });
-		const listed = library.comments.forArtifact(item.id);
+		expect((await library.get(item.id))?.shares[0]).toMatchObject({ unread: 2, url: `https://relay.example/p/tunnel/a/remote-share-${item.id}`, audience: { kind: "link" } });
+		const listed = (await library.comments.forArtifact(item.id));
 		expect(listed.map(row => row.id)).toEqual(["c1", "c2"]);
 		expect(listed[0]).toMatchObject({ anchor: { startMs: 1500 }, shareUrl: `https://relay.example/p/tunnel/a/remote-share-${item.id}` });
 
-		library.comments.markRead(["c1"], 99);
-		expect(library.comments.forArtifact(item.id, { unread: true }).map(row => row.id)).toEqual(["c2"]);
-		expect(library.get(item.id)?.shares[0]?.unread).toBe(1);
+		await library.comments.markRead(["c1"], 99);
+		expect((await library.comments.forArtifact(item.id, { unread: true })).map(row => row.id)).toEqual(["c2"]);
+		expect((await library.get(item.id))?.shares[0]?.unread).toBe(1);
 	});
 });
 
@@ -866,13 +866,13 @@ describe("library.db schema versions", () => {
 		});
 
 		const library = await openLibrary();
-		expect(library.get("legacy-artifact")).toMatchObject({ name: "legacy.txt", state: "live", shares: [{ id: "legacy-share", version: 3, versionAt: createdAt }] });
-		expect(library.shares.get("legacy-share")).toMatchObject({ createdAt, version: 3, versionAt: createdAt });
+		expect((await library.get("legacy-artifact"))).toMatchObject({ name: "legacy.txt", state: "live", shares: [{ id: "legacy-share", version: 3, versionAt: createdAt }] });
+		expect((await library.shares.get("legacy-share"))).toMatchObject({ createdAt, version: 3, versionAt: createdAt });
 
-		library.shares.insert({ ...shareFor("legacy-artifact", "fresh-share"), versionAt: clock + 5 });
-		expect(library.shares.get("fresh-share")).toMatchObject({ createdAt: clock, versionAt: clock + 5 });
-		expect(library.shares.live().map(share => share.id)).toEqual(["legacy-share", "fresh-share"]);
-		library.close();
+		await library.shares.insert({ ...shareFor("legacy-artifact", "fresh-share"), versionAt: clock + 5 });
+		expect((await library.shares.get("fresh-share"))).toMatchObject({ createdAt: clock, versionAt: clock + 5 });
+		expect((await library.shares.live()).map(share => share.id)).toEqual(["legacy-share", "fresh-share"]);
+		await library.close();
 		expect(await userVersion(database)).toBe(SCHEMA_VERSION);
 	});
 
@@ -907,7 +907,7 @@ describe("library.db schema versions", () => {
 		});
 
 		const library = await openLibrary();
-		expect(library.comments.forArtifact("legacy-artifact").map(row => ({ id: row.id, body: row.body, anchor: row.anchor }))).toEqual([
+		expect((await library.comments.forArtifact("legacy-artifact")).map(row => ({ id: row.id, body: row.body, anchor: row.anchor }))).toEqual([
 			{ id: "c1", body: "body c1", anchor: { startMs: 70_000, endMs: 75_000 } },
 			{ id: "c2", body: "body c2", anchor: { page: 3 } },
 			{ id: "c3", body: "body c3", anchor: { shape: { kind: "box", from: { x: 0.25, y: 0.5 }, to: { x: 0.5, y: 0.625 } } } },

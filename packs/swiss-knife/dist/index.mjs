@@ -4,6 +4,764 @@ var __export = (target, all) => {
     __defProp(target, name, { get: all[name], enumerable: true });
 };
 
+// ../../../packages/session-protocol/src/ns.ts
+var PROTOCOL_NS = {
+  scope: "inso",
+  wire: "_inso",
+  meta: "inso"
+};
+function wireMethod(name) {
+  return `${PROTOCOL_NS.wire}/${name}`;
+}
+
+// ../../../packages/session-protocol/src/verbs.ts
+var INSO_METHODS = {
+  /** Host-client only: ranked prose hits within the client's visible catalog scope. */
+  sessionSearch: wireMethod("session/search"),
+  // --- session journal (new in doc 22 §7) -------------------------------
+  /** Resync: "I have seq N" → stream entries N+1.. (replaces full snapshots). */
+  sessionReplay: wireMethod("session/replay"),
+  /** Bounded settled-turn history page; requires `session.replayWindow@2` negotiation. */
+  sessionReplayWindow: wireMethod("session/replayWindow"),
+  /** Page full SCM projection detail after a bounded replay-window first paint. */
+  sessionScmDetail: wireMethod("session/scmDetail"),
+  /** Page full branch-tree detail after a bounded replay-window first paint. */
+  sessionTreeDetail: wireMethod("session/treeDetail"),
+  /** Notification: one non-core AgentSessionEvent, payload verbatim (§11 lossless lane). */
+  sessionEvent: wireMethod("session/event"),
+  // --- session effect API (doc 22 §8; phase 5) ----------------------------
+  /** 📖 append a `custom` entry — never LLM context. */
+  sessionAppendEntry: wireMethod("session/appendEntry"),
+  /** 📖 append a `custom_message` — context-participating, passive, never steers. */
+  sessionAppendMessage: wireMethod("session/appendMessage"),
+  /** Host to runtime only, never a client's: push (or clear, with `binding: null`) the room binding the runtime's `SessionControl` reads for a room-bound caller. The engine refuses it on client ingress. */
+  sessionSetRoomBinding: wireMethod("session/setRoomBinding"),
+  sessionLendServers: wireMethod("session/lendServers"),
+  sessionPackDrift: wireMethod("session/packDrift"),
+  sessionJobs: wireMethod("session/jobs"),
+  /** Explicit: inject into the RUNNING turn as input (rejects when idle). Honours `_meta["inso/expansion"]`
+   *  exactly as `session/prompt` does — the model reads the expansion, the journal keeps `text` as the face. */
+  sessionSteer: wireMethod("session/steer"),
+  /** Explicit: queue a follow-up user message drained after the running turn (rejects when idle). Honours
+   *  `_meta["inso/expansion"]` exactly as `session/prompt` does — the model reads the expansion, the journal
+   *  keeps `text` as the face. */
+  sessionFollowUp: wireMethod("session/followUp"),
+  /** Rebuild the steering+follow-up queue to exactly the given messages (retract/dequeue). */
+  sessionReplaceQueue: wireMethod("session/replaceQueue"),
+  /** Explicit: start a new turn through the standard prompt machinery. */
+  sessionPrompt: wireMethod("session/prompt"),
+  sessionAdoptReopenRequest: wireMethod("session/adoptReopenRequest"),
+  sessionTurnEnded: wireMethod("session/turnEnded"),
+  // --- session management (existing fork surface) ------------------------
+  sessionArchive: wireMethod("session/archive"),
+  sessionResolve: wireMethod("session/resolve"),
+  sessionReopen: wireMethod("session/reopen"),
+  sessionDismissReopenRequest: wireMethod("session/dismissReopenRequest"),
+  sessionResolutionReadiness: wireMethod("session/resolutionReadiness"),
+  sessionUnarchive: wireMethod("session/unarchive"),
+  sessionDelete: wireMethod("session/delete"),
+  sessionRename: wireMethod("session/rename"),
+  /** The human LOOKED at this session, on this client, now — `{ sessionRef }` →
+   *  `{ seenAt }`, the host's own timestamp (never the client's clock, same rule
+   *  as `sessionArchive`'s `archivedAt`). Stamps `sessions.seen_at` and NEVER
+   *  `updated_at`: being read is not activity, and the whole value of the column
+   *  is the `updated_at > seen_at` comparison a rail derives "unread" from.
+   *  Central rather than per-app, because looking at a session on the phone has
+   *  to settle it on the desktop too. Works for a session this host never
+   *  loaded, like archive. */
+  sessionMarkSeen: wireMethod("session/markSeen"),
+  /** HOST→control: give a session whose turns run on a FOREIGN body a record in
+   *  OUR catalog (doc 48 §A.1). The body owns the conversation; without this the
+   *  session cannot be listed, titled, renamed, or reopened after a restart.
+   *  Idempotent — a reconnect re-announces every live session. */
+  sessionRegisterBody: wireMethod("session/registerBody"),
+  /** HOST→control: set an AUTO-generated title on a session this sidecar never
+   *  loaded (the foreign-body case). Refuses when a title already exists, so a
+   *  generated name can never overwrite one a human chose. */
+  sessionSetAutoTitle: wireMethod("session/setAutoTitle"),
+  sessionCompact: wireMethod("session/compact"),
+  sessionTree: wireMethod("session/tree"),
+  sessionNavigate: wireMethod("session/navigate"),
+  sessionCompletions: wireMethod("session/completions"),
+  /** The session's slash-command catalog as a REQUEST, not only as the bootstrap
+   *  `available_commands_update` push. PEEKABLE: a session no child has opened
+   *  answers it off its cwd (builtins, skills, file commands, prompt templates),
+   *  which is what gives a reopened session a slash menu at all. */
+  sessionCommands: wireMethod("session/commands"),
+  sessionContextBreakdown: wireMethod("session/contextBreakdown"),
+  sessionTools: wireMethod("session/tools"),
+  /** How this session was assembled (doc 84): the harness's receipt, `{ report }` — `null` for a cold session. */
+  sessionAgentReport: wireMethod("session/agentReport"),
+  /** This session's memory, live: its backend's `MemoryBackendStatus` (wake, per-turn injections, health lights) as `{ status }` — `null` when the session is not loaded in that process. */
+  sessionMemoryStatus: wireMethod("session/memoryStatus"),
+  /** TUI-parity role-model cycling: hop the session model across `cycleOrder` roles. */
+  sessionCycleRoleModel: wireMethod("session/cycleRoleModel"),
+  /** Session-scoped model-profile switch: apply `modelProfiles.<profile>` (null = config defaults). */
+  sessionSetProfile: wireMethod("session/setProfile"),
+  sessionSetModelRole: wireMethod("session/setModelRole"),
+  /** Gate ONE tool for a LIVE session (doc 78 §2.2 watcher gates): `{ sessionId, tool,
+   *  policy: "prompt" | "deny" | null }`. `prompt` asks on every call even in yolo;
+   *  `deny` refuses the call; `null` clears. Session-scoped, in memory. */
+  sessionToolPolicy: wireMethod("session/toolPolicy"),
+  /** Sidecar→HOST: a running session (a loop tick) asks the supervisor to create + seed
+   *  a fresh durable session (optionally on a worktree), marked autonomy-sourced. The one
+   *  child-originated `_inso/*` request the host answers instead of forwarding to the client. */
+  sessionSpawn: wireMethod("session/spawn"),
+  /** Sidecar→HOST: a running session asks the host to WAKE one DORMANT session by
+   *  durable id — reopen a CLOSED conversation in its own workspace so a peer can
+   *  address it (hub `send to:<session id>`; `SessionControl.wake`). Singular by
+   *  contract: one id per request, never a list. The second child-originated
+   *  `_inso/*` request the host answers instead of forwarding to the client. */
+  sessionWake: wireMethod("session/wake"),
+  sessionTitleRequest: wireMethod("session/titleRequest"),
+  /** Client→HOST: build this session's runtime NOW, ahead of its first turn —
+   *  `{ sessionRef, cwd }` → `{ activated: true, alreadyLive, buildMs }`. THE
+   *  canonical description of when it is sent: the client fires it on a
+   *  pointer-down in, or an edit (`beforeinput`) of, the composer draft, behind
+   *  the open-quiet gate — never on focus — so the send that follows runs on a
+   *  live runtime instead of paying the build (2.7 s on a 13k-row session). Not a
+   *  hidden boot: it is someone about to type, asking for exactly the runtime
+   *  their prompt would build. Answered by the host itself through the same build
+   *  path the first `session/prompt` takes, once the session is adopted; it never
+   *  starts a turn. Idempotent, and a racing prompt joins the same build. */
+  sessionActivate: wireMethod("session/activate"),
+  sessionDetach: wireMethod("session/detach"),
+  sessionIntent: wireMethod("session/intent"),
+  sessionSetSpace: wireMethod("session/setSpace"),
+  /** Client→HOST: "I have applied the journal through `afterSeq` under `epoch`; send what I missed" —
+   *  `{ sessionId, afterSeq, epoch }` → `{ reset: false, epoch, latestSeq }` followed by the missed
+   *  committed rows as `entry_appended` notifications on this socket, or `{ reset: true }` and nothing
+   *  else when the host cannot PROVE the tail complete (the client then reloads, as it always has).
+   *  Doc 94 §4.4; the engine half lives in `acp-ws/session-resume.ts`. */
+  sessionResume: wireMethod("session/resume"),
+  /** Client→TRANSPORT: the phone reports how good its link is — `{ class: good|fair|poor, rttMs?,
+   *  lossPct? }`. Answered by the ws transport itself on the control lane (never queued behind bulk);
+   *  per-origin state, see `acp-ws/link-policy.ts`. Doc 94 §4.3. */
+  linkReport: wireMethod("link/report"),
+  // --- Dimension Control lane (doc 74 §3) — Sidecar→HOST, served in the host
+  // for BOTH transports (`SessionHost.#serveControl`), never forwarded to a
+  // client. The engine-side `SessionControl` decides SCOPE before any of these
+  // is asked; the host answers only what it alone knows or can do: the store
+  // rows behind sessions this process does not hold, the workspace registry,
+  // minting into ANOTHER workspace, closing/archiving/renaming, and the TRACE
+  // row on the target's journal. -------------------------------------------
+  /** One session's row as the host knows it (workspace, lineage, state). */
+  controlDescribe: wireMethod("control/describe"),
+  /** Every workspace the host can address (registry + managed agent homes). */
+  controlListWorkspaces: wireMethod("control/listWorkspaces"),
+  /** Session rows, optionally narrowed to one workspace / one parent. */
+  controlListSessions: wireMethod("control/listSessions"),
+  /** Mint + seed a session in a NAMED workspace with lineage stamped (`create` lane). */
+  controlCreateSession: wireMethod("control/createSession"),
+  /** Release a session's runtime (`end` lane, `close`). */
+  controlCloseSession: wireMethod("control/closeSession"),
+  /** Archive a session (`end` lane). */
+  controlArchiveSession: wireMethod("control/archiveSession"),
+  controlResolveSession: wireMethod("control/resolveSession"),
+  controlRequestReopen: wireMethod("control/requestReopen"),
+  /** Retitle a session (`steer` lane). */
+  controlRenameSession: wireMethod("control/renameSession"),
+  /** Set a session's model or model profile (`steer` lane). */
+  controlSetSessionModel: wireMethod("control/setSessionModel"),
+  /** Append a TRACE row to the TARGET session's journal — who, which agent, which lane, why. */
+  controlTrace: wireMethod("control/trace"),
+  /** The General Agents a space admits — `{ space }` → `{ agents?: string[] | "discoverable" }`
+   *  (absent = a space no declaration names). The agent fence a CHILD runtime's
+   *  `SessionControl` reads (dimension#1048), for sessions and rooms alike. */
+  controlSpaceAgents: wireMethod("control/spaceAgents"),
+  /** `{ roomId, callerSessionId }` → `{ room?: { space?, cwd, workspaceId? } }` — where a room lives, for the invite fence (doc 80 §2). `callerSessionId` must be the session the asking runtime serves. */
+  controlDescribeRoom: wireMethod("control/describeRoom"),
+  /** Open a room as the caller's agent profile (`rooms` lane, doc 80 §2): the store's answer, relayed. */
+  controlCreateRoom: wireMethod("control/createRoom"),
+  /** Invite one agent into a room as the caller's agent profile (`rooms` lane). */
+  controlInviteRoom: wireMethod("control/inviteRoom"),
+  controlRemoveRoom: wireMethod("control/removeRoom"),
+  controlRoomInvitable: wireMethod("control/roomInvitable"),
+  controlReleaseExtra: wireMethod("control/releaseExtra"),
+  controlSpaceDefaultAgent: wireMethod("control/spaceDefaultAgent"),
+  controlChangeAgent: wireMethod("control/changeAgent"),
+  controlUndoChange: wireMethod("control/undoChange"),
+  controlEditSpace: wireMethod("control/editSpace"),
+  controlCreateWorkspace: wireMethod("control/createWorkspace"),
+  // --- Rooms (doc 80 §3.4, R3) — Sidecar→HOST, served in the host for BOTH
+  // transports (`SessionHost.#serveRoom`), never forwarded to a client. The
+  // caller names ITS OWN session; the author is whatever member `room_work`
+  // binds that session to, so no parameter can say who posts. --------------
+  /** `{ sessionId }` → `{ work: { roomId, memberId, scopeRoot } | null }` — is this a room work session? */
+  roomWork: wireMethod("room/work"),
+  /** `{ sessionId, text, threadRoot?, room?, kind?, attach? }` → the post's `{ ok, entryId, postedIn?, … }` or the store's refusal `{ ok: false, code, message }`. `room` names another room the session's member belongs to; the host posts there as that member, never as a parameter. */
+  roomPost: wireMethod("room/post"),
+  /** `{ sessionId, target, reaction, op }` → `{ ok, changed, entryId? }` or the store's refusal `{ ok: false, code, message }` — the work session reacts to a post of its own room as its own member; never routes, never wakes. `op` is `add` or `remove`. */
+  roomReact: wireMethod("room/react"),
+  roomProject: wireMethod("room/project"),
+  roomWake: wireMethod("room/wake"),
+  roomItem: wireMethod("room/item"),
+  roomDecided: wireMethod("room/decided"),
+  roomTurnStart: wireMethod("room/turnStart"),
+  // --- Palace (doc 124 §3.3) — Sidecar→HOST, served in the host for BOTH
+  // transports (`SessionHost.#servePalace`), never forwarded to a client. The
+  // caller names ITS OWN session; the host sets the actor (`agent:<session>`)
+  // and works out the place from that session's facts. ----------------------
+  /** `{ sessionId, org, q }` → `{ ok: true, value }` (the store's answer to `q`) or `{ ok: false, code, message }`. `org` is `"personal"` or `"org:<id>"`; `q` is one of the store's closed query kinds, else -32602. */
+  palaceQuery: wireMethod("palace/query"),
+  /** `{ sessionId, org, batch, cause? }` → `{ ok: true, value: { ids, firstSeq, lastSeq, hlc } }` (`hlc` decimal text) or `{ ok: false, code, message }`. `batch` is 1..500 writes from the store's closed verb set, else -32602; a write naming a ladder, `place.ensure` or another session is refused. `cause` is stored after the verified session. */
+  palaceWrite: wireMethod("palace/write"),
+  // --- Rooms, the HUMAN's side (doc 80 §5, R5) — CLIENT→HOST, answered in the
+  // host (`SessionHost.#serveRoomsClient`) for both transports and never sent to
+  // a runtime. `rooms/*`, plural, so a client frame can never be mistaken for a
+  // work session's `room/*` door above. The actor is always the local human
+  // (`owner`): no parameter names who acts. --------------------------------
+  /** `{ cwd? }` → `{ rooms: RoomListing[] }`, newest activity first. */
+  roomsList: wireMethod("rooms/list"),
+  /** `{ roomId, beforeSeq?, limit?, scope? }` → `{ room: { …RoomState, posts, hasMoreBefore, work } | null }`: `scope: ""` pages the newest top-level posts with their thread summaries; `scope: <root>` pages that thread's replies before `beforeSeq`, its root first; no `scope` keeps the whole-room page older clients read. */
+  roomsRead: wireMethod("rooms/read"),
+  roomsStatus: wireMethod("rooms/status"),
+  /** `{ cwd, title?, space?, members?, policy? }` → `{ ok, roomId }` or a refusal. */
+  roomsCreate: wireMethod("rooms/create"),
+  /** `{ roomId, member, role?, triggers?, respondTo?, muted? }` → `{ ok }` or a refusal. */
+  roomsInvite: wireMethod("rooms/invite"),
+  /** `{ roomId, member }` → `{ ok }` or a refusal. */
+  roomsRemove: wireMethod("rooms/remove"),
+  /** `{ roomId, policy }` → `{ ok, policy }` or a refusal. */
+  roomsSetPolicy: wireMethod("rooms/setPolicy"),
+  /** `{ roomId, text, threadRoot?, clientKey?, uploads?: [{ name, data (base64) }], viewContext?: [{ callId, serverId, tool, label, text, images }], gesture?: true, _meta?: { "inso/traceId": string } }` → `{ ok, entryId, woken, attachments? }` or a refusal — routed and delivered. `uploads` takes `gesture: true` and is refused from a local client, without the gesture, or on an approval; at most 16 files and 10 MiB together, staged by the host and answered as `attachments`. A human post whose first word is `/name` is expanded by the host first (doc 80 §3.5): a command it cannot expand is refused, `bad-input` with the reason, and nothing is posted. `viewContext` takes `gesture: true` like `uploads`; the host fences each View's text into the post's `expansion` (doc 80 §3.6), `images` counting that View's files among `uploads` after the person's own, and a malformed, oversized or command-carrying one posts nothing. A frame that carries `expansion` is invalid params: only the host sets it. The post is stored under `_meta["inso/traceId"]` (or the stdio host's stamped operation context) when it is `[A-Za-z0-9-]{1,64}`; any other value is dropped, never refused, and the host mints one (doc 98 §13.3). */
+  roomsPost: wireMethod("rooms/post"),
+  /** `{ roomId, target, reaction, op?, clientKey? }` → `{ ok, changed, entryId? }` or a refusal — the person reacts to a post of the room (`op` defaults to `add`; `remove` takes the reaction back). A reaction is not a post: it routes nothing, wakes nobody and moves no unread count; a toggle that changes nothing writes nothing and answers `changed: false`. A client key never starts with `~`. */
+  roomsReact: wireMethod("rooms/react"),
+  roomsRedeliver: wireMethod("rooms/redeliver"),
+  /** `{ roomId }` → `{ ok, seenAt }` — the human LOOKED at the room (host clock; never bumps `updated_at`). `_inso/session/markSeen` refuses a room id, by design. */
+  roomsMarkSeen: wireMethod("rooms/markSeen"),
+  /** `{ roomId, attachment, preview?: true }` → `{ ok, name, path, bytes, preview?: { mimeType, data (base64) } }` or a refusal — one attachment of a room the person is in; `preview: true` inlines a png, jpeg, gif or webp of at most 8 MiB. */
+  roomsAttachment: wireMethod("rooms/attachment"),
+  /** `{ roomId, entryId }` → `{ ok, output: { details: { presentation, images } } }` or a refusal — what a `presentation` card of a room the person is in shows; each thumbnail stays a `blob:sha256:` reference (never pixels), a malformed reference is dropped. */
+  roomsPresentation: wireMethod("rooms/presentation"),
+  /** `{ roomId, entryId, ref }` → `{ ok, data (base64) | null, mimeType? }` or a refusal — the bytes of one thumbnail the card names; `data` is null when the blob is gone or past the content ceiling, and a `ref` the card does not name is refused. */
+  roomsPresentationBlob: wireMethod("rooms/presentationBlob"),
+  /** `{ space, agent, workspaceId, gesture: true }` → `{ ok, roomId, created }` or a refusal — opens (or finds) the person's DM with one agent, idempotent per (space, agent, person). `workspaceId` is the workspace the agent's seat runs in, which the APP resolved from the agent's policy and the space's desk; the host only checks it is a registered workspace and that the space admits the agent. `gesture: true` is set by the window's conversation list and refused from a local client. The verb is never mirrored to a pack seat's `act`, but a rail pack mounted in the window can reach the window's `openDirect`, so the host re-checks every call: the space must offer direct messages, admit the agent and be registered with the workspace, and the human is stamped by the host, never a parameter. Gated by `rooms-dm@1`. */
+  roomsDm: wireMethod("rooms/dm"),
+  roomsInvitable: wireMethod("rooms/invitable"),
+  /** `{ roomId }` → `{ ok, defaults: [{ member, model | null, why? }] }` or a refusal — the model each agent member's own definition resolves to here, as `provider/modelId[:effort]`; `null` with `why` when it names none or none connects. */
+  roomsAgentDefaults: wireMethod("rooms/agentDefaults"),
+  roomsProject: wireMethod("rooms/project"),
+  roomsRelease: wireMethod("rooms/release"),
+  roomsSeat: wireMethod("rooms/seat"),
+  /** HOST→CLIENT notification `{ roomId, listing? }`: something in this room moved; re-read it. `listing` is the room's catalog row (activity time, newest author) so a rail row folds it without a relist. */
+  roomsChanged: wireMethod("rooms/changed"),
+  // --- Dimension Control GRANT lane (doc 74 §4) — CLIENT→engine, the opposite
+  // direction from the block above and answered by the sidecar route table
+  // (`INSO_ACP_ROUTES`), never intercepted by the host: these two read and
+  // write the AGENT MANIFESTS on disk, which is engine knowledge and no
+  // session's. They carry no scope check because they are not a control verb
+  // — they are how a HUMAN, at the Settings panel, grants and revokes the
+  // lanes the gate then enforces. -------------------------------------------
+  /** Every agent the engine can see for a cwd, with its reach + control lanes. */
+  controlAgents: wireMethod("control/agents"),
+  /** Rewrite ONE agent manifest's `workspace.reach` / `capabilities.control`. */
+  controlSetAgentControl: wireMethod("control/setAgentControl"),
+  // --- model intelligence lane (deterministic benchmark/usage enrichment) --
+  /** `{ workspace?, role }` → `{ role, model?: { provider, modelId }, thinkingLevel? }`:
+   *  what `modelRoles.<role>` binds on this machine, resolved by omp's own
+   *  `resolveModelRoleValue` over the `enabledModels`-scoped available list.
+   *  Unset or unresolvable → `{ role }` with no `model`. */
+  modelsResolveRole: wireMethod("models/resolveRole"),
+  /** Benchmark + usage insights for the model catalog (cached feed, provider-modular).
+   *  `{ workspace?, force? }` — `force` bypasses every source's TTL. */
+  modelsInsights: wireMethod("models/insights"),
+  /** `{ workspace?, force? }` → `EngineModelRefreshResult`: re-read the model
+   *  catalog (`online-if-uncached`, `force` → `online`) and the insight feed.
+   *  Pushes {@link resourcesChanged} when the model set moved and
+   *  {@link modelsInsightsChanged} when insight data moved. */
+  modelsRefresh: wireMethod("models/refresh"),
+  /** Notification (no payload): insight source data changed engine-side — a
+   *  refresh, the sidecar's hourly one included, fetched new data; clients
+   *  re-request {@link modelsInsights}. */
+  modelsInsightsChanged: wireMethod("models/insightsChanged"),
+  // --- mobile pairing lane (host-answered, never a session child, and answered to the
+  // desktop's own windows only — the wire contract is `mobile-devices.ts`) -----------
+  /** Open the pairing window and mint a fresh single-use pairing link → `{ uri, fallbackUri, nodeId, expiresInSecs }`. */
+  mobilePairingGet: wireMethod("mobilePairing/get"),
+  /** Withdraw the pairing window (the pane closed) → `{ closed: true }`. Idempotent. */
+  mobilePairingClose: wireMethod("mobilePairing/close"),
+  /** Bridge status → `{ available, running, nodeId, pairedCount, lastPairedAt }`. */
+  mobilePairingStatus: wireMethod("mobilePairing/status"),
+  /** The paired phones → `{ devices, keepAwake }`. */
+  mobilePairingDevices: wireMethod("mobilePairing/devices"),
+  /** `{ nodeId, name }` → `{ device }`: rename a paired phone. */
+  mobilePairingRename: wireMethod("mobilePairing/rename"),
+  /** `{ nodeId }` → `{ revoked, closed }`: take a phone's access away and close its live connection. */
+  mobilePairingRevoke: wireMethod("mobilePairing/revoke"),
+  /** `{ enabled }` → `{ keepAwake }`: the "keep this computer awake for my phone" switch (`mobile.keepAwake`). */
+  mobilePairingKeepAwake: wireMethod("mobilePairing/keepAwake"),
+  engineMemory: wireMethod("engine/memory"),
+  environmentsList: wireMethod("environments/list"),
+  environmentsShare: wireMethod("environments/share"),
+  environmentsInvite: wireMethod("environments/invite"),
+  environmentsInviteClose: wireMethod("environments/inviteClose"),
+  environmentsDiscover: wireMethod("environments/discover"),
+  environmentsAccept: wireMethod("environments/accept"),
+  environmentsInstallCommand: wireMethod("environments/installCommand"),
+  environmentsSshAdd: wireMethod("environments/sshAdd"),
+  environmentsSshStatus: wireMethod("environments/sshStatus"),
+  environmentsSshCancel: wireMethod("environments/sshCancel"),
+  environmentsLoginProviders: wireMethod("environments/loginProviders"),
+  environmentsLoginStart: wireMethod("environments/loginStart"),
+  environmentsLoginStatus: wireMethod("environments/loginStatus"),
+  environmentsLoginInput: wireMethod("environments/loginInput"),
+  environmentsLoginCancel: wireMethod("environments/loginCancel"),
+  environmentsKeyGrant: wireMethod("environments/keyGrant"),
+  environmentsKeyRevoke: wireMethod("environments/keyRevoke"),
+  environmentsKeyList: wireMethod("environments/keyList"),
+  environmentsRemove: wireMethod("environments/remove"),
+  environmentsRename: wireMethod("environments/rename"),
+  environmentsWake: wireMethod("environments/wake"),
+  environmentsDescribe: wireMethod("environments/describe"),
+  environmentsPlacement: wireMethod("environments/placement"),
+  environmentsMovePlan: wireMethod("environments/movePlan"),
+  environmentsMoveStart: wireMethod("environments/moveStart"),
+  environmentsMoveStatus: wireMethod("environments/moveStatus"),
+  environmentsMoveAbort: wireMethod("environments/moveAbort"),
+  environmentsMoveApprove: wireMethod("environments/moveApprove"),
+  environmentsStartOn: wireMethod("environments/startOn"),
+  environmentsStartOnCancel: wireMethod("environments/startOnCancel"),
+  environmentsChanged: wireMethod("environments/changed"),
+  peerDescribe: wireMethod("peer/describe"),
+  peerRevokeSelf: wireMethod("peer/revokeSelf"),
+  peerReplicaApply: wireMethod("peer/replicaApply"),
+  peerReplicaFork: wireMethod("peer/replicaFork"),
+  peerReplicaDrop: wireMethod("peer/replicaDrop"),
+  peerSessionSupersede: wireMethod("peer/sessionSupersede"),
+  peerWorkspacePrepare: wireMethod("peer/workspacePrepare"),
+  peerWorkspaceSnapshot: wireMethod("peer/workspaceSnapshot"),
+  peerWorkspaceApply: wireMethod("peer/workspaceApply"),
+  peerWorkspaceRegister: wireMethod("peer/workspaceRegister"),
+  peerMemoryScope: wireMethod("peer/memoryScope"),
+  peerPrimaryAssign: wireMethod("peer/primaryAssign"),
+  peerCredentialGrant: wireMethod("peer/credentialGrant"),
+  // --- streamed-UI asset lane (doc 94 §4.7; host-answered in-process for a
+  // connected phone — the wire contract is `assets.ts`) ---------------------
+  /** `{}` → `{ v, minShellApi, ui: { manifest, signature } | null, packs }`: the Ed25519-signed first-party UI manifest (the exact signed text) and the environment's live pack registry. */
+  assetsManifest: wireMethod("assets/manifest"),
+  /** `{ sha256, range?: [start, end) }` → `{ sha256, size, start, end, done, data }`: one base64 chunk (<= 47 KiB raw) of a file the manifest or the live pack registry lists. Addressed by hash ONLY — there is no path input. */
+  assetsGet: wireMethod("assets/get"),
+  // --- world lane (🌍) ----------------------------------------------------
+  usageGet: wireMethod("usage/getUsage"),
+  usageRefresh: wireMethod("usage/refreshUsage"),
+  /** Spend ONE saved rate-limit reset for one account → `{ outcome: { ok, code } }`. Click-born, confirmed in the UI. */
+  usageRedeemResetCredit: wireMethod("usage/redeemResetCredit"),
+  // --- config lane (⚙️; doc 22 §9 — get/set/changed + keybinding registry, phase 6) ---
+  configGetCatalog: wireMethod("config/getCatalog"),
+  configGetSnapshot: wireMethod("config/getSnapshot"),
+  configSetValue: wireMethod("config/setValue"),
+  configResetValue: wireMethod("config/resetValue"),
+  /** Notification: drawer keys changed (wire write or external file edit); clients refetch. */
+  configChanged: wireMethod("config/changed"),
+  /** Keybinding action-ID registry: shared verb vocabulary + current chords (canonical: keybindings.yml). */
+  configGetKeybindings: wireMethod("config/getKeybindings"),
+  /** Point-write one action's chords; null/omitted keys resets to the default. */
+  configSetKeybinding: wireMethod("config/setKeybinding"),
+  // --- resources / workspaces / terminal / analytics (existing) ----------
+  resourcesGetSnapshot: wireMethod("resources/getResourceSnapshot"),
+  resourcesRefresh: wireMethod("resources/refresh"),
+  /** Notification: plugin/marketplace/MCP registries changed on disk (any writer —
+   *  UI, CLI, agent tool, another process); clients refetch the resource snapshot. */
+  resourcesChanged: wireMethod("resources/changed"),
+  /** Notification: ONE plugin's connection fact moved — params
+   *  `{ pluginId, connection: { connected, account? } }`, `pluginId` the bare
+   *  manifest id. Pushed from the resource client's connect choke point to every
+   *  connection that armed it with {@link resourcesPluginConnections}; a host
+   *  republishes it as the `plugin/<id>/connection` Store fact. */
+  resourcesPluginConnection: wireMethod("resources/pluginConnection"),
+  /** The engine's connection ledger right now — `{ connections: { [pluginId]:
+   *  { connected, account? } } }` — and, as the same act, arm
+   *  `resources/pluginConnection` push for this connection. Request-then-push
+   *  in one call so no fact settled between the two is lost. A client calls it
+   *  ONCE per connection: every call arms another subscription. */
+  resourcesPluginConnections: wireMethod("resources/pluginConnections"),
+  resourcesPluginConnectStatusLanded: wireMethod("resources/pluginConnectStatusLanded"),
+  resourcesLoginProvider: wireMethod("resources/loginProvider"),
+  /** Notification: provider OAuth flow emitted an auth/progress/prompt event. */
+  resourcesLoginEvent: wireMethod("resources/loginEvent"),
+  /** Resolve a pending provider OAuth prompt/manual-code request. */
+  resourcesSubmitLoginInput: wireMethod("resources/submitLoginInput"),
+  /** Cancel an in-flight provider OAuth login. */
+  resourcesCancelLogin: wireMethod("resources/cancelLogin"),
+  resourcesLogoutProvider: wireMethod("resources/logoutProvider"),
+  resourcesSetProviderApiKey: wireMethod("resources/setProviderApiKey"),
+  resourcesPinProviderAccount: wireMethod("resources/pinProviderAccount"),
+  resourcesSetProviderAccountPolicy: wireMethod("resources/setProviderAccountPolicy"),
+  resourcesSetProviderAccountPriorityOrder: wireMethod("resources/setProviderAccountPriorityOrder"),
+  resourcesRemoveProviderAccount: wireMethod("resources/removeProviderAccount"),
+  resourcesReenableProviderAccount: wireMethod("resources/reenableProviderAccount"),
+  resourcesSetDefaultModel: wireMethod("resources/setDefaultModel"),
+  resourcesSetDefaultThinkingLevel: wireMethod("resources/setDefaultThinkingLevel"),
+  resourcesSetEnableSkillCommands: wireMethod("resources/setEnableSkillCommands"),
+  resourcesSetScopedModelPatterns: wireMethod("resources/setScopedModelPatterns"),
+  resourcesSetExtensionEnabled: wireMethod("resources/setExtensionEnabled"),
+  resourcesSetSkillEnabled: wireMethod("resources/setSkillEnabled"),
+  resourcesSetSkillSourceEnabled: wireMethod("resources/setSkillSourceEnabled"),
+  resourcesSetMcpServerEnabled: wireMethod("resources/setMcpServerEnabled"),
+  resourcesSetPackageEnabled: wireMethod("resources/setPackageEnabled"),
+  resourcesSetPluginToolLoading: wireMethod("resources/setPluginToolLoading"),
+  resourcesSaveUserHarness: wireMethod("resources/saveUserHarness"),
+  resourcesDeleteUserHarness: wireMethod("resources/deleteUserHarness"),
+  // --- memory providers (docs/plans/memory-capabilities.md) ---------------
+  /** Every discoverable `memory` provider, each with a REAL readiness verdict. */
+  resourcesMemoryList: wireMethod("resources/memory/list"),
+  /** Verify candidate configuration against the real backend. Writes nothing;
+   *  answers with a short-lived, single-use verification receipt on success. */
+  resourcesMemoryPrepare: wireMethod("resources/memory/prepare"),
+  /** Redeem a verification receipt: re-check, then persist the provider's
+   *  config and `memory.backend`. Refuses a stale, expired or spent receipt. */
+  resourcesMemoryActivate: wireMethod("resources/memory/activate"),
+  // --- built-in harness tools (Capabilities → Tools) -------------------------
+  /** The harness's built-in tools, each with where it is turned off
+   *  (`disable`: none / everywhere / registered workspaceIds). */
+  resourcesListTools: wireMethod("resources/tools/list"),
+  /** `{ workspace, name, disable: { kind: "none" } | { kind: "everywhere" } |
+   *  { kind: "projects", workspaceIds } }`; answers the re-read tool inventory.
+   *  Rejects an unknown tool name or an unregistered workspaceId. */
+  resourcesSetToolDisable: wireMethod("resources/tools/setDisable"),
+  /** `{ workspace }` → the context a NEW session there would send, attributed
+   *  per capability (resident vs on-use tokens) and joined with 30-day usage
+   *  (dimension#1307). May answer the last good report with `stale: true`
+   *  while a re-measure runs. */
+  resourcesContextCost: wireMethod("resources/contextCost"),
+  // --- marketplace / plugins (resources lane, existing fork surface) -------
+  resourcesListMarketplaces: wireMethod("resources/listMarketplaces"),
+  resourcesAddMarketplace: wireMethod("resources/addMarketplace"),
+  resourcesRemoveMarketplace: wireMethod("resources/removeMarketplace"),
+  resourcesUpdateMarketplace: wireMethod("resources/updateMarketplace"),
+  resourcesSetMarketplaceEnabled: wireMethod("resources/setMarketplaceEnabled"),
+  resourcesListAvailablePlugins: wireMethod("resources/listAvailablePlugins"),
+  resourcesListInstalledPlugins: wireMethod("resources/listInstalledPlugins"),
+  resourcesPlanPluginInstall: wireMethod("resources/planPluginInstall"),
+  resourcesInstallPlugin: wireMethod("resources/installPlugin"),
+  resourcesUninstallPlugin: wireMethod("resources/uninstallPlugin"),
+  resourcesSetPluginEnabled: wireMethod("resources/setPluginEnabled"),
+  /** Turn one General Agent on or off (dimension#1017) — params
+   *  `{ workspace, name, enabled }`; answers the refreshed resource snapshot. */
+  resourcesSetGeneralAgentEnabled: wireMethod("resources/setGeneralAgentEnabled"),
+  resourcesSetGeneralAgentTitle: wireMethod("resources/setGeneralAgentTitle"),
+  resourcesSetPluginProjectScope: wireMethod("resources/setPluginProjectScope"),
+  resourcesCheckPluginUpdates: wireMethod("resources/checkPluginUpdates"),
+  resourcesUpgradePlugin: wireMethod("resources/upgradePlugin"),
+  resourcesPluginConnectStatus: wireMethod("resources/pluginConnectStatus"),
+  resourcesPluginConnect: wireMethod("resources/pluginConnect"),
+  resourcesPluginDisconnect: wireMethod("resources/pluginDisconnect"),
+  resourcesPluginRemoveSecret: wireMethod("resources/pluginRemoveSecret"),
+  resourcesPluginInstallRequirement: wireMethod("resources/pluginInstallRequirement"),
+  resourcesPluginDeliver: wireMethod("resources/pluginDeliver"),
+  resourcesPluginAccessRequest: wireMethod("resources/pluginAccessRequest"),
+  /** Run a plugin's `oauth` connect flow — same auth/progress/prompt event lane
+   *  (`resourcesLoginEvent`/`resourcesSubmitLoginInput`/`resourcesCancelLogin`) as
+   *  provider login, keyed by the same opaque `loginId`. */
+  resourcesPluginOAuthConnect: wireMethod("resources/pluginOAuthConnect"),
+  /** `{ workspace, pluginId }` → `{ readme: { text, truncated } | null }`: the
+   *  plugin's own `README.md`, read on demand for its details page. The engine
+   *  finds the pack by `pluginId` in its install registry — no path travels —
+   *  and answers `null` for no README, an unknown id or an unreadable file. */
+  resourcesPluginReadme: wireMethod("resources/pluginReadme"),
+  // --- fraym client-config lane (⚙️ client drawer; doc 22 §9) -------------
+  fraymConfigLoad: wireMethod("fraym-config/load"),
+  fraymConfigSetValue: wireMethod("fraym-config/setValue"),
+  fraymConfigUnsetValue: wireMethod("fraym-config/unsetValue"),
+  // --- prompt-stash lane (the third message policy: park, then fire later) --
+  /** Every parked message, newest first. Images carry base64; text blobs carry only a preview. */
+  stashList: wireMethod("stash/list"),
+  /** Park a composed message — text plus every attachment the composer held. */
+  stashAdd: wireMethod("stash/add"),
+  /** Atomic remove-and-return, with text-blob payloads hydrated for a restore/send. */
+  stashTake: wireMethod("stash/take"),
+  /** Discard one parked message. */
+  stashRemove: wireMethod("stash/remove"),
+  // --- workspace lane (existing fork surface) -----------------------------
+  workspaceList: wireMethod("workspace/listWorkspaces"),
+  workspaceAcknowledgeRegistry: wireMethod("workspace/acknowledgeRegistry"),
+  workspaceCurrent: wireMethod("workspace/getCurrentWorkspace"),
+  workspaceAdd: wireMethod("workspace/addWorkspace"),
+  workspaceSetActive: wireMethod("workspace/setActiveWorkspace"),
+  workspaceRemove: wireMethod("workspace/removeWorkspace"),
+  /** Move a registered project one slot up/down in the persisted order. */
+  workspaceReorder: wireMethod("workspace/reorderWorkspace"),
+  workspaceSwitchBranch: wireMethod("workspace/switchBranch"),
+  workspaceGetFileTree: wireMethod("workspace/getFileTree"),
+  workspaceListDirectory: wireMethod("workspace/listDirectory"),
+  workspaceReadFile: wireMethod("workspace/readFile"),
+  workspaceEnsureManagedWorkspace: wireMethod("workspace/ensureManagedWorkspace"),
+  workspaceResetManagedWorkspace: wireMethod("workspace/resetManagedWorkspace"),
+  // per-session git worktrees (worktree epic)
+  workspaceCreateSessionWorktree: wireMethod("workspace/createSessionWorktree"),
+  workspaceRemoveSessionWorktree: wireMethod("workspace/removeSessionWorktree"),
+  workspaceMergeSessionWorktree: wireMethod("workspace/mergeSessionWorktree"),
+  workspacePromoteSessionWorktree: wireMethod("workspace/promoteSessionWorktree"),
+  workspacePruneSessionWorktrees: wireMethod("workspace/pruneSessionWorktrees"),
+  workspaceListSessionWorktrees: wireMethod("workspace/listSessionWorktrees"),
+  workspaceRelocateSessionToWorktree: wireMethod("workspace/relocateSessionToWorktree"),
+  workspaceAttachSessionToWorktree: wireMethod("workspace/attachSessionToWorktree"),
+  workspaceFinishSessionWorktree: wireMethod("workspace/finishSessionWorktree"),
+  workspaceSyncSessionWorktree: wireMethod("workspace/syncSessionWorktree"),
+  workspaceListAllWorktrees: wireMethod("workspace/listAllWorktrees"),
+  // workspace source control (full git) + binary file reads
+  workspaceScmSnapshot: wireMethod("workspace/scmSnapshot"),
+  workspaceScmDiffFile: wireMethod("workspace/scmDiffFile"),
+  workspaceScmStage: wireMethod("workspace/scmStage"),
+  workspaceScmUnstage: wireMethod("workspace/scmUnstage"),
+  workspaceScmDiscard: wireMethod("workspace/scmDiscard"),
+  workspaceScmCommit: wireMethod("workspace/scmCommit"),
+  workspaceScmBranchList: wireMethod("workspace/scmBranchList"),
+  workspaceScmCheckout: wireMethod("workspace/scmCheckout"),
+  workspaceScmCreateBranch: wireMethod("workspace/scmCreateBranch"),
+  workspaceScmPull: wireMethod("workspace/scmPull"),
+  workspaceScmPush: wireMethod("workspace/scmPush"),
+  /** Which of a session's commits `git push` would send RIGHT NOW — computed
+   *  live from git, never read back out of the journal. */
+  workspaceScmSessionPushable: wireMethod("workspace/scmSessionPushable"),
+  workspaceScmCreatePr: wireMethod("workspace/scmCreatePr"),
+  // reviews (doc 73 §6) — served by the workspace's selected `scm` provider (doc 75).
+  // Params are `{ workspace, ...driver args }`; results mirror the driver
+  // result shapes. An engine with no provider for the checkout answers the
+  // absent-capability shape rather than erroring per call.
+  workspaceListReviews: wireMethod("workspace/listReviews"),
+  workspaceGetReviewSummary: wireMethod("workspace/getReviewSummary"),
+  workspaceGetReview: wireMethod("workspace/getReview"),
+  workspaceGetReviewThreads: wireMethod("workspace/getReviewThreads"),
+  workspaceGetReviewDiff: wireMethod("workspace/getReviewDiff"),
+  workspaceGetReviewStack: wireMethod("workspace/getReviewStack"),
+  workspaceReviewAction: wireMethod("workspace/reviewAction"),
+  workspaceRefreshReviews: wireMethod("workspace/refreshReviews"),
+  workspaceGetReviewOutcomes: wireMethod("workspace/getReviewOutcomes"),
+  /** Notification: this checkout's review LIST moved (push lane) —
+   *  `{ workspaceId, reviews }`, the one feed `workspace/<id>/reviews` is
+   *  published from. Session-scoped link changes ride the journal instead. */
+  workspaceReviewsChanged: wireMethod("workspace/reviewsChanged"),
+  /** Superproject + submodules: branch, ahead/behind, dirty, pin ancestry. */
+  workspaceScmRepoTree: wireMethod("workspace/scmRepoTree"),
+  // per-session working-tree checkpoints (turn time-travel; hidden refs under refs/inso/checkpoints)
+  workspaceScmCheckpointCapture: wireMethod("workspace/scmCheckpointCapture"),
+  workspaceScmCheckpointList: wireMethod("workspace/scmCheckpointList"),
+  workspaceScmCheckpointDiff: wireMethod("workspace/scmCheckpointDiff"),
+  workspaceScmCheckpointRestore: wireMethod("workspace/scmCheckpointRestore"),
+  workspaceReadFileBytes: wireMethod("workspace/readFileBytes"),
+  importScan: wireMethod("import/scan"),
+  importApply: wireMethod("import/apply"),
+  // --- memory lane (Memory Palace reads the organized vault; doc 25) ------
+  memoryGetVaultOverview: wireMethod("memory/getVaultOverview"),
+  memoryListNotes: wireMethod("memory/listNotes"),
+  memoryGetNote: wireMethod("memory/getNote"),
+  memoryRecall: wireMethod("memory/recall"),
+  memoryGetWakePreview: wireMethod("memory/getWakePreview"),
+  memoryCreateNote: wireMethod("memory/createNote"),
+  memoryUpdateNote: wireMethod("memory/updateNote"),
+  /** Lens every registered project's repo docs into its OKF room (doc 25). */
+  memorySync: wireMethod("memory/sync"),
+  /** Notification: one project-docs sync progress beat (push lane). */
+  memorySyncEvent: wireMethod("memory/syncEvent"),
+  /** Git-versioned vault (doc 25): repo snapshot, status, per-note history/diff, commit. */
+  memoryGitInfo: wireMethod("memory/gitInfo"),
+  memoryGitStatus: wireMethod("memory/gitStatus"),
+  memoryGitFileHistory: wireMethod("memory/gitFileHistory"),
+  memoryGitFileDiff: wireMethod("memory/gitFileDiff"),
+  memoryGitCommit: wireMethod("memory/gitCommit"),
+  /** Optional backup remote: set origin, push, pull. */
+  memoryGitSetRemote: wireMethod("memory/gitSetRemote"),
+  memoryGitPush: wireMethod("memory/gitPush"),
+  memoryGitPull: wireMethod("memory/gitPull"),
+  // --- locker lane (encrypted secrets vault; metadata-only over the wire —
+  //     `get`/`put`/`grant`/`revoke` decrypt/mutate and stay agent-tool-only,
+  //     never exposed to a UI surface). ------------------------------------
+  /** Locker overview: exists?, entry count, current grants, audit tail. */
+  lockerGetStatus: wireMethod("locker/getStatus"),
+  /** Entry names + metadata (kind/tags/timestamps) — NEVER a value. */
+  lockerListEntries: wireMethod("locker/listEntries"),
+  // --- terminal lane (existing fork surface) ------------------------------
+  terminalListTerminals: wireMethod("terminal/listTerminals"),
+  terminalOpenTerminal: wireMethod("terminal/openTerminal"),
+  terminalWriteTerminal: wireMethod("terminal/writeTerminal"),
+  terminalResizeTerminal: wireMethod("terminal/resizeTerminal"),
+  terminalCloseTerminal: wireMethod("terminal/closeTerminal"),
+  terminalSubscribe: wireMethod("terminal/subscribe"),
+  terminalUnsubscribe: wireMethod("terminal/unsubscribe"),
+  /** Notification: one terminal output/lifecycle event (push lane). */
+  terminalEvent: wireMethod("terminal/event"),
+  sttStatus: wireMethod("stt/status"),
+  sttPrewarm: wireMethod("stt/prewarm"),
+  sttDownload: wireMethod("stt/download"),
+  sttStart: wireMethod("stt/start"),
+  /** Feed one base64 chunk of 16 kHz mono s16le PCM into a stream. */
+  sttAudio: wireMethod("stt/audio"),
+  /** Commit what is being said, wait for its transcript, and resolve the full joined transcript. */
+  sttStop: wireMethod("stt/stop"),
+  /** Tear a stream down without a final flush. */
+  sttCancel: wireMethod("stt/cancel"),
+  /** Notification: one transcript/progress event for a capture stream (push lane). */
+  sttEvent: wireMethod("stt/event"),
+  /** Resolved profile + provider readiness for an agent/workspace/session. */
+  speechStatus: wireMethod("speech/status"),
+  /** Provision a provider model ahead of first use; progress rides `speech/event` under `progressId`. */
+  speechPrepare: wireMethod("speech/prepare"),
+  /** Open a voice conversation on a session (client-generated `voiceId`). */
+  speechStart: wireMethod("speech/start"),
+  /** Feed one base64 chunk of 16 kHz mono s16le PCM into a voice conversation. */
+  speechAudio: wireMethod("speech/audio"),
+  /** The user talked over the agent: stop speaking now, drop the rest of the reply. */
+  speechBarge: wireMethod("speech/barge"),
+  /** Mute or unmute the microphone stream. */
+  speechMute: wireMethod("speech/mute"),
+  /** Speak arbitrary text as its own turn (voice test, greeting). */
+  speechSay: wireMethod("speech/say"),
+  /** Choose (or clear) the voice profile of an agent at user or workspace scope. */
+  speechAssign: wireMethod("speech/assign"),
+  /** Speak a short sample of a profile outside any conversation (the General Agents page's play button). */
+  speechSampleStart: wireMethod("speech/sample/start"),
+  /** Stop a sample. */
+  speechSampleStop: wireMethod("speech/sample/stop"),
+  /** Close a voice conversation. */
+  speechStop: wireMethod("speech/stop"),
+  /** Notification: one voice event (push lane). */
+  speechEvent: wireMethod("speech/event"),
+  // --- live (doc 92): a realtime voice that talks to the user and delegates to the session ---
+  /** Open a live call on a session (peer providers send the browser's SDP offer; the answer comes back). */
+  speechLiveStart: wireMethod("speech/live/start"),
+  /** `relay` providers: one chunk of microphone PCM up. */
+  speechLiveAudio: wireMethod("speech/live/audio"),
+  /** Mute or unmute the microphone. */
+  speechLiveMute: wireMethod("speech/live/mute"),
+  speechLiveAway: wireMethod("speech/live/away"),
+  /** Hang up. The agent's run, if any, continues. */
+  speechLiveStop: wireMethod("speech/live/stop"),
+  speechLiveReoffer: wireMethod("speech/live/reoffer"),
+  speechLiveDraft: wireMethod("speech/live/draft"),
+  /** Notification: one live event (phase, transcript, audio, interrupt, stopped). */
+  speechLiveEvent: wireMethod("speech/live/event"),
+  speechLivePresence: wireMethod("speech/live/presence"),
+  // --- the voice desk (doc 91 §10): one per client; follows every session, speaks to the one in front ---
+  /** Open the client's voice desk (client-generated `deskId`). */
+  speechDeskStart: wireMethod("speech/desk/start"),
+  /** Close the voice desk. */
+  speechDeskStop: wireMethod("speech/desk/stop"),
+  /** Change the current desk's spoken-reply policy without closing it or losing mail. */
+  speechDeskMode: wireMethod("speech/desk/mode"),
+  /** Which session the user is looking at (`null` = hidden or unfocused). Sent on every change. */
+  speechPresence: wireMethod("speech/presence"),
+  /** Every session's voicemail stack. */
+  speechMailList: wireMethod("speech/mail/list"),
+  /** Speak an entry, the latest few as one summary, or all unplayed; audio rides `speech/event`. */
+  speechMailPlay: wireMethod("speech/mail/play"),
+  /** Remove an entry, or clear a session's stack. */
+  speechMailDismiss: wireMethod("speech/mail/dismiss"),
+  /** Notification: a session's stack changed. */
+  speechMailEvent: wireMethod("speech/mail/event"),
+  // --- store migration lane (the one-time JSONL→SQLite cutover import) -----
+  // Producer: `ensureMigrated`/`migrateJournals` (doc 64 §5) on an existing
+  // user's FIRST boot after the cutover release, which pays a 1–3 minute
+  // import — in the BACKGROUND since the listing stopped waiting for it. Its
+  // counters explain the wait, drive the client's relist as journals land, and
+  // mark a store read non-authoritative while the catalog is still a prefix of
+  // the home. Numbers are the real importer's own — never a synthetic tick.
+  /** Current import snapshot; calling it ALSO arms `store/migrationEvent` push for this connection. */
+  storeMigrationState: wireMethod("store/migrationState"),
+  /** Notification: one import progress/lifecycle snapshot (push lane). */
+  storeMigrationEvent: wireMethod("store/migrationEvent"),
+  // --- artifactory lane (MCP Apps, doc 45 §8 — Phase 4 slice C) ----------
+  // HOST-SERVED, never routed to an agent: the engine's session host is the MCP
+  // Apps host of record, so the seat talks to IT. The three requests carry the
+  // `sessionId` of the window that holds the View; the two notifications are
+  // addressed to that session's audience like any other session-scoped push.
+  /** Notification: a model-initiated tool call landed on a tool with a View — the seat mounts it (push lane). */
+  artifactoryView: wireMethod("artifactory/view"),
+  /** Notification: an artifactory server exited, or was retired (`retired: true`: its plugin was turned off, removed or replaced); every View it owned is gone with it (push lane, host-wide). */
+  artifactoryEvicted: wireMethod("artifactory/evicted"),
+  /** Notification: a View-initiated tool call needs the human's consent (push lane). */
+  artifactoryConsent: wireMethod("artifactory/consent"),
+  /** A View called one of its server's tools (`tools/call` over the bridge) → `CallToolResult`. */
+  artifactoryCall: wireMethod("artifactory/call"),
+  /** A View read one of its server's resources (`resources/read` over the bridge) → `ReadResourceResult`. */
+  artifactoryRead: wireMethod("artifactory/read"),
+  /** The seat closed a tab after `ui/resource-teardown`; the View's serve token dies. */
+  artifactoryRelease: wireMethod("artifactory/release"),
+  /** The human answered an `artifactory/consent` prompt: `{ promptId, answer: "once"|"always"|"deny" }`. */
+  artifactoryConsentAnswer: wireMethod("artifactory/consentAnswer"),
+  /** A window (re)opened a session: every View the host still holds for it, as the
+   *  `artifactory/view` push first described each — the tabs are rebuilt from THIS,
+   *  never from client memory (a reload must not lose what the engine still mounts). */
+  artifactoryList: wireMethod("artifactory/list"),
+  /** The HOST fills a seat a layout declared: `{ sessionId, server, tool, args?, grant? }` →
+   *  the host issues that `tools/call` itself (consent-gated like a View's call) and
+   *  the resulting View arrives as an ordinary `artifactory/view` push. `grant:
+   *  { read: string[] }` lends the opened View the named files (doc 86 §5); honoured
+   *  only for a server that declared `files:read`, refused as a whole otherwise. */
+  artifactoryOpen: wireMethod("artifactory/open"),
+  /** A window has image BYTES (a pasted screenshot) and the viewer is path-based:
+   *  `{ sessionId, data: <base64>, mimeType: <image mime>, name? }` → `{ path, name,
+   *  mimeType, size }`. The host writes them to a session-scoped, size-capped scratch
+   *  file under its own home (swept with the session) and answers its path; the
+   *  window then opens that path exactly as it opens any file (doc 86 §6). */
+  artifactoryStageMedia: wireMethod("artifactory/stageMedia"),
+  /** A pack's own host-realm COMPONENT called a tool of its own server: `{ server,
+   *  tool, args?, sessionId? }` → the MCP `CallToolResult`. The host issues the
+   *  `tools/call` itself as `caller: "app"` (only an app-visible tool qualifies,
+   *  consent-gated like `artifactory/open`) and mounts no View. `sessionId`
+   *  is present only for a component seated in a session: the window must be
+   *  attached to it, and the call then carries that session's host context.
+   *  Absent, the call carries none. */
+  artifactoryCallTool: wireMethod("artifactory/callTool"),
+  // --- preview lane (R13, doc 77 §7.2 — the live page picture in a tool card) ---
+  // HOST-SERVED, never routed to an agent. ONE request and no push lane: the
+  // pictures travel on a loopback HTTP stream the answer names, never on this
+  // wire and never into the journal.
+  /** `{ sessionRef: { sessionId }, source: { kind: "browser", browserId } | { kind: "ompTab", tab },
+   *  width: 480 | 1280 }` → `{ ok: true, url }` (a `http://127.0.0.1:<port>/…` the card sets as an
+   *  `<img src>`) or `{ ok: false, code }`. The window must be attached to the session; the source's
+   *  owner checks the session owns the browser/tab. Called once per card mount, never per picture. */
+  previewOpen: wireMethod("preview/open"),
+  // --- autonomy lane (doc 78 §5/§6.1) --------------------------------------
+  // HOST-SERVED, never routed to an agent: the autonomy process is the host's
+  // child, so a window talks to the host, which relays. Same shape as the
+  // artifactory lane: requests in, one push lane out.
+  /** `{}` → `{ facts: [key, value][] }` — every autonomy Store fact the host
+   *  currently relays, and ARMS the `autonomy/fact` push for this connection. */
+  autonomySnapshot: wireMethod("autonomy/snapshot"),
+  /** Notification: one autonomy fact changed — `{ key, value }`, or `{ key,
+   *  retracted: true }` when its writer removed it (push lane, armed windows). */
+  autonomyFact: wireMethod("autonomy/fact"),
+  /** `{ request: HostRequest }` → the autonomy process's answer (fire, pause,
+   *  resume, enable, cancel, answer, kill, list, status, runs, validate). */
+  autonomyRequest: wireMethod("autonomy/request"),
+  hostJobs: wireMethod("host/jobs"),
+  // --- generation lane (doc 75 §3.3, the `generation` provider kind) --------
+  // HOST-SERVED, never routed to an agent: the engine owns the job table, the
+  // spend ledger and the provider catalogue, so a window only ever READS them.
+  // The autonomy lane's fact shape minus its `request` leg — generation has no
+  // window→engine verb; a job starts from an agent's tool, never a window.
+  /** `{}` → `{ facts: [key, value][] }` — every generation Store fact the host
+   *  currently holds, and ARMS the `generation/fact` push for this connection. */
+  generationSnapshot: wireMethod("generation/snapshot"),
+  /** Notification: one generation fact changed — `{ key, value }`, or `{ key,
+   *  retracted: true }` when its writer removed it (push lane, armed windows). */
+  generationFact: wireMethod("generation/fact"),
+  jobsSnapshot: wireMethod("jobs/snapshot"),
+  jobsFact: wireMethod("jobs/fact"),
+  jobsCancel: wireMethod("jobs/cancel"),
+  /** `{ level: "throttle" | "stop", until: ISO, reason }` or `{ clear: true }` → `{ hold }` — the person's machine hold (doc 105 §11.5). */
+  jobsHold: wireMethod("jobs/hold"),
+  // --- analytics lane (existing fork surface) -----------------------------
+  analyticsGetWorkspaceAnalytics: wireMethod("analytics/getWorkspaceAnalytics"),
+  analyticsRefreshWorkspaceAnalytics: wireMethod("analytics/refreshWorkspaceAnalytics"),
+  /** Live model speed test ("Test my models now") — real, billed API calls, never automatic. */
+  analyticsRunBenchmark: wireMethod("analytics/runBenchmark"),
+  /** Each General Agent's 7-day spend (`agents/usage`): one aggregate in the analytics child, never a fold. */
+  analyticsGetAgentUsage: wireMethod("analytics/getAgentUsage"),
+  analyticsGetSpend: wireMethod("analytics/getSpend"),
+  analyticsGetDailyUsage: wireMethod("analytics/getDailyUsage"),
+  analyticsGetDailyHabits: wireMethod("analytics/getDailyHabits")
+};
+
+// ../../../packages/palace-store/src/host-door.ts
+var slot = globalThis;
+function palaceHostDoor() {
+  return slot.__insoPalaceHostDoor ?? null;
+}
+
 // src/artifacts.ts
 import { realpath as realpath2 } from "node:fs/promises";
 import { basename as basename2, dirname, join, resolve as resolve2 } from "node:path";
@@ -990,14 +1748,14 @@ function describeDetail(item, now) {
 }
 async function locate(library, params, cwd) {
   if (params.id !== void 0) {
-    const found2 = library.get(params.id);
+    const found2 = await library.get(params.id);
     if (found2 === void 0) throw new LibraryError(`no artifact ${oneLine(params.id, MAX_NAME)} in the library`);
     return found2;
   }
   if (params.path === void 0) throw new LibraryError("pass id or path");
   const lexical = resolve2(cwd, params.path);
   const real = await realpath2(lexical).catch(async () => join(await realpath2(dirname(lexical)).catch(() => dirname(lexical)), basename2(lexical)));
-  const found = library.getByPath(real);
+  const found = await library.getByPath(real);
   if (found === void 0) throw new LibraryError(`${oneLine(params.path, MAX_PATH)} is not in the library`);
   return found;
 }
@@ -1020,11 +1778,11 @@ async function runArtifacts(library, params, context) {
     case "search": {
       const everywhere = params.workspace === "all";
       const query = params.query?.trim();
-      const page = library.query({
+      const page = await library.query({
         ...query === void 0 || query === "" ? {} : { q: query, sort: "relevance" },
         ...params.kind === void 0 ? {} : { kinds: [params.kind] },
         ...params.tags === void 0 ? {} : { tags: params.tags },
-        ...everywhere ? {} : { workspace: library.workspaceOf(cwd) },
+        ...everywhere ? {} : { workspace: await library.workspaceOf(cwd) },
         limit: Math.min(params.limit ?? DEFAULT_LIMIT, MAX_LIMIT)
       });
       if (page.items.length === 0) return everywhere ? "No artifacts found." : "No artifacts found in this workspace (workspace: all searches every workspace).";
@@ -1039,7 +1797,7 @@ async function runArtifacts(library, params, context) {
       const item = await library.stamp({
         path: resolve2(cwd, params.path),
         source: "stamp",
-        workspace: library.workspaceOf(cwd),
+        workspace: await library.workspaceOf(cwd),
         ...context.sessionId === void 0 ? {} : { sessionId: context.sessionId },
         ...params.title === void 0 ? {} : { title: params.title },
         ...params.note === void 0 ? {} : { note: params.note },
@@ -1049,7 +1807,7 @@ async function runArtifacts(library, params, context) {
       return `Added ${describeItem(item, now)}`;
     }
     case "update": {
-      const item = library.update((await locate(library, params, cwd)).id, {
+      const item = await library.update((await locate(library, params, cwd)).id, {
         ...params.title === void 0 ? {} : { title: params.title },
         ...params.note === void 0 ? {} : { note: params.note },
         ...params.tags === void 0 ? {} : { tags: params.tags },
@@ -1067,11 +1825,11 @@ async function runArtifacts(library, params, context) {
       return lines.join(" ");
     }
     case "restore":
-      return `Restored ${describeItem(library.restore((await locate(library, params, cwd)).id), now)}`;
+      return `Restored ${describeItem(await library.restore((await locate(library, params, cwd)).id), now)}`;
     case "comments": {
-      const found = library.comments.forArtifact((await locate(library, params, cwd)).id, { unread: params.unread === true });
+      const found = await library.comments.forArtifact((await locate(library, params, cwd)).id, { unread: params.unread === true });
       if (found.length === 0) return params.unread === true ? "No new comments." : "No comments.";
-      library.comments.markRead(
+      await library.comments.markRead(
         found.map((comment) => comment.id),
         now
       );
@@ -1118,7 +1876,7 @@ function registerArtifactsTool(pi, library) {
 
 // src/library/present-stamp.ts
 async function stampPresented(library, details, session) {
-  const workspace = library.workspaceOf(session.cwd);
+  const workspace = await library.workspaceOf(session.cwd);
   for (const item of details.presentation.items) {
     const image = item.thumb === void 0 ? void 0 : details.images?.[item.thumb];
     const thumbMime = image?.mimeType === "image/png" || image?.mimeType === "image/jpeg" ? image.mimeType : void 0;
@@ -1136,6 +1894,56 @@ async function stampPresented(library, details, session) {
       console.error(`library: ${item.name} was presented but not indexed: ${errorMessage(error51)}`);
     }
   }
+}
+
+// ../../../packages/palace-store/src/ports.ts
+var PERSONAL_ORG = "personal";
+
+// src/library/paths.ts
+import { resolve as resolve3 } from "node:path";
+function engineHome(env, userHome) {
+  const explicit = env.INSO_HOME?.trim();
+  if (explicit) return resolve3(explicit);
+  return resolve3(userHome, env.PI_CONFIG_DIR?.trim() || ".inso");
+}
+function pathKey(path2, platform = process.platform) {
+  const slashed = platform === "win32" ? path2.replaceAll("\\", "/") : path2;
+  return platform === "win32" || platform === "darwin" ? slashed.toLowerCase() : slashed;
+}
+
+// src/library/present-file.ts
+var SNAPSHOT_REF = /^blob:sha256:([0-9a-f]{64})$/;
+function presentedFileWrites(details, sessionId) {
+  return details.presentation.items.map((item) => {
+    const sha256 = item.snapshot === void 0 ? void 0 : SNAPSHOT_REF.exec(item.snapshot.ref)?.[1];
+    const kept = item.snapshot !== void 0 && sha256 !== void 0;
+    return {
+      w: "file.put",
+      input: {
+        place: { session: sessionId },
+        kind: item.kind,
+        fileKind: item.kind,
+        name: item.name,
+        storage: kept ? "kept" : "linked",
+        source: "present",
+        version: {
+          size: item.size,
+          mime: item.mime,
+          mtimeMs: item.mtimeMs,
+          ...sha256 !== void 0 ? { sha256 } : {},
+          ...item.width !== void 0 ? { width: item.width } : {},
+          ...item.height !== void 0 ? { height: item.height } : {}
+        },
+        local: { originPath: item.path, pathKey: pathKey(item.path), mtimeMs: item.mtimeMs },
+        ...kept && item.snapshot !== void 0 ? { adopt: item.snapshot.path } : {}
+      }
+    };
+  });
+}
+async function filePresented(door, details, sessionId) {
+  const writes = presentedFileWrites(details, sessionId);
+  if (writes.length === 0) return;
+  await door.write(sessionId, PERSONAL_ORG, writes, "present");
 }
 
 // src/library/shared.ts
@@ -1227,18 +2035,6 @@ async function restrictDatabaseFiles(file2) {
       if (!hasCode(error51, "ENOENT")) throw error51;
     }
   }
-}
-
-// src/library/paths.ts
-import { resolve as resolve3 } from "node:path";
-function engineHome(env, userHome) {
-  const explicit = env.INSO_HOME?.trim();
-  if (explicit) return resolve3(explicit);
-  return resolve3(userHome, env.PI_CONFIG_DIR?.trim() || ".inso");
-}
-function pathKey(path2, platform = process.platform) {
-  const slashed = platform === "win32" ? path2.replaceAll("\\", "/") : path2;
-  return platform === "win32" || platform === "darwin" ? slashed.toLowerCase() : slashed;
 }
 
 // src/library/search.ts
@@ -1810,7 +2606,7 @@ async function removeThumbs(directory, id, keep) {
 import { existsSync, readFileSync as readFileSync2, statSync as statSync2 } from "node:fs";
 import { basename as basename4, dirname as dirname3, join as join4, relative, resolve as resolve4 } from "node:path";
 
-// ../../../node_modules/zod/v4/classic/external.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/classic/external.js
 var external_exports = {};
 __export(external_exports, {
   $brand: () => $brand,
@@ -2053,7 +2849,7 @@ __export(external_exports, {
   xor: () => xor
 });
 
-// ../../../node_modules/zod/v4/core/index.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/core/index.js
 var core_exports2 = {};
 __export(core_exports2, {
   $ZodAny: () => $ZodAny,
@@ -2332,7 +3128,7 @@ __export(core_exports2, {
   version: () => version
 });
 
-// ../../../node_modules/zod/v4/core/core.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/core/core.js
 var _a;
 var NEVER = /* @__PURE__ */ Object.freeze({
   status: "aborted"
@@ -2409,7 +3205,7 @@ function config(newConfig) {
   return globalConfig;
 }
 
-// ../../../node_modules/zod/v4/core/util.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/core/util.js
 var util_exports = {};
 __export(util_exports, {
   BIGINT_FORMAT_RANGES: () => BIGINT_FORMAT_RANGES,
@@ -3105,7 +3901,7 @@ var Class = class {
   }
 };
 
-// ../../../node_modules/zod/v4/core/errors.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/core/errors.js
 var initializer = (inst, def) => {
   inst.name = "$ZodError";
   Object.defineProperty(inst, "_zod", {
@@ -3244,7 +4040,7 @@ function prettifyError(error51) {
   return lines.join("\n");
 }
 
-// ../../../node_modules/zod/v4/core/parse.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/core/parse.js
 var _parse = (_Err) => (schema, value, _ctx, _params) => {
   const ctx = _ctx ? { ..._ctx, async: false } : { async: false };
   const result = schema._zod.run({ value, issues: [] }, ctx);
@@ -3332,7 +4128,7 @@ var _safeDecodeAsync = (_Err) => async (schema, value, _ctx) => {
 };
 var safeDecodeAsync = /* @__PURE__ */ _safeDecodeAsync($ZodRealError);
 
-// ../../../node_modules/zod/v4/core/regexes.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/core/regexes.js
 var regexes_exports = {};
 __export(regexes_exports, {
   base64: () => base64,
@@ -3491,7 +4287,7 @@ var sha512_hex = /^[0-9a-fA-F]{128}$/;
 var sha512_base64 = /* @__PURE__ */ fixedBase64(86, "==");
 var sha512_base64url = /* @__PURE__ */ fixedBase64url(86);
 
-// ../../../node_modules/zod/v4/core/checks.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/core/checks.js
 var $ZodCheck = /* @__PURE__ */ $constructor("$ZodCheck", (inst, def) => {
   var _a3;
   inst._zod ?? (inst._zod = {});
@@ -4039,7 +4835,7 @@ var $ZodCheckOverwrite = /* @__PURE__ */ $constructor("$ZodCheckOverwrite", (ins
   };
 });
 
-// ../../../node_modules/zod/v4/core/doc.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/core/doc.js
 var Doc = class {
   constructor(args = []) {
     this.content = [];
@@ -4075,14 +4871,14 @@ var Doc = class {
   }
 };
 
-// ../../../node_modules/zod/v4/core/versions.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/core/versions.js
 var version = {
   major: 4,
   minor: 4,
   patch: 3
 };
 
-// ../../../node_modules/zod/v4/core/schemas.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/core/schemas.js
 var $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
   var _a3;
   inst ?? (inst = {});
@@ -6175,7 +6971,7 @@ function handleRefineResult(result, payload, input, inst) {
   }
 }
 
-// ../../../node_modules/zod/v4/locales/index.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/index.js
 var locales_exports = {};
 __export(locales_exports, {
   ar: () => ar_default,
@@ -6232,7 +7028,7 @@ __export(locales_exports, {
   zhTW: () => zh_TW_default
 });
 
-// ../../../node_modules/zod/v4/locales/ar.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/ar.js
 var error = () => {
   const Sizable = {
     string: { unit: "\u062D\u0631\u0641", verb: "\u0623\u0646 \u064A\u062D\u0648\u064A" },
@@ -6339,7 +7135,7 @@ function ar_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/az.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/az.js
 var error2 = () => {
   const Sizable = {
     string: { unit: "simvol", verb: "olmal\u0131d\u0131r" },
@@ -6445,7 +7241,7 @@ function az_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/be.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/be.js
 function getBelarusianPlural(count, one, few, many) {
   const absCount = Math.abs(count);
   const lastDigit = absCount % 10;
@@ -6602,7 +7398,7 @@ function be_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/bg.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/bg.js
 var error4 = () => {
   const Sizable = {
     string: { unit: "\u0441\u0438\u043C\u0432\u043E\u043B\u0430", verb: "\u0434\u0430 \u0441\u044A\u0434\u044A\u0440\u0436\u0430" },
@@ -6723,7 +7519,7 @@ function bg_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/ca.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/ca.js
 var error5 = () => {
   const Sizable = {
     string: { unit: "car\xE0cters", verb: "contenir" },
@@ -6831,7 +7627,7 @@ function ca_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/cs.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/cs.js
 var error6 = () => {
   const Sizable = {
     string: { unit: "znak\u016F", verb: "m\xEDt" },
@@ -6943,7 +7739,7 @@ function cs_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/da.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/da.js
 var error7 = () => {
   const Sizable = {
     string: { unit: "tegn", verb: "havde" },
@@ -7059,7 +7855,7 @@ function da_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/de.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/de.js
 var error8 = () => {
   const Sizable = {
     string: { unit: "Zeichen", verb: "zu haben" },
@@ -7168,7 +7964,7 @@ function de_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/el.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/el.js
 var error9 = () => {
   const Sizable = {
     string: { unit: "\u03C7\u03B1\u03C1\u03B1\u03BA\u03C4\u03AE\u03C1\u03B5\u03C2", verb: "\u03BD\u03B1 \u03AD\u03C7\u03B5\u03B9" },
@@ -7278,7 +8074,7 @@ function el_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/en.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/en.js
 var error10 = () => {
   const Sizable = {
     string: { unit: "characters", verb: "to have" },
@@ -7391,7 +8187,7 @@ function en_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/eo.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/eo.js
 var error11 = () => {
   const Sizable = {
     string: { unit: "karaktrojn", verb: "havi" },
@@ -7501,7 +8297,7 @@ function eo_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/es.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/es.js
 var error12 = () => {
   const Sizable = {
     string: { unit: "caracteres", verb: "tener" },
@@ -7634,7 +8430,7 @@ function es_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/fa.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/fa.js
 var error13 = () => {
   const Sizable = {
     string: { unit: "\u06A9\u0627\u0631\u0627\u06A9\u062A\u0631", verb: "\u062F\u0627\u0634\u062A\u0647 \u0628\u0627\u0634\u062F" },
@@ -7749,7 +8545,7 @@ function fa_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/fi.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/fi.js
 var error14 = () => {
   const Sizable = {
     string: { unit: "merkki\xE4", subject: "merkkijonon" },
@@ -7862,7 +8658,7 @@ function fi_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/fr.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/fr.js
 var error15 = () => {
   const Sizable = {
     string: { unit: "caract\xE8res", verb: "avoir" },
@@ -7988,7 +8784,7 @@ function fr_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/fr-CA.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/fr-CA.js
 var error16 = () => {
   const Sizable = {
     string: { unit: "caract\xE8res", verb: "avoir" },
@@ -8096,7 +8892,7 @@ function fr_CA_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/he.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/he.js
 var error17 = () => {
   const TypeNames = {
     string: { label: "\u05DE\u05D7\u05E8\u05D5\u05D6\u05EA", gender: "f" },
@@ -8291,7 +9087,7 @@ function he_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/hr.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/hr.js
 var error18 = () => {
   const Sizable = {
     string: { unit: "znakova", verb: "imati" },
@@ -8414,7 +9210,7 @@ function hr_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/hu.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/hu.js
 var error19 = () => {
   const Sizable = {
     string: { unit: "karakter", verb: "legyen" },
@@ -8523,7 +9319,7 @@ function hu_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/hy.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/hy.js
 function getArmenianPlural(count, one, many) {
   return Math.abs(count) === 1 ? one : many;
 }
@@ -8671,7 +9467,7 @@ function hy_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/id.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/id.js
 var error21 = () => {
   const Sizable = {
     string: { unit: "karakter", verb: "memiliki" },
@@ -8778,7 +9574,7 @@ function id_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/is.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/is.js
 var error22 = () => {
   const Sizable = {
     string: { unit: "stafi", verb: "a\xF0 hafa" },
@@ -8888,7 +9684,7 @@ function is_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/it.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/it.js
 var error23 = () => {
   const Sizable = {
     string: { unit: "caratteri", verb: "avere" },
@@ -8997,7 +9793,7 @@ function it_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/ja.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/ja.js
 var error24 = () => {
   const Sizable = {
     string: { unit: "\u6587\u5B57", verb: "\u3067\u3042\u308B" },
@@ -9105,7 +9901,7 @@ function ja_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/ka.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/ka.js
 var error25 = () => {
   const Sizable = {
     string: { unit: "\u10E1\u10D8\u10DB\u10D1\u10DD\u10DA\u10DD", verb: "\u10E3\u10DC\u10D3\u10D0 \u10E8\u10D4\u10D8\u10EA\u10D0\u10D5\u10D3\u10D4\u10E1" },
@@ -9218,7 +10014,7 @@ function ka_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/km.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/km.js
 var error26 = () => {
   const Sizable = {
     string: { unit: "\u178F\u17BD\u17A2\u1780\u17D2\u179F\u179A", verb: "\u1782\u17BD\u179A\u1798\u17B6\u1793" },
@@ -9329,12 +10125,12 @@ function km_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/kh.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/kh.js
 function kh_default() {
   return km_default();
 }
 
-// ../../../node_modules/zod/v4/locales/ko.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/ko.js
 var error27 = () => {
   const Sizable = {
     string: { unit: "\uBB38\uC790", verb: "to have" },
@@ -9446,7 +10242,7 @@ function ko_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/lt.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/lt.js
 var capitalizeFirstCharacter = (text2) => {
   return text2.charAt(0).toUpperCase() + text2.slice(1);
 };
@@ -9650,7 +10446,7 @@ function lt_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/mk.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/mk.js
 var error29 = () => {
   const Sizable = {
     string: { unit: "\u0437\u043D\u0430\u0446\u0438", verb: "\u0434\u0430 \u0438\u043C\u0430\u0430\u0442" },
@@ -9760,7 +10556,7 @@ function mk_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/ms.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/ms.js
 var error30 = () => {
   const Sizable = {
     string: { unit: "aksara", verb: "mempunyai" },
@@ -9868,7 +10664,7 @@ function ms_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/nl.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/nl.js
 var error31 = () => {
   const Sizable = {
     string: { unit: "tekens", verb: "heeft" },
@@ -9979,7 +10775,7 @@ function nl_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/no.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/no.js
 var error32 = () => {
   const Sizable = {
     string: { unit: "tegn", verb: "\xE5 ha" },
@@ -10088,7 +10884,7 @@ function no_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/ota.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/ota.js
 var error33 = () => {
   const Sizable = {
     string: { unit: "harf", verb: "olmal\u0131d\u0131r" },
@@ -10198,7 +10994,7 @@ function ota_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/ps.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/ps.js
 var error34 = () => {
   const Sizable = {
     string: { unit: "\u062A\u0648\u06A9\u064A", verb: "\u0648\u0644\u0631\u064A" },
@@ -10313,7 +11109,7 @@ function ps_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/pl.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/pl.js
 var error35 = () => {
   const Sizable = {
     string: { unit: "znak\xF3w", verb: "mie\u0107" },
@@ -10423,7 +11219,7 @@ function pl_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/pt.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/pt.js
 var error36 = () => {
   const Sizable = {
     string: { unit: "caracteres", verb: "ter" },
@@ -10532,7 +11328,7 @@ function pt_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/ro.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/ro.js
 var error37 = () => {
   const Sizable = {
     string: { unit: "caractere", verb: "s\u0103 aib\u0103" },
@@ -10652,7 +11448,7 @@ function ro_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/ru.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/ru.js
 function getRussianPlural(count, one, few, many) {
   const absCount = Math.abs(count);
   const lastDigit = absCount % 10;
@@ -10809,7 +11605,7 @@ function ru_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/sl.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/sl.js
 var error39 = () => {
   const Sizable = {
     string: { unit: "znakov", verb: "imeti" },
@@ -10919,7 +11715,7 @@ function sl_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/sv.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/sv.js
 var error40 = () => {
   const Sizable = {
     string: { unit: "tecken", verb: "att ha" },
@@ -11030,7 +11826,7 @@ function sv_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/ta.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/ta.js
 var error41 = () => {
   const Sizable = {
     string: { unit: "\u0B8E\u0BB4\u0BC1\u0BA4\u0BCD\u0BA4\u0BC1\u0B95\u0BCD\u0B95\u0BB3\u0BCD", verb: "\u0B95\u0BCA\u0BA3\u0BCD\u0B9F\u0BBF\u0BB0\u0BC1\u0B95\u0BCD\u0B95 \u0BB5\u0BC7\u0BA3\u0BCD\u0B9F\u0BC1\u0BAE\u0BCD" },
@@ -11141,7 +11937,7 @@ function ta_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/th.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/th.js
 var error42 = () => {
   const Sizable = {
     string: { unit: "\u0E15\u0E31\u0E27\u0E2D\u0E31\u0E01\u0E29\u0E23", verb: "\u0E04\u0E27\u0E23\u0E21\u0E35" },
@@ -11252,7 +12048,7 @@ function th_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/tr.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/tr.js
 var error43 = () => {
   const Sizable = {
     string: { unit: "karakter", verb: "olmal\u0131" },
@@ -11358,7 +12154,7 @@ function tr_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/uk.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/uk.js
 var error44 = () => {
   const Sizable = {
     string: { unit: "\u0441\u0438\u043C\u0432\u043E\u043B\u0456\u0432", verb: "\u043C\u0430\u0442\u0438\u043C\u0435" },
@@ -11467,12 +12263,12 @@ function uk_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/ua.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/ua.js
 function ua_default() {
   return uk_default();
 }
 
-// ../../../node_modules/zod/v4/locales/ur.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/ur.js
 var error45 = () => {
   const Sizable = {
     string: { unit: "\u062D\u0631\u0648\u0641", verb: "\u06C1\u0648\u0646\u0627" },
@@ -11583,7 +12379,7 @@ function ur_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/uz.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/uz.js
 var error46 = () => {
   const Sizable = {
     string: { unit: "belgi", verb: "bo\u2018lishi kerak" },
@@ -11694,7 +12490,7 @@ function uz_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/vi.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/vi.js
 var error47 = () => {
   const Sizable = {
     string: { unit: "k\xFD t\u1EF1", verb: "c\xF3" },
@@ -11803,7 +12599,7 @@ function vi_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/zh-CN.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/zh-CN.js
 var error48 = () => {
   const Sizable = {
     string: { unit: "\u5B57\u7B26", verb: "\u5305\u542B" },
@@ -11913,7 +12709,7 @@ function zh_CN_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/zh-TW.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/zh-TW.js
 var error49 = () => {
   const Sizable = {
     string: { unit: "\u5B57\u5143", verb: "\u64C1\u6709" },
@@ -12021,7 +12817,7 @@ function zh_TW_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/locales/yo.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/locales/yo.js
 var error50 = () => {
   const Sizable = {
     string: { unit: "\xE0mi", verb: "n\xED" },
@@ -12129,7 +12925,7 @@ function yo_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/core/registries.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/core/registries.js
 var _a2;
 var $output = Symbol("ZodOutput");
 var $input = Symbol("ZodInput");
@@ -12179,7 +12975,7 @@ function registry() {
 (_a2 = globalThis).__zod_globalRegistry ?? (_a2.__zod_globalRegistry = registry());
 var globalRegistry = globalThis.__zod_globalRegistry;
 
-// ../../../node_modules/zod/v4/core/api.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/core/api.js
 // @__NO_SIDE_EFFECTS__
 function _string(Class2, params) {
   return new Class2({
@@ -13218,7 +14014,7 @@ function _stringFormat(Class2, format, fnOrRegex, _params = {}) {
   return inst;
 }
 
-// ../../../node_modules/zod/v4/core/to-json-schema.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/core/to-json-schema.js
 function initializeContext(params) {
   let target = params?.target ?? "draft-2020-12";
   if (target === "draft-4")
@@ -13577,7 +14373,7 @@ var createStandardJSONSchemaMethod = (schema, io, processors = {}) => (params) =
   return finalize(ctx, schema);
 };
 
-// ../../../node_modules/zod/v4/core/json-schema-processors.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/core/json-schema-processors.js
 var formatMap = {
   guid: "uuid",
   url: "uri",
@@ -14121,7 +14917,7 @@ function toJSONSchema(input, params) {
   return finalize(ctx, input);
 }
 
-// ../../../node_modules/zod/v4/core/json-schema-generator.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/core/json-schema-generator.js
 var JSONSchemaGenerator = class {
   /** @deprecated Access via ctx instead */
   get metadataRegistry() {
@@ -14196,10 +14992,10 @@ var JSONSchemaGenerator = class {
   }
 };
 
-// ../../../node_modules/zod/v4/core/json-schema.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/core/json-schema.js
 var json_schema_exports = {};
 
-// ../../../node_modules/zod/v4/classic/schemas.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/classic/schemas.js
 var schemas_exports2 = {};
 __export(schemas_exports2, {
   ZodAny: () => ZodAny,
@@ -14370,7 +15166,7 @@ __export(schemas_exports2, {
   xor: () => xor
 });
 
-// ../../../node_modules/zod/v4/classic/checks.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/classic/checks.js
 var checks_exports2 = {};
 __export(checks_exports2, {
   endsWith: () => _endsWith,
@@ -14404,7 +15200,7 @@ __export(checks_exports2, {
   uppercase: () => _uppercase
 });
 
-// ../../../node_modules/zod/v4/classic/iso.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/classic/iso.js
 var iso_exports = {};
 __export(iso_exports, {
   ZodISODate: () => ZodISODate,
@@ -14445,7 +15241,7 @@ function duration2(params) {
   return _isoDuration(ZodISODuration, params);
 }
 
-// ../../../node_modules/zod/v4/classic/errors.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/classic/errors.js
 var initializer2 = (inst, issues) => {
   $ZodError.init(inst, issues);
   inst.name = "ZodError";
@@ -14485,7 +15281,7 @@ var ZodRealError = /* @__PURE__ */ $constructor("ZodError", initializer2, {
   Parent: Error
 });
 
-// ../../../node_modules/zod/v4/classic/parse.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/classic/parse.js
 var parse2 = /* @__PURE__ */ _parse(ZodRealError);
 var parseAsync2 = /* @__PURE__ */ _parseAsync(ZodRealError);
 var safeParse2 = /* @__PURE__ */ _safeParse(ZodRealError);
@@ -14499,7 +15295,7 @@ var safeDecode2 = /* @__PURE__ */ _safeDecode(ZodRealError);
 var safeEncodeAsync2 = /* @__PURE__ */ _safeEncodeAsync(ZodRealError);
 var safeDecodeAsync2 = /* @__PURE__ */ _safeDecodeAsync(ZodRealError);
 
-// ../../../node_modules/zod/v4/classic/schemas.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/classic/schemas.js
 var _installedGroups = /* @__PURE__ */ new WeakMap();
 function _installLazyMethods(inst, group, methods) {
   const proto = Object.getPrototypeOf(inst);
@@ -15789,7 +16585,7 @@ function preprocess(fn, schema) {
   });
 }
 
-// ../../../node_modules/zod/v4/classic/compat.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/classic/compat.js
 var ZodIssueCode = {
   invalid_type: "invalid_type",
   too_big: "too_big",
@@ -15815,7 +16611,7 @@ var ZodFirstPartyTypeKind;
 /* @__PURE__ */ (function(ZodFirstPartyTypeKind2) {
 })(ZodFirstPartyTypeKind || (ZodFirstPartyTypeKind = {}));
 
-// ../../../node_modules/zod/v4/classic/from-json-schema.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/classic/from-json-schema.js
 var z = {
   ...schemas_exports2,
   ...checks_exports2,
@@ -16295,7 +17091,7 @@ function fromJSONSchema(schema, params) {
   return convertSchema(normalized, ctx);
 }
 
-// ../../../node_modules/zod/v4/classic/coerce.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/classic/coerce.js
 var coerce_exports = {};
 __export(coerce_exports, {
   bigint: () => bigint3,
@@ -16320,7 +17116,7 @@ function date4(params) {
   return _coercedDate(ZodDate, params);
 }
 
-// ../../../node_modules/zod/v4/classic/external.js
+// D:/Gamedev/AI/inso/node_modules/zod/v4/classic/external.js
 config(en_default());
 
 // src/library/workspace-root.ts
@@ -16665,18 +17461,18 @@ async function createLibrary(options) {
   }
   const memo = /* @__PURE__ */ new Map();
   let memoVersion = "";
-  function revision() {
+  function currentRevision() {
     const own = sql("SELECT total_changes() AS n").get()?.n ?? 0;
     const other = sql("PRAGMA data_version").get()?.data_version ?? 0;
     return revisionMarker(own, other);
   }
-  function witnessed(write) {
-    const before = revision();
-    const value = write();
-    return { value, span: { before, after: revision() } };
+  async function witnessed(write) {
+    const before = currentRevision();
+    const value = await write();
+    return { value, span: { before, after: currentRevision() } };
   }
   function remembered(key, compute) {
-    const version2 = revision();
+    const version2 = currentRevision();
     if (version2 !== memoVersion) {
       memo.clear();
       memoVersion = version2;
@@ -16687,7 +17483,7 @@ async function createLibrary(options) {
     memo.set(key, fresh);
     return fresh;
   }
-  function query(request) {
+  async function query(request) {
     const plan = planList(request, now());
     const rows = sql(plan.page.sql).all(...plan.page.params);
     const more = rows.length > plan.limit;
@@ -16700,7 +17496,7 @@ async function createLibrary(options) {
       total
     };
   }
-  function facets(scope) {
+  async function facets(scope) {
     const moment = now();
     const bucket = Math.floor(moment / EXPIRY_RESOLUTION_MS);
     return remembered(`facets ${JSON.stringify([scope.workspace ?? null, scope.state ?? "live", bucket])}`, () => {
@@ -16728,11 +17524,11 @@ async function createLibrary(options) {
       };
     });
   }
-  function get(id) {
+  async function get(id) {
     const row = rowOf(id);
     return row === void 0 ? void 0 : itemOf(row);
   }
-  function getByPath(realPath) {
+  async function getByPath(realPath) {
     const row = sql("SELECT * FROM artifacts WHERE path_key = ?").get(pathKey(realPath, platform));
     return row === void 0 ? void 0 : itemOf(row);
   }
@@ -16799,7 +17595,7 @@ async function createLibrary(options) {
     }
     return itemOf(requireRow(row.id));
   }
-  function update(id, patch) {
+  async function update(id, patch) {
     requireRow(id);
     const sets = [];
     const params = [];
@@ -16834,7 +17630,7 @@ async function createLibrary(options) {
     return sql("SELECT * FROM shares WHERE artifact_id = ? AND revoked_at IS NULL ORDER BY created_at, id").all(artifactId).map(shareFromRecord);
   }
   const shares = {
-    insert(row) {
+    async insert(row) {
       sql(
         `INSERT INTO shares(id, artifact_id, host, remote_id, base_url, key, owner_token, audience, version, version_at, allow_comments,
 					created_at, expires_at, revoked_at, comments_seen_at)
@@ -16857,7 +17653,7 @@ async function createLibrary(options) {
         row.commentsSeenAt ?? null
       );
     },
-    update(id, patch) {
+    async update(id, patch) {
       const sets = [];
       const params = [];
       for (const field of Object.keys(SHARE_COLUMNS)) {
@@ -16870,23 +17666,23 @@ async function createLibrary(options) {
       }
       if (sets.length > 0) sql(`UPDATE shares SET ${sets.join(", ")} WHERE id = ?`).run(...params, id);
     },
-    get(id) {
+    async get(id) {
       const record2 = sql("SELECT * FROM shares WHERE id = ?").get(id);
       return record2 === void 0 ? void 0 : shareFromRecord(record2);
     },
-    summary(id) {
+    async summary(id) {
       const record2 = sql(`${SUMMARY_SELECT} WHERE s.id = ?`).get(id);
       return record2 === void 0 ? void 0 : summaryFromRecord(record2);
     },
-    forArtifact(artifactId) {
+    async forArtifact(artifactId) {
       return sql("SELECT * FROM shares WHERE artifact_id = ? ORDER BY created_at, id").all(artifactId).map(shareFromRecord);
     },
-    live() {
+    async live() {
       return sql("SELECT * FROM shares WHERE revoked_at IS NULL ORDER BY created_at, id").all().map(shareFromRecord);
     }
   };
   const comments = {
-    upsert(row) {
+    async upsert(row) {
       return sql(
         `INSERT INTO comments(id, share_id, author, body, anchor, version, created_at, read_at, resolved_at)
 					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`
@@ -16902,18 +17698,18 @@ async function createLibrary(options) {
         row.resolvedAt ?? null
       ).changes > 0;
     },
-    forArtifact(artifactId, filter) {
+    async forArtifact(artifactId, filter) {
       const unread = filter?.unread === true ? " AND c.read_at IS NULL" : "";
       return sql(`${COMMENT_SELECT} WHERE s.artifact_id = ?${unread} ORDER BY c.created_at, c.id`).all(artifactId).map(commentWithUrl);
     },
-    get(id) {
+    async get(id) {
       const record2 = sql(`${COMMENT_SELECT} WHERE c.id = ?`).get(id);
       return record2 === void 0 ? void 0 : commentWithUrl(record2);
     },
-    latestId(shareId) {
+    async latestId(shareId) {
       return sql("SELECT MAX(id) AS id FROM comments WHERE share_id = ?").get(shareId)?.id ?? void 0;
     },
-    markRead(ids, at) {
+    async markRead(ids, at) {
       for (let start = 0; start < ids.length; start += 500) {
         const batch = ids.slice(start, start + 500);
         sql(`UPDATE comments SET read_at = ? WHERE read_at IS NULL AND id IN (${placeholders(batch.length)})`).run(at, ...batch);
@@ -16939,7 +17735,7 @@ async function createLibrary(options) {
           continue;
         }
       }
-      shares.update(share.id, { revokedAt: now() });
+      await shares.update(share.id, { revokedAt: now() });
       revoked++;
     }
     if (row.state !== "discarded") {
@@ -16962,7 +17758,7 @@ async function createLibrary(options) {
     }
     return { item: itemOf(requireRow(id)), trashed, ...trashError === void 0 ? {} : { trashError }, revoked, unrevoked };
   }
-  function restore(id) {
+  async function restore(id) {
     const row = requireRow(id);
     if (row.state !== "discarded") return itemOf(row);
     const present = statSync3(row.path, { throwIfNoEntry: false })?.isFile() === true;
@@ -17015,14 +17811,14 @@ async function createLibrary(options) {
     const row = requireRow(id);
     if (row.state === "discarded") throw new LibraryError("a discarded artifact keeps no thumbnail");
     const name = await writeThumb(thumbsDirectory, id, bytes, mime);
-    return witnessed(() => sql("UPDATE artifacts SET thumb = ? WHERE id = ?").run(name, id)).span;
+    return (await witnessed(async () => sql("UPDATE artifacts SET thumb = ? WHERE id = ?").run(name, id))).span;
   }
   let closed = false;
   return {
     home: options.home,
-    workspaceOf,
+    workspaceOf: async (cwd) => workspaceOf(cwd),
     query,
-    revision,
+    revision: async () => currentRevision(),
     witnessed,
     facets,
     get,
@@ -17032,20 +17828,20 @@ async function createLibrary(options) {
     discard,
     restore,
     check: check2,
-    markOpened(id) {
+    async markOpened(id) {
       sql("UPDATE artifacts SET opened_at = ? WHERE id = ?").run(now(), id);
     },
     setThumb,
-    thumbPath(id) {
+    async thumbPath(id) {
       const name = sql("SELECT thumb FROM artifacts WHERE id = ? AND state != 'discarded'").get(id)?.thumb;
       return name !== null && name !== void 0 && THUMB_FILE_NAME.test(name) ? join5(thumbsDirectory, name) : void 0;
     },
-    isLent(realPath) {
+    async isLent(realPath) {
       return sql("SELECT 1 AS lent FROM artifacts WHERE path_key = ? AND state != 'discarded'").get(pathKey(realPath, platform)) !== void 0;
     },
     shares,
     comments,
-    close() {
+    async close() {
       if (closed) return;
       closed = true;
       releaseStatements();
@@ -17084,10 +17880,19 @@ function swissKnife(pi, deps = { library: sharedLibrary }) {
     }),
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
       const { text: text2, details } = await presentPaths(params.path, { cwd: ctx.cwd, signal, snapshot: blobSnapshots(ctx) });
+      const sessionId = ctx.sessionManager.getSessionId();
       try {
-        await stampPresented(await deps.library(), details, { cwd: ctx.cwd, sessionId: ctx.sessionManager.getSessionId() });
+        await stampPresented(await deps.library(), details, { cwd: ctx.cwd, sessionId });
       } catch (error51) {
         console.error(`library: presented files were not indexed: ${errorMessage(error51)}`);
+      }
+      const palace = (deps.palace ?? palaceHostDoor)();
+      if (palace !== null) {
+        try {
+          await filePresented(palace, details, sessionId);
+        } catch (error51) {
+          console.error(`palace: presented files were not filed: ${errorMessage(error51)}`);
+        }
       }
       return { content: [{ type: "text", text: text2 }], details };
     }

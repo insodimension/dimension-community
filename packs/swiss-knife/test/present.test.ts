@@ -416,7 +416,7 @@ describe("present: what the model is told", () => {
 			expect(block?.text).not.toContain(image?.data ?? "");
 			expect(block?.text).not.toMatch(/[A-Za-z0-9+/=]{100,}/);
 		} finally {
-			library.close();
+			await library.close();
 		}
 	}, 30_000);
 
@@ -728,7 +728,7 @@ describe("present: the copy a card opens is the file as it was presented", () =>
 					expect(result?.details.presentation.items[index]?.snapshot).toStrictEqual({ path: blob?.displayPath, ref: blob?.ref });
 				}
 			} finally {
-				library.close();
+				await library.close();
 			}
 		});
 	}, 30_000);

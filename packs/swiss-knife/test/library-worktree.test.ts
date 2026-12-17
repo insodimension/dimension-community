@@ -28,8 +28,8 @@ beforeEach(() => {
 	libraries = [];
 });
 
-afterEach(() => {
-	for (const library of libraries) library.close();
+afterEach(async () => {
+	for (const library of libraries) await library.close();
 });
 
 async function registeredHome(): Promise<string> {
@@ -70,8 +70,8 @@ describe("the Library files what a session in a linked worktree makes under the 
 			await present?.execute("t1", { path: join(worktree, "assets", "shot.png") }, undefined, undefined, toolContext(join(worktree, DOCS)));
 			await present?.execute("t2", { path: join(main, "assets", "shot.png") }, undefined, undefined, toolContext(join(main, DOCS)));
 
-			expect(library.facets({}).workspaces).toEqual([{ path: main, count: 2 }]);
-			expect(library.query({ workspace: main }).total).toBe(2);
+			expect((await library.facets({})).workspaces).toEqual([{ path: main, count: 2 }]);
+			expect((await library.query({ workspace: main })).total).toBe(2);
 		},
 		GIT_TIMEOUT_MS,
 	);
@@ -90,7 +90,7 @@ describe("the Library files what a session in a linked worktree makes under the 
 			expect(await runArtifacts(library, { op: "search", query: "shot" }, context)).toStartWith(presentedInMain.id);
 
 			expect(await runArtifacts(library, { op: "stamp", path: "notes.md" }, context)).toStartWith("Added ");
-			const stamped = library.getByPath(join(worktree, DOCS, "notes.md"));
+			const stamped = (await library.getByPath(join(worktree, DOCS, "notes.md")));
 			expect(stamped?.workspace).toBe(main);
 
 			const listing = await runArtifacts(library, { op: "search" }, context);
@@ -129,7 +129,7 @@ describe("library.db schema 2 to 3: rows stamped with a worktree folder are re-h
 			const legacy = await openLibrary(home);
 			const ids: string[] = [];
 			for (const { name, workspace } of rows) ids.push(await stampFile(legacy, name, workspace));
-			legacy.close();
+			await legacy.close();
 			await setUserVersion(home, 2);
 			await git(main, "worktree", "remove", "--force", removed);
 			await git(main, "worktree", "remove", "--force", orphan);
@@ -137,13 +137,13 @@ describe("library.db schema 2 to 3: rows stamped with a worktree folder are re-h
 
 			const upgraded = await openLibrary(home);
 			const expected = rows.map(row => row.expected);
-			expect(ids.map(id => upgraded.get(id)?.workspace)).toEqual(expected);
+			expect(await Promise.all(ids.map(async id => (await upgraded.get(id))?.workspace))).toEqual(expected);
 			const laterId = await stampFile(upgraded, "stamped-after-upgrade.txt", live);
-			upgraded.close();
+			await upgraded.close();
 
 			const reopened = await openLibrary(home);
-			expect(ids.map(id => reopened.get(id)?.workspace)).toEqual(expected);
-			expect(reopened.get(laterId)?.workspace).toBe(live);
+			expect(await Promise.all(ids.map(async id => (await reopened.get(id))?.workspace))).toEqual(expected);
+			expect((await reopened.get(laterId))?.workspace).toBe(live);
 		},
 		GIT_TIMEOUT_MS,
 	);

@@ -182,7 +182,7 @@ export function registerShareTools(server: McpServer, runtime: ShareRuntime): vo
 	);
 
 	registerAppTool(server, "share_link", { ...options("Read a share link", { readOnly: true }), inputSchema: { shareId } }, ({ shareId: id }) =>
-		guarded(async () => success("Link read.", { link: service.linkOf(id) })),
+		guarded(async () => success("Link read.", { link: await service.linkOf(id) })),
 	);
 
 	registerAppTool(server, "share_comments", { ...options("Share comments", { readOnly: true }), inputSchema: { artifactId } }, ({ artifactId: id }) =>
@@ -202,6 +202,6 @@ export function registerShareTools(server: McpServer, runtime: ShareRuntime): vo
 		"share_mark_read",
 		{ ...options("Mark comments read"), inputSchema: { ids: z.array(z.string().min(1).max(128)).max(MAX_IDS) } },
 		({ ids }) =>
-			guarded(async () => success("Marked read.", { revision: service.markRead(ids) })),
+			guarded(async () => success("Marked read.", { revision: await service.markRead(ids) })),
 	);
 }

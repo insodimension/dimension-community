@@ -32280,7 +32280,7 @@ function createFence(options2) {
     return lent.some((file2) => comparable(file2, platform) === wanted) && await isPresentFile(real);
   }
   async function isIndexed(real) {
-    return options2.indexed?.isLent(real) === true && await isPresentFile(real);
+    return await options2.indexed?.isLent(real) === true && await isPresentFile(real);
   }
   async function check2(requested, meta3) {
     if (typeof requested !== "string" || requested.trim() === "") return refuse("the path is empty");
@@ -32301,7 +32301,7 @@ function createFence(options2) {
       const unlentCopy2 = lentText ? void 0 : denyReason(lexical);
       if (unlentCopy2 !== void 0) return refuse(`refused to open "${requested}": ${unlentCopy2}`);
       const anchor = await nearestReal(lexical);
-      const within2 = lentText || options2.indexed?.isLent(lexical) === true || anchor !== void 0 && [...roots, ...await realRoots()].some((root) => insideRoot(anchor, root, platform));
+      const within2 = lentText || await options2.indexed?.isLent(lexical) === true || anchor !== void 0 && [...roots, ...await realRoots()].some((root) => insideRoot(anchor, root, platform));
       if (!within2) return refuseOutside(requested, `it does not resolve (${code ?? "unknown error"})`);
       if (code === "ENOENT" || code === "ENOTDIR") return refuse(`no such file: "${requested}"`);
       if (code === "EACCES" || code === "EPERM") return refuse(`"${requested}" cannot be read: permission denied`);
@@ -33843,18 +33843,18 @@ async function createLibrary(options2) {
   }
   const memo = /* @__PURE__ */ new Map();
   let memoVersion = "";
-  function revision() {
+  function currentRevision() {
     const own = sql("SELECT total_changes() AS n").get()?.n ?? 0;
     const other = sql("PRAGMA data_version").get()?.data_version ?? 0;
     return revisionMarker(own, other);
   }
-  function witnessed(write) {
-    const before = revision();
-    const value = write();
-    return { value, span: { before, after: revision() } };
+  async function witnessed(write) {
+    const before = currentRevision();
+    const value = await write();
+    return { value, span: { before, after: currentRevision() } };
   }
   function remembered(key, compute) {
-    const version2 = revision();
+    const version2 = currentRevision();
     if (version2 !== memoVersion) {
       memo.clear();
       memoVersion = version2;
@@ -33865,7 +33865,7 @@ async function createLibrary(options2) {
     memo.set(key, fresh);
     return fresh;
   }
-  function query(request) {
+  async function query(request) {
     const plan = planList(request, now());
     const rows = sql(plan.page.sql).all(...plan.page.params);
     const more = rows.length > plan.limit;
@@ -33878,7 +33878,7 @@ async function createLibrary(options2) {
       total
     };
   }
-  function facets(scope) {
+  async function facets(scope) {
     const moment = now();
     const bucket = Math.floor(moment / EXPIRY_RESOLUTION_MS);
     return remembered(`facets ${JSON.stringify([scope.workspace ?? null, scope.state ?? "live", bucket])}`, () => {
@@ -33906,11 +33906,11 @@ async function createLibrary(options2) {
       };
     });
   }
-  function get(id2) {
+  async function get(id2) {
     const row = rowOf(id2);
     return row === void 0 ? void 0 : itemOf(row);
   }
-  function getByPath(realPath) {
+  async function getByPath(realPath) {
     const row = sql("SELECT * FROM artifacts WHERE path_key = ?").get(pathKey(realPath, platform));
     return row === void 0 ? void 0 : itemOf(row);
   }
@@ -33977,7 +33977,7 @@ async function createLibrary(options2) {
     }
     return itemOf(requireRow(row.id));
   }
-  function update(id2, patch) {
+  async function update(id2, patch) {
     requireRow(id2);
     const sets = [];
     const params = [];
@@ -34012,7 +34012,7 @@ async function createLibrary(options2) {
     return sql("SELECT * FROM shares WHERE artifact_id = ? AND revoked_at IS NULL ORDER BY created_at, id").all(artifactId2).map(shareFromRecord);
   }
   const shares = {
-    insert(row) {
+    async insert(row) {
       sql(
         `INSERT INTO shares(id, artifact_id, host, remote_id, base_url, key, owner_token, audience, version, version_at, allow_comments,
 					created_at, expires_at, revoked_at, comments_seen_at)
@@ -34035,7 +34035,7 @@ async function createLibrary(options2) {
         row.commentsSeenAt ?? null
       );
     },
-    update(id2, patch) {
+    async update(id2, patch) {
       const sets = [];
       const params = [];
       for (const field of Object.keys(SHARE_COLUMNS)) {
@@ -34048,23 +34048,23 @@ async function createLibrary(options2) {
       }
       if (sets.length > 0) sql(`UPDATE shares SET ${sets.join(", ")} WHERE id = ?`).run(...params, id2);
     },
-    get(id2) {
+    async get(id2) {
       const record2 = sql("SELECT * FROM shares WHERE id = ?").get(id2);
       return record2 === void 0 ? void 0 : shareFromRecord(record2);
     },
-    summary(id2) {
+    async summary(id2) {
       const record2 = sql(`${SUMMARY_SELECT} WHERE s.id = ?`).get(id2);
       return record2 === void 0 ? void 0 : summaryFromRecord(record2);
     },
-    forArtifact(artifactId2) {
+    async forArtifact(artifactId2) {
       return sql("SELECT * FROM shares WHERE artifact_id = ? ORDER BY created_at, id").all(artifactId2).map(shareFromRecord);
     },
-    live() {
+    async live() {
       return sql("SELECT * FROM shares WHERE revoked_at IS NULL ORDER BY created_at, id").all().map(shareFromRecord);
     }
   };
   const comments = {
-    upsert(row) {
+    async upsert(row) {
       return sql(
         `INSERT INTO comments(id, share_id, author, body, anchor, version, created_at, read_at, resolved_at)
 					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`
@@ -34080,18 +34080,18 @@ async function createLibrary(options2) {
         row.resolvedAt ?? null
       ).changes > 0;
     },
-    forArtifact(artifactId2, filter) {
+    async forArtifact(artifactId2, filter) {
       const unread = filter?.unread === true ? " AND c.read_at IS NULL" : "";
       return sql(`${COMMENT_SELECT} WHERE s.artifact_id = ?${unread} ORDER BY c.created_at, c.id`).all(artifactId2).map(commentWithUrl);
     },
-    get(id2) {
+    async get(id2) {
       const record2 = sql(`${COMMENT_SELECT} WHERE c.id = ?`).get(id2);
       return record2 === void 0 ? void 0 : commentWithUrl(record2);
     },
-    latestId(shareId2) {
+    async latestId(shareId2) {
       return sql("SELECT MAX(id) AS id FROM comments WHERE share_id = ?").get(shareId2)?.id ?? void 0;
     },
-    markRead(ids, at) {
+    async markRead(ids, at) {
       for (let start = 0; start < ids.length; start += 500) {
         const batch = ids.slice(start, start + 500);
         sql(`UPDATE comments SET read_at = ? WHERE read_at IS NULL AND id IN (${placeholders(batch.length)})`).run(at, ...batch);
@@ -34117,7 +34117,7 @@ async function createLibrary(options2) {
           continue;
         }
       }
-      shares.update(share.id, { revokedAt: now() });
+      await shares.update(share.id, { revokedAt: now() });
       revoked++;
     }
     if (row.state !== "discarded") {
@@ -34140,7 +34140,7 @@ async function createLibrary(options2) {
     }
     return { item: itemOf(requireRow(id2)), trashed, ...trashError === void 0 ? {} : { trashError }, revoked, unrevoked };
   }
-  function restore(id2) {
+  async function restore(id2) {
     const row = requireRow(id2);
     if (row.state !== "discarded") return itemOf(row);
     const present = statSync3(row.path, { throwIfNoEntry: false })?.isFile() === true;
@@ -34193,14 +34193,14 @@ async function createLibrary(options2) {
     const row = requireRow(id2);
     if (row.state === "discarded") throw new LibraryError("a discarded artifact keeps no thumbnail");
     const name = await writeThumb(thumbsDirectory, id2, bytes, mime);
-    return witnessed(() => sql("UPDATE artifacts SET thumb = ? WHERE id = ?").run(name, id2)).span;
+    return (await witnessed(async () => sql("UPDATE artifacts SET thumb = ? WHERE id = ?").run(name, id2))).span;
   }
   let closed = false;
   return {
     home: options2.home,
-    workspaceOf,
+    workspaceOf: async (cwd) => workspaceOf(cwd),
     query,
-    revision,
+    revision: async () => currentRevision(),
     witnessed,
     facets,
     get,
@@ -34210,20 +34210,20 @@ async function createLibrary(options2) {
     discard,
     restore,
     check: check2,
-    markOpened(id2) {
+    async markOpened(id2) {
       sql("UPDATE artifacts SET opened_at = ? WHERE id = ?").run(now(), id2);
     },
     setThumb,
-    thumbPath(id2) {
+    async thumbPath(id2) {
       const name = sql("SELECT thumb FROM artifacts WHERE id = ? AND state != 'discarded'").get(id2)?.thumb;
       return name !== null && name !== void 0 && THUMB_FILE_NAME.test(name) ? join4(thumbsDirectory, name) : void 0;
     },
-    isLent(realPath) {
+    async isLent(realPath) {
       return sql("SELECT 1 AS lent FROM artifacts WHERE path_key = ? AND state != 'discarded'").get(pathKey(realPath, platform)) !== void 0;
     },
     shares,
     comments,
-    close() {
+    async close() {
       if (closed) return;
       closed = true;
       releaseStatements();
@@ -34553,8 +34553,8 @@ function registerLibraryTools(server2, { library, fence, media }) {
       annotations: READ_ONLY,
       _meta: APP_ONLY
     },
-    (args) => answer(() => {
-      const page = library.query(args);
+    (args) => answer(async () => {
+      const page = await library.query(args);
       return { text: `${page.items.length} of ${page.total} artifacts.`, data: { ...page } };
     })
   );
@@ -34568,7 +34568,7 @@ function registerLibraryTools(server2, { library, fence, media }) {
       annotations: READ_ONLY,
       _meta: APP_ONLY
     },
-    (args) => answer(() => ({ text: "Facets.", data: { ...library.facets(args) } }))
+    (args) => answer(async () => ({ text: "Facets.", data: { ...await library.facets(args) } }))
   );
   K3(
     server2,
@@ -34580,7 +34580,7 @@ function registerLibraryTools(server2, { library, fence, media }) {
       annotations: READ_ONLY,
       _meta: APP_ONLY
     },
-    () => answer(() => ({ text: "Revision.", data: { revision: library.revision() } }))
+    () => answer(async () => ({ text: "Revision.", data: { revision: await library.revision() } }))
   );
   K3(
     server2,
@@ -34611,8 +34611,8 @@ function registerLibraryTools(server2, { library, fence, media }) {
       annotations: WRITES,
       _meta: APP_ONLY
     },
-    ({ id: artifactId2, ...patch }) => answer(() => {
-      const { value: item, span } = library.witnessed(() => library.update(artifactId2, patch));
+    ({ id: artifactId2, ...patch }) => answer(async () => {
+      const { value: item, span } = await library.witnessed(() => library.update(artifactId2, patch));
       return { text: "Updated.", data: { item, revision: span } };
     })
   );
@@ -34651,7 +34651,7 @@ function registerLibraryTools(server2, { library, fence, media }) {
       _meta: APP_ONLY
     },
     ({ id: artifactId2 }) => answer(async () => {
-      const item = library.get(artifactId2);
+      const item = await library.get(artifactId2);
       if (item === void 0) throw new LibraryError(`no artifact ${artifactId2} in the library`);
       return { text: "Default.", data: { trash: await defaultTrash(item.path) } };
     })
@@ -34666,7 +34666,7 @@ function registerLibraryTools(server2, { library, fence, media }) {
       annotations: WRITES,
       _meta: APP_ONLY
     },
-    ({ id: artifactId2 }) => answer(() => ({ text: "Restored.", data: { item: library.restore(artifactId2) } }))
+    ({ id: artifactId2 }) => answer(async () => ({ text: "Restored.", data: { item: await library.restore(artifactId2) } }))
   );
   K3(
     server2,
@@ -34680,10 +34680,10 @@ function registerLibraryTools(server2, { library, fence, media }) {
     },
     ({ path: requested }) => answer(async () => {
       const verdict = await fence.check(requested);
-      const found = verdict.ok ? library.getByPath(verdict.real) : void 0;
+      const found = verdict.ok ? await library.getByPath(verdict.real) : void 0;
       if (found === void 0 || found.state === "discarded") return { text: "Not in the library.", data: { item: null } };
       await library.check([found.id]);
-      return { text: "Looked up.", data: { item: library.get(found.id) ?? null } };
+      return { text: "Looked up.", data: { item: await library.get(found.id) ?? null } };
     })
   );
   K3(
@@ -34697,11 +34697,11 @@ function registerLibraryTools(server2, { library, fence, media }) {
       _meta: APP_ONLY
     },
     async ({ id: artifactId2 }, extra) => {
-      const item = library.get(artifactId2);
+      const item = await library.get(artifactId2);
       if (item === void 0 || item.state === "discarded") return failure(`no artifact ${artifactId2} in the library`);
       const opened = await openViewedFile(fence, { path: item.path }, extra._meta);
       if (opened.isError === true) return opened;
-      const { span } = library.witnessed(() => library.markOpened(item.id));
+      const { span } = await library.witnessed(() => library.markOpened(item.id));
       return { ...opened, structuredContent: { ...opened.structuredContent, revision: span } };
     }
   );
@@ -34972,7 +34972,7 @@ async function startMediaServer(fence, now = Date.now, thumbs, home = homedir())
       res.writeHead(405, { Allow: "GET, HEAD" }).end();
       return;
     }
-    const path3 = capability === thumbCapability ? thumbs?.thumbPath(id2) : void 0;
+    const path3 = capability === thumbCapability ? await thumbs?.thumbPath(id2) : void 0;
     const type = path3 === void 0 ? void 0 : THUMB_CONTENT_TYPES[extname2(path3).slice(1)];
     if (path3 === void 0 || type === void 0) {
       res.writeHead(404).end();
@@ -35522,10 +35522,10 @@ var CommentSync = class {
     }
     return key;
   }
-  #cursor(row) {
+  async #cursor(row) {
     const known = this.#cursors.get(row.id);
     if (known !== void 0) return known;
-    const latest = this.#options.library.comments.latestId(row.id);
+    const latest = await this.#options.library.comments.latestId(row.id);
     if (latest !== void 0) this.#cursors.set(row.id, latest);
     return latest;
   }
@@ -35534,7 +35534,7 @@ var CommentSync = class {
     if (cursor === void 0 || sealed.id > cursor) this.#cursors.set(row.id, sealed.id);
     try {
       const comment = await openComment(await this.#commentKey(row), decodeBase64Url(sealed.sealed));
-      this.#options.library.comments.upsert({
+      await this.#options.library.comments.upsert({
         id: sealed.id,
         shareId: row.id,
         author: comment.author,
@@ -35547,10 +35547,10 @@ var CommentSync = class {
       this.#options.log?.("a comment on one of your shares could not be opened and was skipped");
     }
   }
-  #markEnded(row, reason) {
+  async #markEnded(row, reason) {
     const now = (this.#options.now ?? Date.now)();
-    if (reason === "revoked") this.#options.library.shares.update(row.id, { revokedAt: now });
-    else if (row.expiresAt === void 0 || row.expiresAt > now) this.#options.library.shares.update(row.id, { expiresAt: now });
+    if (reason === "revoked") await this.#options.library.shares.update(row.id, { revokedAt: now });
+    else if (row.expiresAt === void 0 || row.expiresAt > now) await this.#options.library.shares.update(row.id, { expiresAt: now });
     this.#options.onShareEnded?.();
   }
   async catchUp(rows, signal) {
@@ -35560,7 +35560,7 @@ var CommentSync = class {
         const client = new HostClient(row.baseUrl, this.#options.fetch === void 0 ? {} : { fetch: this.#options.fetch });
         try {
           for (let page = 0; page < CATCH_UP_PAGES; page++) {
-            const batch = await client.comments(row.ownerToken, row.remoteId, this.#cursor(row), signal);
+            const batch = await client.comments(row.ownerToken, row.remoteId, await this.#cursor(row), signal);
             if (batch.length === 0) break;
             for (const sealed of batch) await this.#ingest(row, sealed);
           }
@@ -35613,10 +35613,12 @@ var CommentSync = class {
     let attempt = 0;
     while (!signal.aborted) {
       try {
-        const shares = group.map((row) => {
-          const after2 = this.#cursor(row);
-          return { id: row.remoteId, ...relayed ? {} : { ownerToken: row.ownerToken }, ...after2 === void 0 ? {} : { after: after2 } };
-        });
+        const shares = await Promise.all(
+          group.map(async (row) => {
+            const after2 = await this.#cursor(row);
+            return { id: row.remoteId, ...relayed ? {} : { ownerToken: row.ownerToken }, ...after2 === void 0 ? {} : { after: after2 } };
+          })
+        );
         const response = await fetcher(`${first.baseUrl.replace(/\/+$/, "")}/api/v1/events`, {
           method: "POST",
           headers: { "content-type": "application/json", accept: "text/event-stream", ...relayed ? { authorization: `Bearer ${first.ownerToken}` } : {} },
@@ -35653,13 +35655,13 @@ var CommentSync = class {
     } else if (event === "revoked") {
       const parsed = revokedEventSchema.safeParse(payload);
       const row = parsed.success ? byRemote.get(parsed.data.share) : void 0;
-      if (parsed.success && row !== void 0) this.#markEnded(row, parsed.data.reason);
+      if (parsed.success && row !== void 0) await this.#markEnded(row, parsed.data.reason);
     } else if (event === "ready") {
       const parsed = readyEventSchema.safeParse(payload);
       if (!parsed.success) return;
       for (const rejected of parsed.data.rejected) {
         const row = byRemote.get(rejected.id);
-        if (row !== void 0 && (rejected.error === "revoked" || rejected.error === "expired")) this.#markEnded(row, rejected.error);
+        if (row !== void 0 && (rejected.error === "revoked" || rejected.error === "expired")) await this.#markEnded(row, rejected.error);
       }
     }
   }
@@ -36146,7 +36148,7 @@ import { readFile as readFile2 } from "node:fs/promises";
 var MAX_NAME_CHARS = 255;
 var MAX_TITLE_CHARS2 = 500;
 async function posterOf(library, artifactId2) {
-  const path3 = library.thumbPath(artifactId2);
+  const path3 = await library.thumbPath(artifactId2);
   if (path3 === void 0) return void 0;
   try {
     const bytes = await readFile2(path3);
@@ -36250,7 +36252,7 @@ var P2pServer = class {
     const match = ROUTE.exec(new URL(request.path, "http://share.invalid").pathname);
     if (match === null) throw new P2pRefusal(404, "not_found", "There is nothing at this address.");
     const [, shareId2 = "", version2, leaf, chunkIndex] = match;
-    const row = this.#live(shareId2);
+    const row = await this.#live(shareId2);
     const file2 = await this.#file(row);
     const state = await this.#current(row, file2);
     if (leaf === void 0) return this.#meta(request, row, state);
@@ -36260,15 +36262,15 @@ var P2pServer = class {
     if (index >= chunkCount(state.size)) throw new P2pRefusal(404, "not_found", "There is no such part in this share.");
     return bytesResponse(request, await this.#sealed(row, file2, state, index));
   }
-  #live(shareId2) {
-    const row = this.#library.shares.get(shareId2);
+  async #live(shareId2) {
+    const row = await this.#library.shares.get(shareId2);
     if (row === void 0 || row.host !== "p2p") throw new P2pRefusal(404, "not_found", "This share does not exist.");
     if (row.revokedAt !== void 0) throw new P2pRefusal(410, "revoked", "The person who shared this has stopped sharing it.");
     if (row.expiresAt !== void 0 && row.expiresAt <= this.#now()) throw new P2pRefusal(410, "expired", "This link has expired.");
     return row;
   }
   async #file(row) {
-    const item = this.#library.get(row.artifactId);
+    const item = await this.#library.get(row.artifactId);
     if (item === void 0 || item.state === "discarded") throw new P2pRefusal(410, "revoked", "The person who shared this has stopped sharing it.");
     const verdict = await this.#fence.check(item.path);
     const gone = new P2pRefusal(404, "not_found", "The file is no longer on the sharing computer.");
@@ -36337,7 +36339,7 @@ var P2pServer = class {
     this.#states.set(row.id, state);
     this.#cache.dropWithPrefix(`${row.id}:`);
     if (row.version !== version2) {
-      this.#library.shares.update(row.id, { version: version2, versionAt: this.#now() });
+      await this.#library.shares.update(row.id, { version: version2, versionAt: this.#now() });
       this.#onVersionChange();
     }
     return state;
@@ -36471,9 +36473,14 @@ var TunnelClient = class {
     return promise2;
   }
   announce() {
+    void this.#announce().catch((error51) => this.#options.log?.(`could not announce the shares: ${errorMessage(error51)}`));
+  }
+  async #announce() {
+    if (this.#session === void 0 || this.#socket === void 0 || this.#socket.readyState !== SOCKET_OPEN) return;
+    const shares = await this.#options.shares();
     const socket = this.#socket;
     if (this.#session === void 0 || socket === void 0 || socket.readyState !== SOCKET_OPEN) return;
-    transmit(socket, { kind: "shares", shares: this.#options.shares().slice(0, TUNNEL_MAX_ANNOUNCED_SHARES) });
+    transmit(socket, { kind: "shares", shares: shares.slice(0, TUNNEL_MAX_ANNOUNCED_SHARES) });
   }
   #settle(error51) {
     for (const waiter of this.#waiters.splice(0)) {
@@ -36687,12 +36694,12 @@ var P2pRuntime = class {
       onVersionChange: () => this.#tunnel?.client.announce()
     });
   }
-  liveRows() {
-    return this.#options.library.shares.live().filter((row) => row.host === P2P_HOST_ID);
+  async liveRows() {
+    return (await this.#options.library.shares.live()).filter((row) => row.host === P2P_HOST_ID);
   }
-  #announced() {
+  async #announced() {
     const baseUrl = this.#credentials?.baseUrl;
-    return this.liveRows().filter((row) => row.baseUrl === baseUrl).map((row) => ({ id: row.id, comments: row.allowComments, expiresAt: row.expiresAt ?? TUNNEL_NEVER_EXPIRES, latest: row.version }));
+    return (await this.liveRows()).filter((row) => row.baseUrl === baseUrl).map((row) => ({ id: row.id, comments: row.allowComments, expiresAt: row.expiresAt ?? TUNNEL_NEVER_EXPIRES, latest: row.version }));
   }
   async #clientFor(relayBase) {
     if (this.#tunnel?.relayBase === relayBase) return this.#tunnel.client;
@@ -36724,9 +36731,9 @@ var P2pRuntime = class {
     this.#credentials = void 0;
     await this.#options.store.clearTunnel();
     const now = this.#now();
-    for (const row of this.liveRows()) {
+    for (const row of await this.liveRows()) {
       if (row.baseUrl !== dead) continue;
-      this.#options.library.shares.update(row.id, { revokedAt: now });
+      await this.#options.library.shares.update(row.id, { revokedAt: now });
       await this.server.forget(row.id);
     }
   }
@@ -36761,7 +36768,7 @@ var P2pRuntime = class {
     if (this.#closed) return;
     const relay = await this.#options.relay();
     const now = this.#now();
-    const rows = this.liveRows();
+    const rows = await this.liveRows();
     const needed = this.#holds > 0 || relay.allowed && rows.some((row) => row.expiresAt === void 0 || row.expiresAt > now);
     if (needed) {
       const client = await this.#clientFor(relay.baseUrl);
@@ -36977,13 +36984,13 @@ var ShareService = class {
       this.#progress.delete(oldest);
     }
   }
-  summarize(shareId2) {
-    const summary = this.#library.shares.summary(shareId2);
+  async summarize(shareId2) {
+    const summary = await this.#library.shares.summary(shareId2);
     if (summary === void 0) throw new ShareError("that share does not exist");
     return summary;
   }
-  #liveItem(artifactId2) {
-    const item = this.#library.get(artifactId2);
+  async #liveItem(artifactId2) {
+    const item = await this.#library.get(artifactId2);
     if (item === void 0) throw new ShareError("that file is not in your library");
     if (item.state === "discarded") throw new ShareError("that file was discarded, so it cannot be shared");
     if (item.state === "missing") throw new ShareError("that file is no longer on this computer");
@@ -36992,17 +36999,17 @@ var ShareService = class {
   async #realPath(item) {
     const verdict = await this.#options.fence.check(item.path);
     if (!verdict.ok) throw new ShareError(`that file cannot be shared: ${verdict.reason}`);
-    if (this.#library.getByPath(verdict.real)?.id !== item.id) throw new ShareError("that file moved since it was added to your library; open the library to refresh it");
+    if ((await this.#library.getByPath(verdict.real))?.id !== item.id) throw new ShareError("that file moved since it was added to your library; open the library to refresh it");
     return verdict.real;
   }
-  #liveRow(shareId2) {
-    const row = this.#library.shares.get(shareId2);
+  async #liveRow(shareId2) {
+    const row = await this.#library.shares.get(shareId2);
     if (row === void 0) throw new ShareError("that share does not exist");
     if (row.revokedAt !== void 0) throw new ShareError("that link has been revoked");
     return row;
   }
-  linkOf(shareId2) {
-    const row = this.#liveRow(shareId2);
+  async linkOf(shareId2) {
+    const row = await this.#liveRow(shareId2);
     return shareLink({ base: row.baseUrl, id: row.remoteId, key: decodeBase64Url(row.key) });
   }
   async #track(artifactId2, work) {
@@ -37020,30 +37027,30 @@ var ShareService = class {
       this.#running.delete(artifactId2);
     }
   }
-  #finish(artifactId2, shareId2, outcome) {
+  async #finish(artifactId2, shareId2, outcome) {
     const { total } = this.progress(artifactId2);
-    this.#report(artifactId2, { phase: "done", sent: total, total, shareId: shareId2, share: this.summarize(shareId2), outcome });
+    this.#report(artifactId2, { phase: "done", sent: total, total, shareId: shareId2, share: await this.summarize(shareId2), outcome });
   }
   /**
    * One file, one link per server and audience: sharing a file that already has that link publishes the current file
    * to it as a new version when the file changed since, so the people who have it and their comments carry over.
    */
   async create(input) {
-    const item = this.#liveItem(input.artifactId);
+    const item = await this.#liveItem(input.artifactId);
     const existing = sameLink(item.shares, input.host, input.audience, this.#now());
     return this.#track(item.id, async () => {
       const { id: id2, outcome } = existing !== void 0 ? { id: existing.id, outcome: await this.#reuse(item, existing.id, input) } : { id: (input.host === P2P_HOST_ID ? await this.#createP2p(input, item) : await this.#createHosted(input, item)).id, outcome: "created" };
-      this.#finish(item.id, id2, outcome);
+      await this.#finish(item.id, id2, outcome);
       this.#options.onSharesChanged();
-      return { ...this.summarize(id2), link: this.linkOf(id2), outcome };
+      return { ...await this.summarize(id2), link: await this.linkOf(id2), outcome };
     });
   }
   async #reuse(item, shareId2, input) {
-    const before = this.#liveRow(shareId2);
+    const before = await this.#liveRow(shareId2);
     if (before.allowComments !== input.allowComments || input.expiresInDays !== void 0) {
       await this.update({ shareId: shareId2, allowComments: input.allowComments, ...input.expiresInDays === void 0 ? {} : { expiresInDays: input.expiresInDays } });
     }
-    const row = this.#liveRow(shareId2);
+    const row = await this.#liveRow(shareId2);
     if (!fileChanged(row, (await stat4(await this.#realPath(item))).mtimeMs)) return "unchanged";
     await this.#publishVersion(row);
     return "updated";
@@ -37057,7 +37064,7 @@ var ShareService = class {
   }
   async #createP2p(input, item) {
     if (input.audience.kind !== "link") throw new ShareError(OPEN_LINK_ONLY);
-    const live = this.#options.p2p.liveRows().length;
+    const live = (await this.#options.p2p.liveRows()).length;
     if (live >= TUNNEL_MAX_ANNOUNCED_SHARES) throw new ShareError(`this computer already shares ${live} links directly; stop one or use a share server`);
     const { discovery } = await this.#options.directory.resolveRelay();
     const refusal = audienceAllowedBy(input.audience, discovery.policy);
@@ -37086,7 +37093,7 @@ var ShareService = class {
       };
       await this.#options.p2p.server.create(row, item, fingerprint);
       try {
-        this.#library.shares.insert(row);
+        await this.#library.shares.insert(row);
       } catch (error51) {
         await this.#options.p2p.server.forget(id2);
         throw error51;
@@ -37151,7 +37158,7 @@ var ShareService = class {
         ...session.expiresAt === void 0 ? {} : { expiresAt: session.expiresAt }
       };
       try {
-        this.#library.shares.insert(row);
+        await this.#library.shares.insert(row);
       } catch (error51) {
         this.#dropSession(sessionKey, session);
         throw error51;
@@ -37205,11 +37212,11 @@ var ShareService = class {
     }
   }
   async newVersion(shareId2) {
-    const row = this.#liveRow(shareId2);
+    const row = await this.#liveRow(shareId2);
     return this.#track(row.artifactId, async () => {
       await this.#publishVersion(row);
-      this.#finish(row.artifactId, row.id, "updated");
-      return this.summarize(row.id);
+      await this.#finish(row.artifactId, row.id, "updated");
+      return await this.summarize(row.id);
     });
   }
   async #publishVersion(row) {
@@ -37218,7 +37225,7 @@ var ShareService = class {
     this.#options.p2p.announce();
   }
   async #newHostedVersion(row) {
-    const item = this.#liveItem(row.artifactId);
+    const item = await this.#liveItem(row.artifactId);
     const { client, discovery } = await this.#options.directory.resolve(row.host, row.baseUrl);
     const source = await openChunkSource(await this.#realPath(item));
     try {
@@ -37238,13 +37245,13 @@ var ShareService = class {
       }
       await this.#upload(row.artifactId, sessionKey, session, client, source);
       this.#sessions.delete(sessionKey);
-      this.#library.shares.update(row.id, { version: session.pending.version, versionAt: this.#now() });
+      await this.#library.shares.update(row.id, { version: session.pending.version, versionAt: this.#now() });
     } finally {
       await source.close();
     }
   }
   async update(input) {
-    const row = this.#liveRow(input.shareId);
+    const row = await this.#liveRow(input.shareId);
     const audience = input.audience ?? row.audience;
     const patch = {};
     if (input.expiresInDays !== void 0) patch.expiresAt = this.#now() + input.expiresInDays * DAY_MS;
@@ -37262,17 +37269,17 @@ var ShareService = class {
         throw new ShareError(failureMessage(error51));
       }
     }
-    this.#library.shares.update(row.id, patch);
+    await this.#library.shares.update(row.id, patch);
     this.#options.onSharesChanged();
-    return this.summarize(row.id);
+    return await this.summarize(row.id);
   }
   async revoke(shareId2) {
-    const row = this.#library.shares.get(shareId2);
+    const row = await this.#library.shares.get(shareId2);
     if (row === void 0) throw new ShareError("that share does not exist");
     if (row.revokedAt !== void 0) return { shareId: shareId2, revokedAt: row.revokedAt };
     const revokedAt = this.#now();
     if (row.host === P2P_HOST_ID) {
-      this.#library.shares.update(row.id, { revokedAt });
+      await this.#library.shares.update(row.id, { revokedAt });
       await this.#options.p2p.server.forget(row.id);
       let warning;
       try {
@@ -37288,20 +37295,20 @@ var ShareService = class {
     } catch (error51) {
       throw new ShareError(errorMessage(error51));
     }
-    this.#library.shares.update(row.id, { revokedAt });
+    await this.#library.shares.update(row.id, { revokedAt });
     this.#options.onSharesChanged();
     return { shareId: shareId2, revokedAt };
   }
   async comments(artifactId2) {
-    const live = this.#library.shares.forArtifact(artifactId2).filter((row) => row.revokedAt === void 0);
+    const live = (await this.#library.shares.forArtifact(artifactId2)).filter((row) => row.revokedAt === void 0);
     await this.#options.sync.catchUp(live, AbortSignal.timeout(COMMENT_CATCH_UP_MS));
-    return this.#library.comments.forArtifact(artifactId2);
+    return await this.#library.comments.forArtifact(artifactId2);
   }
-  markRead(ids) {
-    return this.#library.witnessed(() => this.#library.comments.markRead(ids, this.#now())).span;
+  async markRead(ids) {
+    return (await this.#library.witnessed(() => this.#library.comments.markRead(ids, this.#now()))).span;
   }
   async reply(shareId2, body, anchor) {
-    const row = this.#liveRow(shareId2);
+    const row = await this.#liveRow(shareId2);
     if (!row.allowComments) throw new ShareError("comments are turned off for this link");
     const author = (await this.#options.displayName?.() ?? userInfo().username).slice(0, MAX_AUTHOR_CHARS);
     const at = this.#now();
@@ -37318,7 +37325,7 @@ var ShareService = class {
     } catch (error51) {
       throw new ShareError(failureMessage(error51));
     }
-    this.#library.comments.upsert({
+    await this.#library.comments.upsert({
       id: posted.id,
       shareId: row.id,
       author,
@@ -37327,8 +37334,8 @@ var ShareService = class {
       version: row.version,
       createdAt: posted.at
     });
-    this.#library.comments.markRead([posted.id], at);
-    const stored = this.#library.comments.get(posted.id);
+    await this.#library.comments.markRead([posted.id], at);
+    const stored = await this.#library.comments.get(posted.id);
     if (stored === void 0) throw new ShareError("the reply was posted but could not be read back");
     return stored;
   }
@@ -37369,7 +37376,7 @@ function startShareRuntime(deps) {
   });
   function reconcile() {
     const now = Date.now();
-    sync.reconcile(deps.library.shares.live().filter((row) => row.expiresAt === void 0 || row.expiresAt > now));
+    void deps.library.shares.live().then((rows) => sync.reconcile(rows.filter((row) => row.expiresAt === void 0 || row.expiresAt > now))).catch((error51) => log(`could not read the live shares: ${errorMessage(error51)}`));
     void p2p.reconcile();
   }
   const timer = setInterval(reconcile, deps.reconcileIntervalMs ?? RECONCILE_INTERVAL_MS);
@@ -37554,7 +37561,7 @@ function registerShareTools(server2, runtime) {
     server2,
     "share_link",
     { ...options("Read a share link", { readOnly: true }), inputSchema: { shareId } },
-    ({ shareId: id2 }) => guarded(async () => success2("Link read.", { link: service.linkOf(id2) }))
+    ({ shareId: id2 }) => guarded(async () => success2("Link read.", { link: await service.linkOf(id2) }))
   );
   K3(
     server2,
@@ -37572,7 +37579,7 @@ function registerShareTools(server2, runtime) {
     server2,
     "share_mark_read",
     { ...options("Mark comments read"), inputSchema: { ids: external_exports.array(external_exports.string().min(1).max(128)).max(MAX_IDS) } },
-    ({ ids }) => guarded(async () => success2("Marked read.", { revision: service.markRead(ids) }))
+    ({ ids }) => guarded(async () => success2("Marked read.", { revision: await service.markRead(ids) }))
   );
 }
 
@@ -37617,7 +37624,7 @@ async function createViewerServer(options2 = {}) {
     try {
       await Promise.all([media?.close(), share?.close()]);
     } finally {
-      ownedLibrary?.close();
+      await ownedLibrary?.close();
     }
   }
   try {

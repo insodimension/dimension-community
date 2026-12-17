@@ -116,7 +116,7 @@ describe("a link from this computer through the relay", () => {
 		const { created } = await shareFromThisComputer();
 		relay.rejectWith = "unknown_tunnel";
 		relay.drop();
-		await until(() => world.library.shares.get(created.id)?.revokedAt !== undefined, "the dead link to be marked revoked");
+		await until(async () => (await world.library.shares.get(created.id))?.revokedAt !== undefined, "the dead link to be marked revoked");
 		expect(await new P2pStore(world.home).readTunnel()).toBeUndefined();
 	});
 });

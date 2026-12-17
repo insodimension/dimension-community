@@ -254,20 +254,20 @@ export async function createLibrary(options: LibraryOptions): Promise<Library> {
 	const memo = new Map<string, unknown>();
 	let memoVersion = "";
 
-	function revision(): string {
+	function currentRevision(): string {
 		const own = sql("SELECT total_changes() AS n").get<{ readonly n: number }>()?.n ?? 0;
 		const other = sql("PRAGMA data_version").get<{ readonly data_version: number }>()?.data_version ?? 0;
 		return revisionMarker(own, other);
 	}
 
-	function witnessed<T>(write: () => T): { readonly value: T; readonly span: RevisionSpan } {
-		const before = revision();
-		const value = write();
-		return { value, span: { before, after: revision() } };
+	async function witnessed<T>(write: () => Promise<T>): Promise<{ readonly value: T; readonly span: RevisionSpan }> {
+		const before = currentRevision();
+		const value = await write();
+		return { value, span: { before, after: currentRevision() } };
 	}
 
 	function remembered<T>(key: string, compute: () => T): T {
-		const version = revision();
+		const version = currentRevision();
 		if (version !== memoVersion) {
 			memo.clear();
 			memoVersion = version;
@@ -279,7 +279,7 @@ export async function createLibrary(options: LibraryOptions): Promise<Library> {
 		return fresh;
 	}
 
-	function query(request: LibraryQuery): LibraryPage {
+	async function query(request: LibraryQuery): Promise<LibraryPage> {
 		const plan = planList(request, now());
 		const rows = sql(plan.page.sql).all<ArtifactRow>(...plan.page.params);
 		const more = rows.length > plan.limit;
@@ -293,7 +293,7 @@ export async function createLibrary(options: LibraryOptions): Promise<Library> {
 		};
 	}
 
-	function facets(scope: { readonly workspace?: string; readonly state?: "live" | "discarded" }): LibraryFacets {
+	async function facets(scope: { readonly workspace?: string; readonly state?: "live" | "discarded" }): Promise<LibraryFacets> {
 		const moment = now();
 		const bucket = Math.floor(moment / EXPIRY_RESOLUTION_MS);
 		return remembered(`facets ${JSON.stringify([scope.workspace ?? null, scope.state ?? "live", bucket])}`, () => {
@@ -322,12 +322,12 @@ export async function createLibrary(options: LibraryOptions): Promise<Library> {
 		});
 	}
 
-	function get(id: ArtifactId): LibraryItem | undefined {
+	async function get(id: ArtifactId): Promise<LibraryItem | undefined> {
 		const row = rowOf(id);
 		return row === undefined ? undefined : itemOf(row);
 	}
 
-	function getByPath(realPath: string): LibraryItem | undefined {
+	async function getByPath(realPath: string): Promise<LibraryItem | undefined> {
 		const row = sql("SELECT * FROM artifacts WHERE path_key = ?").get<ArtifactRow>(pathKey(realPath, platform));
 		return row === undefined ? undefined : itemOf(row);
 	}
@@ -398,7 +398,7 @@ export async function createLibrary(options: LibraryOptions): Promise<Library> {
 		return itemOf(requireRow(row.id));
 	}
 
-	function update(id: ArtifactId, patch: ArtifactPatch): LibraryItem {
+	async function update(id: ArtifactId, patch: ArtifactPatch): Promise<LibraryItem> {
 		requireRow(id);
 		const sets: string[] = [];
 		const params: SqlValue[] = [];
@@ -437,7 +437,7 @@ export async function createLibrary(options: LibraryOptions): Promise<Library> {
 	}
 
 	const shares: LibraryShares = {
-		insert(row) {
+		async insert(row) {
 			sql(
 				`INSERT INTO shares(id, artifact_id, host, remote_id, base_url, key, owner_token, audience, version, version_at, allow_comments,
 					created_at, expires_at, revoked_at, comments_seen_at)
@@ -460,7 +460,7 @@ export async function createLibrary(options: LibraryOptions): Promise<Library> {
 				row.commentsSeenAt ?? null,
 			);
 		},
-		update(id, patch) {
+		async update(id, patch) {
 			const sets: string[] = [];
 			const params: SqlValue[] = [];
 			for (const field of Object.keys(SHARE_COLUMNS) as (keyof typeof SHARE_COLUMNS)[]) {
@@ -473,24 +473,24 @@ export async function createLibrary(options: LibraryOptions): Promise<Library> {
 			}
 			if (sets.length > 0) sql(`UPDATE shares SET ${sets.join(", ")} WHERE id = ?`).run(...params, id);
 		},
-		get(id) {
+		async get(id) {
 			const record = sql("SELECT * FROM shares WHERE id = ?").get<ShareRecord>(id);
 			return record === undefined ? undefined : shareFromRecord(record);
 		},
-		summary(id) {
+		async summary(id) {
 			const record = sql(`${SUMMARY_SELECT} WHERE s.id = ?`).get<ShareSummaryRecord>(id);
 			return record === undefined ? undefined : summaryFromRecord(record);
 		},
-		forArtifact(artifactId) {
+		async forArtifact(artifactId) {
 			return sql("SELECT * FROM shares WHERE artifact_id = ? ORDER BY created_at, id").all<ShareRecord>(artifactId).map(shareFromRecord);
 		},
-		live() {
+		async live() {
 			return sql("SELECT * FROM shares WHERE revoked_at IS NULL ORDER BY created_at, id").all<ShareRecord>().map(shareFromRecord);
 		},
 	};
 
 	const comments: LibraryComments = {
-		upsert(row) {
+		async upsert(row) {
 			return (
 				sql(
 					`INSERT INTO comments(id, share_id, author, body, anchor, version, created_at, read_at, resolved_at)
@@ -508,18 +508,18 @@ export async function createLibrary(options: LibraryOptions): Promise<Library> {
 				).changes > 0
 			);
 		},
-		forArtifact(artifactId, filter) {
+		async forArtifact(artifactId, filter) {
 			const unread = filter?.unread === true ? " AND c.read_at IS NULL" : "";
 			return sql(`${COMMENT_SELECT} WHERE s.artifact_id = ?${unread} ORDER BY c.created_at, c.id`).all<CommentJoinRecord>(artifactId).map(commentWithUrl);
 		},
-		get(id) {
+		async get(id) {
 			const record = sql(`${COMMENT_SELECT} WHERE c.id = ?`).get<CommentJoinRecord>(id);
 			return record === undefined ? undefined : commentWithUrl(record);
 		},
-		latestId(shareId) {
+		async latestId(shareId) {
 			return sql("SELECT MAX(id) AS id FROM comments WHERE share_id = ?").get<{ readonly id: string | null }>(shareId)?.id ?? undefined;
 		},
-		markRead(ids, at) {
+		async markRead(ids, at) {
 			for (let start = 0; start < ids.length; start += 500) {
 				const batch = ids.slice(start, start + 500);
 				sql(`UPDATE comments SET read_at = ? WHERE read_at IS NULL AND id IN (${placeholders(batch.length)})`).run(at, ...batch);
@@ -547,7 +547,7 @@ export async function createLibrary(options: LibraryOptions): Promise<Library> {
 					continue;
 				}
 			}
-			shares.update(share.id, { revokedAt: now() });
+			await shares.update(share.id, { revokedAt: now() });
 			revoked++;
 		}
 		if (row.state !== "discarded") {
@@ -571,7 +571,7 @@ export async function createLibrary(options: LibraryOptions): Promise<Library> {
 		return { item: itemOf(requireRow(id)), trashed, ...(trashError === undefined ? {} : { trashError }), revoked, unrevoked };
 	}
 
-	function restore(id: ArtifactId): LibraryItem {
+	async function restore(id: ArtifactId): Promise<LibraryItem> {
 		const row = requireRow(id);
 		if (row.state !== "discarded") return itemOf(row);
 		const present = statSync(row.path, { throwIfNoEntry: false })?.isFile() === true;
@@ -628,16 +628,16 @@ export async function createLibrary(options: LibraryOptions): Promise<Library> {
 		const row = requireRow(id);
 		if (row.state === "discarded") throw new LibraryError("a discarded artifact keeps no thumbnail");
 		const name = await writeThumb(thumbsDirectory, id, bytes, mime);
-		return witnessed(() => sql("UPDATE artifacts SET thumb = ? WHERE id = ?").run(name, id)).span;
+		return (await witnessed(async () => sql("UPDATE artifacts SET thumb = ? WHERE id = ?").run(name, id))).span;
 	}
 
 	let closed = false;
 
 	return {
 		home: options.home,
-		workspaceOf,
+		workspaceOf: async (cwd: string) => workspaceOf(cwd),
 		query,
-		revision,
+		revision: async () => currentRevision(),
 		witnessed,
 		facets,
 		get,
@@ -647,20 +647,20 @@ export async function createLibrary(options: LibraryOptions): Promise<Library> {
 		discard,
 		restore,
 		check,
-		markOpened(id) {
+		async markOpened(id) {
 			sql("UPDATE artifacts SET opened_at = ? WHERE id = ?").run(now(), id);
 		},
 		setThumb,
-		thumbPath(id) {
+		async thumbPath(id) {
 			const name = sql("SELECT thumb FROM artifacts WHERE id = ? AND state != 'discarded'").get<{ readonly thumb: string | null }>(id)?.thumb;
 			return name !== null && name !== undefined && THUMB_FILE_NAME.test(name) ? join(thumbsDirectory, name) : undefined;
 		},
-		isLent(realPath) {
+		async isLent(realPath) {
 			return sql("SELECT 1 AS lent FROM artifacts WHERE path_key = ? AND state != 'discarded'").get(pathKey(realPath, platform)) !== undefined;
 		},
 		shares,
 		comments,
-		close() {
+		async close() {
 			if (closed) return;
 			closed = true;
 			releaseStatements();

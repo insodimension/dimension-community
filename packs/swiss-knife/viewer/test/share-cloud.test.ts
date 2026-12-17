@@ -88,7 +88,7 @@ describe("sharing to Dimension cloud, a real artifact host that is also the buil
 		const created = await runtime.service.create({ artifactId: item.id, host: "cloud", audience: link, allowComments: false });
 		expect(placeOf(created)).toBe("On Dimension cloud");
 		expect(parseShareLink(created.link)?.base).toBe(DEFAULT_RELAY_URL);
-		expect(world.library.shares.get(created.id)).toMatchObject({ host: "cloud", baseUrl: DEFAULT_RELAY_URL });
+		expect((await world.library.shares.get(created.id))).toMatchObject({ host: "cloud", baseUrl: DEFAULT_RELAY_URL });
 
 		const opened = await readBack(created.link, 1);
 		expect(opened).toMatchObject({ name: "clip.bin", size: SIZE });
@@ -117,6 +117,6 @@ describe("sharing to Dimension cloud, a real artifact host that is also the buil
 	test("when the administrator's approved servers leave cloud out, the share is refused in words and none is made", async () => {
 		await world.writeHosts({ policy: { only: ["corp"] }, hosts: [] });
 		await expect(runtime.service.create({ artifactId: item.id, host: "cloud", audience: link, allowComments: false })).rejects.toThrow("administrator");
-		expect(world.library.shares.live()).toHaveLength(0);
+		expect((await world.library.shares.live())).toHaveLength(0);
 	});
 });

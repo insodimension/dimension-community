@@ -57,7 +57,7 @@ describe("the shipped bundle end to end", () => {
 		library = await createLibrary({ home: join(base, "home") });
 	});
 	afterAll(async () => {
-		library.close();
+		await library.close();
 		await removeTree(base);
 	});
 
@@ -88,7 +88,7 @@ describe("the shipped bundle end to end", () => {
 		expect(result?.details.images).toHaveLength(1);
 		expect(result?.details.images?.[0]?.data.length).toBeGreaterThan(0);
 
-		expect(library.getByPath(file)).toMatchObject({ name: "shot.png", kind: "image", source: "present", workspace: base, sessionId: "session-under-test", width: 3000, height: 2000, hasThumb: true });
+		expect((await library.getByPath(file))).toMatchObject({ name: "shot.png", kind: "image", source: "present", workspace: base, sessionId: "session-under-test", width: 3000, height: 2000, hasThumb: true });
 	});
 });
 

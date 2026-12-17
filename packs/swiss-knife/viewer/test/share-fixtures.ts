@@ -41,7 +41,7 @@ export async function makeWorld(): Promise<World> {
 			await writeFile(join(home, "artifacts", "hosts.json"), JSON.stringify(value));
 		},
 		async cleanup() {
-			library.close();
+			await library.close();
 			await rm(root, { recursive: true, force: true });
 		},
 	};
@@ -258,9 +258,9 @@ export class FakeHost {
 	}
 }
 
-export async function until(condition: () => boolean, label: string, timeoutMs = 4000): Promise<void> {
+export async function until(condition: () => boolean | Promise<boolean>, label: string, timeoutMs = 4000): Promise<void> {
 	const deadline = Date.now() + timeoutMs;
-	while (!condition()) {
+	while (!(await condition())) {
 		if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
 		await new Promise<void>(resolve => setImmediate(resolve));
 	}

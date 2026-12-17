@@ -99,17 +99,17 @@ describe("the share tools the Library View calls", () => {
 			allowComments: true,
 			createdAt: world.clock.now,
 		};
-		world.library.shares.insert(share);
-		world.library.comments.upsert({ id: "c1", shareId: share.id, author: "Ana", body: "first", version: 1, createdAt: world.clock.now });
-		const unread = world.library.revision();
+		await world.library.shares.insert(share);
+		await world.library.comments.upsert({ id: "c1", shareId: share.id, author: "Ana", body: "first", version: 1, createdAt: world.clock.now });
+		const unread = (await world.library.revision());
 
 		const marked = await call("share_mark_read", { ids: ["c1"] });
-		const read = world.library.revision();
+		const read = (await world.library.revision());
 
 		expect(marked.isError).toBeFalsy();
 		expect(read).not.toBe(unread);
 		expect(marked.structuredContent).toEqual({ revision: { before: unread, after: read } });
-		expect(world.library.get(item.id)?.shares[0]).toMatchObject({ comments: 1, unread: 0 });
+		expect((await world.library.get(item.id))?.shares[0]).toMatchObject({ comments: 1, unread: 0 });
 
 		const again = await call("share_mark_read", { ids: ["c1", "no-such-comment"] });
 

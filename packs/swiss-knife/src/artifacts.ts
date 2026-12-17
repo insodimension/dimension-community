@@ -95,14 +95,14 @@ function describeDetail(item: LibraryItem, now: number): string {
 
 async function locate(library: Library, params: ArtifactsParams, cwd: string): Promise<LibraryItem> {
 	if (params.id !== undefined) {
-		const found = library.get(params.id);
+		const found = await library.get(params.id);
 		if (found === undefined) throw new LibraryError(`no artifact ${oneLine(params.id, MAX_NAME)} in the library`);
 		return found;
 	}
 	if (params.path === undefined) throw new LibraryError("pass id or path");
 	const lexical = resolve(cwd, params.path);
 	const real = await realpath(lexical).catch(async () => join(await realpath(dirname(lexical)).catch(() => dirname(lexical)), basename(lexical)));
-	const found = library.getByPath(real);
+	const found = await library.getByPath(real);
 	if (found === undefined) throw new LibraryError(`${oneLine(params.path, MAX_PATH)} is not in the library`);
 	return found;
 }
@@ -129,11 +129,11 @@ export async function runArtifacts(library: Library, params: ArtifactsParams, co
 		case "search": {
 			const everywhere = params.workspace === "all";
 			const query = params.query?.trim();
-			const page = library.query({
+			const page = await library.query({
 				...(query === undefined || query === "" ? {} : { q: query, sort: "relevance" as const }),
 				...(params.kind === undefined ? {} : { kinds: [params.kind] }),
 				...(params.tags === undefined ? {} : { tags: params.tags }),
-				...(everywhere ? {} : { workspace: library.workspaceOf(cwd) }),
+				...(everywhere ? {} : { workspace: await library.workspaceOf(cwd) }),
 				limit: Math.min(params.limit ?? DEFAULT_LIMIT, MAX_LIMIT),
 			});
 			if (page.items.length === 0) return everywhere ? "No artifacts found." : "No artifacts found in this workspace (workspace: all searches every workspace).";
@@ -148,7 +148,7 @@ export async function runArtifacts(library: Library, params: ArtifactsParams, co
 			const item = await library.stamp({
 				path: resolve(cwd, params.path),
 				source: "stamp",
-				workspace: library.workspaceOf(cwd),
+				workspace: await library.workspaceOf(cwd),
 				...(context.sessionId === undefined ? {} : { sessionId: context.sessionId }),
 				...(params.title === undefined ? {} : { title: params.title }),
 				...(params.note === undefined ? {} : { note: params.note }),
@@ -158,7 +158,7 @@ export async function runArtifacts(library: Library, params: ArtifactsParams, co
 			return `Added ${describeItem(item, now)}`;
 		}
 		case "update": {
-			const item = library.update((await locate(library, params, cwd)).id, {
+			const item = await library.update((await locate(library, params, cwd)).id, {
 				...(params.title === undefined ? {} : { title: params.title }),
 				...(params.note === undefined ? {} : { note: params.note }),
 				...(params.tags === undefined ? {} : { tags: params.tags }),
@@ -176,11 +176,11 @@ export async function runArtifacts(library: Library, params: ArtifactsParams, co
 			return lines.join(" ");
 		}
 		case "restore":
-			return `Restored ${describeItem(library.restore((await locate(library, params, cwd)).id), now)}`;
+			return `Restored ${describeItem(await library.restore((await locate(library, params, cwd)).id), now)}`;
 		case "comments": {
-			const found = library.comments.forArtifact((await locate(library, params, cwd)).id, { unread: params.unread === true });
+			const found = await library.comments.forArtifact((await locate(library, params, cwd)).id, { unread: params.unread === true });
 			if (found.length === 0) return params.unread === true ? "No new comments." : "No comments.";
-			library.comments.markRead(
+			await library.comments.markRead(
 				found.map(comment => comment.id),
 				now,
 			);

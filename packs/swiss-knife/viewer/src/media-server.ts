@@ -218,7 +218,7 @@ export async function startMediaServer(
 			res.writeHead(405, { Allow: "GET, HEAD" }).end();
 			return;
 		}
-		const path = capability === thumbCapability ? thumbs?.thumbPath(id) : undefined;
+		const path = capability === thumbCapability ? await thumbs?.thumbPath(id) : undefined;
 		const type = path === undefined ? undefined : THUMB_CONTENT_TYPES[extname(path).slice(1)];
 		if (path === undefined || type === undefined) {
 			res.writeHead(404).end();

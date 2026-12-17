@@ -388,7 +388,7 @@ export function createFence(options: FenceOptions): Fence {
 	}
 
 	async function isIndexed(real: string): Promise<boolean> {
-		return options.indexed?.isLent(real) === true && (await isPresentFile(real));
+		return (await options.indexed?.isLent(real)) === true && (await isPresentFile(real));
 	}
 
 	async function check(requested: unknown, meta?: unknown): Promise<FenceVerdict> {
@@ -415,7 +415,7 @@ export function createFence(options: FenceOptions): Fence {
 			// A lent file the human named is theirs to hear about: "no such file" beats "outside the folders" for one they just clicked.
 			const within =
 				lentText ||
-				options.indexed?.isLent(lexical) === true ||
+				(await options.indexed?.isLent(lexical)) === true ||
 				(anchor !== undefined && [...roots, ...(await realRoots())].some(root => insideRoot(anchor, root, platform)));
 			if (!within) return refuseOutside(requested, `it does not resolve (${code ?? "unknown error"})`);
 			if (code === "ENOENT" || code === "ENOTDIR") return refuse(`no such file: "${requested}"`);

@@ -27,7 +27,7 @@ export interface TunnelClientOptions {
 	readonly credentials: () => TunnelCredentials | undefined;
 	readonly onRegistered: (session: TunnelSession) => Promise<void>;
 	readonly onRefused: (reason: TunnelRefusal) => Promise<void>;
-	readonly shares: () => readonly AnnouncedShare[];
+	readonly shares: () => Promise<readonly AnnouncedShare[]>;
 	readonly handle: (request: P2pRequest) => Promise<Response>;
 	readonly createSocket?: (url: string) => WebSocket;
 	readonly reconnect?: { readonly baseMs: number; readonly maxMs: number; readonly rateLimitedMs: number };
@@ -123,9 +123,15 @@ export class TunnelClient {
 	}
 
 	announce(): void {
+		void this.#announce().catch(error => this.#options.log?.(`could not announce the shares: ${errorMessage(error)}`));
+	}
+
+	async #announce(): Promise<void> {
+		if (this.#session === undefined || this.#socket === undefined || this.#socket.readyState !== SOCKET_OPEN) return;
+		const shares = await this.#options.shares();
 		const socket = this.#socket;
 		if (this.#session === undefined || socket === undefined || socket.readyState !== SOCKET_OPEN) return;
-		transmit(socket, { kind: "shares", shares: this.#options.shares().slice(0, TUNNEL_MAX_ANNOUNCED_SHARES) });
+		transmit(socket, { kind: "shares", shares: shares.slice(0, TUNNEL_MAX_ANNOUNCED_SHARES) });
 	}
 
 	#settle(error: Error | TunnelSession): void {

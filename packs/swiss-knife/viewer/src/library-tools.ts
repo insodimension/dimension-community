@@ -86,8 +86,8 @@ export function registerLibraryTools(server: McpServer, { library, fence, media 
 			_meta: APP_ONLY,
 		},
 		args =>
-			answer(() => {
-				const page = library.query(args);
+			answer(async () => {
+				const page = await library.query(args);
 				return { text: `${page.items.length} of ${page.total} artifacts.`, data: { ...page } };
 			}),
 	);
@@ -102,7 +102,7 @@ export function registerLibraryTools(server: McpServer, { library, fence, media 
 			annotations: READ_ONLY,
 			_meta: APP_ONLY,
 		},
-		args => answer(() => ({ text: "Facets.", data: { ...library.facets(args) } })),
+		args => answer(async () => ({ text: "Facets.", data: { ...(await library.facets(args)) } })),
 	);
 
 	registerAppTool(
@@ -115,7 +115,7 @@ export function registerLibraryTools(server: McpServer, { library, fence, media 
 			annotations: READ_ONLY,
 			_meta: APP_ONLY,
 		},
-		() => answer(() => ({ text: "Revision.", data: { revision: library.revision() } })),
+		() => answer(async () => ({ text: "Revision.", data: { revision: await library.revision() } })),
 	);
 
 	registerAppTool(
@@ -149,8 +149,8 @@ export function registerLibraryTools(server: McpServer, { library, fence, media 
 			_meta: APP_ONLY,
 		},
 		({ id: artifactId, ...patch }) =>
-			answer(() => {
-				const { value: item, span } = library.witnessed(() => library.update(artifactId, patch));
+			answer(async () => {
+				const { value: item, span } = await library.witnessed(() => library.update(artifactId, patch));
 				return { text: "Updated.", data: { item, revision: span } };
 			}),
 	);
@@ -193,7 +193,7 @@ export function registerLibraryTools(server: McpServer, { library, fence, media 
 		},
 		({ id: artifactId }) =>
 			answer(async () => {
-				const item = library.get(artifactId);
+				const item = await library.get(artifactId);
 				if (item === undefined) throw new LibraryError(`no artifact ${artifactId} in the library`);
 				return { text: "Default.", data: { trash: await defaultTrash(item.path) } };
 			}),
@@ -209,7 +209,7 @@ export function registerLibraryTools(server: McpServer, { library, fence, media 
 			annotations: WRITES,
 			_meta: APP_ONLY,
 		},
-		({ id: artifactId }) => answer(() => ({ text: "Restored.", data: { item: library.restore(artifactId) } })),
+		({ id: artifactId }) => answer(async () => ({ text: "Restored.", data: { item: await library.restore(artifactId) } })),
 	);
 
 	registerAppTool(
@@ -225,10 +225,10 @@ export function registerLibraryTools(server: McpServer, { library, fence, media 
 		({ path: requested }) =>
 			answer(async () => {
 				const verdict = await fence.check(requested);
-				const found = verdict.ok ? library.getByPath(verdict.real) : undefined;
+				const found = verdict.ok ? await library.getByPath(verdict.real) : undefined;
 				if (found === undefined || found.state === "discarded") return { text: "Not in the library.", data: { item: null } };
 				await library.check([found.id]);
-				return { text: "Looked up.", data: { item: library.get(found.id) ?? null } };
+				return { text: "Looked up.", data: { item: (await library.get(found.id)) ?? null } };
 			}),
 	);
 
@@ -243,11 +243,11 @@ export function registerLibraryTools(server: McpServer, { library, fence, media 
 			_meta: APP_ONLY,
 		},
 		async ({ id: artifactId }, extra) => {
-			const item = library.get(artifactId);
+			const item = await library.get(artifactId);
 			if (item === undefined || item.state === "discarded") return failure(`no artifact ${artifactId} in the library`);
 			const opened = await openViewedFile(fence, { path: item.path }, extra._meta);
 			if (opened.isError === true) return opened;
-			const { span } = library.witnessed(() => library.markOpened(item.id));
+			const { span } = await library.witnessed(() => library.markOpened(item.id));
 			return { ...opened, structuredContent: { ...opened.structuredContent, revision: span } };
 		},
 	);

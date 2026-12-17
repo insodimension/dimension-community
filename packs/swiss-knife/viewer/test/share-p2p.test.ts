@@ -47,7 +47,7 @@ function shareRow(overrides: Partial<ShareRow> = {}): ShareRow {
 async function publish(row: ShareRow): Promise<void> {
 	const info = await stat(item.path);
 	await server.create(row, item, { size: info.size, mtimeMs: info.mtimeMs });
-	world.library.shares.insert(row);
+	await world.library.shares.insert(row);
 }
 
 async function get(path: string, headers: Record<string, string> = {}, id = SHARE_ID): Promise<Response> {
@@ -109,7 +109,7 @@ describe("serving a share from this computer", () => {
 		const edited = randomFile(ASP_CHUNK_BYTES + 11);
 		await writeFile(item.path, edited);
 		expect((await get("/v/1/manifest")).status).toBe(404);
-		expect(world.library.shares.get(SHARE_ID)?.version).toBe(2);
+		expect((await world.library.shares.get(SHARE_ID))?.version).toBe(2);
 		const sealed = await bytesOf(await get("/v/2/manifest"));
 		const after = await openManifest(key, sealed, 2);
 		expect(after.manifest.size).toBe(edited.length);
@@ -119,19 +119,19 @@ describe("serving a share from this computer", () => {
 		server = newServer();
 		expect(await bytesOf(await get("/v/2/manifest"))).toEqual(sealed);
 		expect(await bytesOf(await get("/v/2/chunks/1"))).toEqual(chunk);
-		expect(world.library.shares.get(SHARE_ID)?.version).toBe(2);
+		expect((await world.library.shares.get(SHARE_ID))?.version).toBe(2);
 	});
 
 	test("a revoked, expired or discarded share, and one whose file is gone, stops answering at once", async () => {
 		await publish(shareRow());
 		expect((await get("/v/1/chunks/0")).status).toBe(200);
-		world.library.shares.update(SHARE_ID, { revokedAt: world.clock.now });
+		await world.library.shares.update(SHARE_ID, { revokedAt: world.clock.now });
 		const revoked = await get("/v/1/chunks/0");
 		expect(revoked.status).toBe(410);
 		expect(await revoked.json()).toMatchObject({ error: "revoked" });
 		const expiring = "p2pexpired012345678901";
 		await server.create(shareRow({ id: expiring, remoteId: expiring }), item, { size: SIZE, mtimeMs: (await stat(item.path)).mtimeMs });
-		world.library.shares.insert(shareRow({ id: expiring, remoteId: expiring, expiresAt: world.clock.now + 1000 }));
+		await world.library.shares.insert(shareRow({ id: expiring, remoteId: expiring, expiresAt: world.clock.now + 1000 }));
 		expect((await get("/v/1/manifest", {}, expiring)).status).toBe(200);
 		world.clock.now += 2000;
 		expect(await (await get("/v/1/manifest", {}, expiring)).json()).toMatchObject({ error: "expired" });
@@ -144,7 +144,7 @@ describe("serving a share from this computer", () => {
 		const info = await stat(other.path);
 		const row = shareRow({ id: shared, remoteId: shared, artifactId: other.id });
 		await server.create(row, other, { size: info.size, mtimeMs: info.mtimeMs });
-		world.library.shares.insert(row);
+		await world.library.shares.insert(row);
 		expect((await get("/v/1/chunks/0", {}, shared)).status).toBe(200);
 		await world.library.discard(other.id, { trash: false });
 		expect((await get("/v/1/chunks/0", {}, shared)).status).toBe(410);

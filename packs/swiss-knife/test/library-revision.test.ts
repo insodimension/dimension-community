@@ -58,7 +58,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-	for (const library of libraries) library.close();
+	for (const library of libraries) await library.close();
 	await rm(root, { recursive: true, force: true });
 });
 
@@ -66,48 +66,48 @@ describe("the library's change marker", () => {
 	test("a comment ingested on this connection moves it, and reading the library never does", async () => {
 		const library = await openLibrary();
 		const item = await library.stamp({ path: await put("deck.md"), source: "present" });
-		library.shares.insert(shareFor(item.id));
-		const beforeComment = library.revision();
+		await library.shares.insert(shareFor(item.id));
+		const beforeComment = (await library.revision());
 
-		library.query({});
-		library.facets({});
-		library.get(item.id);
-		library.comments.forArtifact(item.id);
-		expect(library.revision()).toBe(beforeComment);
+		await library.query({});
+		await library.facets({});
+		await library.get(item.id);
+		await library.comments.forArtifact(item.id);
+		expect((await library.revision())).toBe(beforeComment);
 
-		expect(library.comments.upsert(commentOn(item.id, "c1"))).toBe(true);
-		const afterComment = library.revision();
+		expect((await library.comments.upsert(commentOn(item.id, "c1")))).toBe(true);
+		const afterComment = (await library.revision());
 		expect(afterComment).not.toBe(beforeComment);
 
-		expect(library.comments.upsert(commentOn(item.id, "c1"))).toBe(false);
-		expect(library.revision()).toBe(afterComment);
+		expect((await library.comments.upsert(commentOn(item.id, "c1")))).toBe(false);
+		expect((await library.revision())).toBe(afterComment);
 	});
 
 	test("a comment committed by another connection to the same library.db moves it, as another process's sync would", async () => {
 		const viewer = await openLibrary();
 		const item = await viewer.stamp({ path: await put("deck.md"), source: "present" });
-		viewer.shares.insert(shareFor(item.id));
+		await viewer.shares.insert(shareFor(item.id));
 		const sync = await openLibrary();
-		const before = viewer.revision();
-		expect(viewer.revision()).toBe(before);
+		const before = await viewer.revision();
+		expect(await viewer.revision()).toBe(before);
 
-		expect(sync.comments.upsert(commentOn(item.id, "c1"))).toBe(true);
+		expect(await sync.comments.upsert(commentOn(item.id, "c1"))).toBe(true);
 
-		expect(viewer.revision()).not.toBe(before);
-		expect(viewer.get(item.id)?.shares[0]).toMatchObject({ comments: 1, unread: 1 });
+		expect(await viewer.revision()).not.toBe(before);
+		expect((await viewer.get(item.id))?.shares[0]).toMatchObject({ comments: 1, unread: 1 });
 	});
 
 	test("what this connection remembered about the library is dropped when another connection adds a file", async () => {
 		const viewer = await openLibrary();
 		await viewer.stamp({ path: await put("first.md"), source: "present" });
-		expect(viewer.query({}).total).toBe(1);
-		expect(viewer.facets({}).kinds.markdown).toBe(1);
+		expect((await viewer.query({})).total).toBe(1);
+		expect((await viewer.facets({})).kinds.markdown).toBe(1);
 
 		const other = await openLibrary();
 		await other.stamp({ path: await put("second.md"), source: "present" });
 
-		expect(viewer.query({}).total).toBe(2);
-		expect(viewer.facets({}).kinds.markdown).toBe(2);
+		expect((await viewer.query({})).total).toBe(2);
+		expect((await viewer.facets({})).kinds.markdown).toBe(2);
 	});
 });
 
@@ -115,13 +115,13 @@ describe("the span a write is witnessed across", () => {
 	test("it runs from the marker read before the write to the one read after, and is the caller's own", async () => {
 		const library = await openLibrary();
 		const item = await library.stamp({ path: await put("deck.md"), source: "present" });
-		const before = library.revision();
+		const before = (await library.revision());
 
-		const { value, span } = library.witnessed(() => library.update(item.id, { starred: true }));
+		const { value, span } = await library.witnessed(() => library.update(item.id, { starred: true }));
 
 		expect(value.starred).toBe(true);
 		expect(span.before).toBe(before);
-		expect(span.after).toBe(library.revision());
+		expect(span.after).toBe((await library.revision()));
 		expect(span.after).not.toBe(before);
 		expect(isOwnWrite(span, before)).toBe(true);
 	});
@@ -129,12 +129,12 @@ describe("the span a write is witnessed across", () => {
 	test("a commit by another connection while the write runs makes the span foreign, so it is not the caller's own", async () => {
 		const viewer = await openLibrary();
 		const item = await viewer.stamp({ path: await put("deck.md"), source: "present" });
-		viewer.shares.insert(shareFor(item.id));
+		await viewer.shares.insert(shareFor(item.id));
 		const sync = await openLibrary();
 
-		const { span } = viewer.witnessed(() => {
-			viewer.update(item.id, { starred: true });
-			sync.comments.upsert(commentOn(item.id, "c1"));
+		const { span } = await viewer.witnessed(async () => {
+			await viewer.update(item.id, { starred: true });
+			await sync.comments.upsert(commentOn(item.id, "c1"));
 		});
 
 		expect(span.after).not.toBe(span.before);
@@ -144,11 +144,11 @@ describe("the span a write is witnessed across", () => {
 	test("a write is not recognised against a marker that predates a comment this connection ingested, though no other connection wrote", async () => {
 		const library = await openLibrary();
 		const item = await library.stamp({ path: await put("deck.md"), source: "present" });
-		library.shares.insert(shareFor(item.id));
-		const last = library.revision();
-		expect(library.comments.upsert(commentOn(item.id, "c1"))).toBe(true);
+		await library.shares.insert(shareFor(item.id));
+		const last = (await library.revision());
+		expect((await library.comments.upsert(commentOn(item.id, "c1")))).toBe(true);
 
-		const { span } = library.witnessed(() => library.update(item.id, { starred: true }));
+		const { span } = await library.witnessed(() => library.update(item.id, { starred: true }));
 
 		expect(span.before).not.toBe(last);
 		expect(isOwnWrite(span, last)).toBe(false);
@@ -158,15 +158,15 @@ describe("the span a write is witnessed across", () => {
 	test("a thumbnail's span brackets its row update and is the caller's own", async () => {
 		const library = await openLibrary();
 		const item = await library.stamp({ path: await put("clip.png"), source: "present" });
-		const before = library.revision();
+		const before = (await library.revision());
 
 		const span = await library.setThumb(item.id, TINY_PNG, "image/png");
 
 		expect(span.before).toBe(before);
-		expect(span.after).toBe(library.revision());
+		expect(span.after).toBe((await library.revision()));
 		expect(span.after).not.toBe(before);
 		expect(isOwnWrite(span, before)).toBe(true);
-		expect(library.get(item.id)?.hasThumb).toBe(true);
+		expect((await library.get(item.id))?.hasThumb).toBe(true);
 	});
 
 	test("a discarded artifact is refused a thumbnail rather than given a span", async () => {
@@ -175,6 +175,6 @@ describe("the span a write is witnessed across", () => {
 		await library.discard(item.id, { trash: false });
 
 		await expect(library.setThumb(item.id, TINY_PNG, "image/png")).rejects.toThrow(/keeps no thumbnail/);
-		expect(library.get(item.id)?.hasThumb).toBe(false);
+		expect((await library.get(item.id))?.hasThumb).toBe(false);
 	});
 });
