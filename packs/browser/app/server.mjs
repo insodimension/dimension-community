@@ -14423,7 +14423,7 @@ async function resolveReason(host, resolve9) {
 }
 
 // ../../../omp/packages/utils/src/machine-hold.ts
-import { existsSync as existsSync6, mkdirSync as mkdirSync9, readFileSync as readFileSync7, watch } from "node:fs";
+import { existsSync as existsSync6, readFileSync as readFileSync7, watch } from "node:fs";
 import * as path5 from "node:path";
 
 // ../../../omp/packages/utils/src/log-relay.ts
@@ -14511,11 +14511,13 @@ function machineHoldFile(env = process.env) {
 }
 function watchMachineHoldFolder(file, onChange) {
   const folder = path5.dirname(file);
+  const parent = path5.dirname(folder);
   let watcher;
+  let closed = false;
   const open2 = () => {
     try {
-      mkdirSync9(folder, { recursive: true });
-      watcher = watch(folder, { persistent: false }, () => existsSync6(folder) ? onChange() : rewatch());
+      const present = existsSync6(folder);
+      watcher = present ? watch(folder, { persistent: false }, () => existsSync6(folder) ? onChange() : rewatch()) : watch(parent, { persistent: false }, () => existsSync6(folder) && rewatch());
       watcher.on("error", rewatch);
     } catch (error2) {
       warn("The machine hold folder cannot be watched", { folder, error: String(error2) });
@@ -14524,11 +14526,13 @@ function watchMachineHoldFolder(file, onChange) {
   const rewatch = () => {
     watcher?.close();
     watcher = void 0;
+    if (closed) return;
     open2();
     onChange();
   };
   open2();
   return () => {
+    closed = true;
     watcher?.close();
     watcher = void 0;
   };
