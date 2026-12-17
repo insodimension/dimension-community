@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, readdir, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { pathKey } from "@inso/palace-store/path-key";
 import { openDriver, type SqlDriver, type SqlValue } from "../src/library/driver";
 import { createLibrary, type LibraryOptions } from "../src/library/library";
-import { pathKey } from "../src/library/paths";
 import { SCHEMA_VERSION } from "../src/library/schema";
 import { MAX_TAGS } from "../src/library/tags";
 import type { Library, LibraryQuery, ShareRow } from "../src/library/types";

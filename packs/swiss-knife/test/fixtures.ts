@@ -11,6 +11,7 @@ import { promisify } from "node:util";
 import { deflateSync } from "node:zlib";
 import * as zod from "@oh-my-pi/omptype/zod";
 import type { BlobRef, PresentedItem } from "@dimension/sdk/presentation";
+import type { PalaceHostDoor } from "@inso/palace-store/host-door";
 import type { Library } from "../src/library/types";
 
 /** A fresh temp directory, already `realpath`ed (Windows hands out 8.3 short names). */
@@ -235,6 +236,7 @@ export interface ToolContext {
 
 export interface ExtensionDeps {
 	readonly library: () => Promise<Library>;
+	readonly palace?: () => PalaceHostDoor | null;
 }
 
 export function toolContext(cwd: string, blobs: FakeBlobStore = fakeBlobStore()): ToolContext {
