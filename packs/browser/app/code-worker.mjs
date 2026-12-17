@@ -7544,6 +7544,66 @@ async function pickInCombobox(page, combobox, wanted, options) {
   }
 }
 
+// src/code/worker/click-target.ts
+var PUPPETEER_NO_BOX_MESSAGE = "Node is either not clickable or not an Element";
+async function inspectClickTarget(handle) {
+  return await handle.evaluate((el) => {
+    const describeHidden = (node, lookLikeAPerson) => {
+      if (!node.isConnected) return { why: "it is no longer in the page", boxless: true };
+      const style = globalThis.getComputedStyle(node);
+      const rect = node.getBoundingClientRect();
+      const size = `${Math.round(rect.width)}x${Math.round(rect.height)} px`;
+      if (style.display === "none") return { why: "display:none", boxless: true };
+      if (style.visibility === "hidden") return { why: "visibility:hidden", boxless: true };
+      if (rect.width < 1 || rect.height < 1) return { why: `zero size, ${size}`, boxless: true };
+      if (!lookLikeAPerson) return null;
+      if (rect.width <= 1 || rect.height <= 1) return { why: `drawn at ${size}`, boxless: false };
+      if (Number(style.opacity) === 0) return { why: "opacity:0", boxless: false };
+      return null;
+    };
+    const control = el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio") ? el.type : null;
+    const hidden = describeHidden(el, control !== null);
+    const visibleLabelIndex = control && hidden ? Array.from(el.labels ?? []).findIndex((label) => describeHidden(label, false) === null) : -1;
+    return { why: hidden?.why ?? null, boxless: hidden?.boxless ?? false, control, visibleLabelIndex };
+  }).catch(() => ({ why: "it is no longer in the page", boxless: true, control: null, visibleLabelIndex: -1 }));
+}
+function noBoxError(action, inspection) {
+  if (inspection.control) {
+    return new ToolError(
+      `${action}: this ${inspection.control} has no box to click (${inspection.why}) and no visible <label> to click instead; the page draws its own control in its place. Click the element the page shows for it, or set it in the page: tab.evaluate(() => document.querySelector("<its selector>").click()).`
+    );
+  }
+  return new ToolError(`${action}: the element has no box to click (${inspection.why}). Wait for it to show, or click the element the page shows in its place.`);
+}
+async function hiddenControlStandIn(handle, action) {
+  const inspection = await inspectClickTarget(handle);
+  if (!inspection.control || inspection.why === null) return null;
+  if (inspection.visibleLabelIndex < 0) return inspection.boxless ? noBoxError(action, inspection) : null;
+  const found = await handle.evaluateHandle((el, index) => el.labels?.[index] ?? null, inspection.visibleLabelIndex);
+  const label = found.asElement();
+  if (!label) await found.dispose().catch(() => void 0);
+  return label;
+}
+async function clickLikeAPerson(handle, action, click) {
+  const standIn = await hiddenControlStandIn(handle, action);
+  if (standIn instanceof ToolError) throw standIn;
+  if (standIn) {
+    try {
+      await standIn.click();
+    } finally {
+      await standIn.dispose().catch(() => void 0);
+    }
+    return;
+  }
+  try {
+    await click();
+  } catch (error) {
+    if (!(error instanceof Error) || !error.message.includes(PUPPETEER_NO_BOX_MESSAGE)) throw error;
+    const inspection = await inspectClickTarget(handle);
+    throw inspection.why === null ? error : noBoxError(action, inspection);
+  }
+}
+
 // src/code/worker/handles.ts
 var HANDLE_ACTION_INVALIDATION_TIMEOUT_MS = 500;
 var GUARDED_HANDLE_METHODS = [
@@ -7624,7 +7684,7 @@ function toActionableHandle(handle, guard, invalidate) {
         originals,
         `handle.${method}()`,
         signal,
-        () => original(...args),
+        method === "click" ? () => clickLikeAPerson(enriched, "handle.click()", () => original(...args)) : () => original(...args),
         invalidate
       )
     );
@@ -8323,7 +8383,7 @@ function createTabApi(c, output, screenshots) {
         if (parseAriaRefSelector(selector) !== null) {
           const handle = await resolveAriaRef(selector);
           try {
-            await untilAborted(sig, () => handle.click());
+            await untilAborted(sig, () => clickLikeAPerson(handle, `tab.click(${JSON.stringify(selector)})`, () => handle.click()));
           } finally {
             await handle.dispose().catch(() => void 0);
           }
@@ -8331,7 +8391,18 @@ function createTabApi(c, output, screenshots) {
         }
         const resolved = normalizeSelector(selector);
         if (resolved.startsWith("text/")) await clickQueryHandlerText(page, resolved, textClickLoopMs(actionOpMs), sig);
-        else await untilAborted(sig, () => page.locator(resolved).setTimeout(actionOpMs).click({ signal: sig }));
+        else {
+          const locatorClick = () => page.locator(resolved).setTimeout(actionOpMs).click({ signal: sig });
+          const present = await untilAborted(sig, () => page.$(resolved));
+          if (!present) await untilAborted(sig, locatorClick);
+          else {
+            try {
+              await untilAborted(sig, () => clickLikeAPerson(present, `tab.click(${JSON.stringify(selector)})`, locatorClick));
+            } finally {
+              await present.dispose().catch(() => void 0);
+            }
+          }
+        }
       },
       { selector, zeroMatchAfterMs: ZERO_MATCH_FAIL_FAST_MS }
     ),

@@ -39,6 +39,17 @@ const PAGES: Record<string, string> = {
   "/redirect": `<!doctype html><title>Redirect</title><p>wait for it</p><script>setTimeout(() => { location.href = "/done"; }, 400)</script>`,
   "/dialog": `<!doctype html><title>Dialog</title><button id="ask" onclick="alert('are you sure')">Ask</button>`,
   "/busy": `<!doctype html><title>Busy</title><button id="spin" onmousedown="const end = Date.now() + 3500; while (Date.now() < end) {}">Spin</button>`,
+  "/custom-controls": `<!doctype html><title>Custom controls</title>
+<style>
+.zero { position:absolute; opacity:0; width:0; height:0 }
+.gone { display:none }
+.swatch { display:inline-block; width:16px; height:16px; border:1px solid #333 }
+</style>
+<label><input class="zero" type="radio" name="plan" id="plan-no" onchange="log(this)"><span class="swatch"></span> No thanks</label>
+<input class="gone" type="checkbox" id="agree" onchange="log(this)"><label for="agree"><span class="swatch"></span> I agree</label>
+<input class="zero" type="checkbox" id="orphan" onchange="log(this)"><span class="swatch"></span> Unlabelled
+<label><input type="checkbox" id="plain" onchange="log(this)"> Plain</label>
+<script>window.changes = []; function log(el) { window.changes.push(el.id + "=" + el.checked); }</script>`,
   // A two-step login: the password field is not there until a moment after "Next".
   "/twostep": `<!doctype html><title>Two step</title><label>Email <input id="email" type="text"></label>
 <button id="next" onclick="setTimeout(() => { const i = document.createElement('input'); i.id = 'late-pw'; i.type = 'password'; document.body.appendChild(i); }, 600)">Next</button>`,

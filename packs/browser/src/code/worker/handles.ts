@@ -5,6 +5,7 @@
 import type { ElementHandle, KeyboardTypeOptions } from "puppeteer-core";
 import { ToolError, throwIfAborted } from "../errors";
 import { untilAborted, withTimeout } from "./abortable";
+import { clickLikeAPerson } from "./click-target";
 
 /** Bound cleanup window after a timed-out raw handle action. */
 export const HANDLE_ACTION_INVALIDATION_TIMEOUT_MS = 500;
@@ -148,7 +149,7 @@ export function toActionableHandle(
 					originals,
 					`handle.${method}()`,
 					signal,
-					() => original(...args),
+					method === "click" ? () => clickLikeAPerson(enriched, "handle.click()", () => original(...args)) : () => original(...args),
 					invalidate,
 				),
 			);
