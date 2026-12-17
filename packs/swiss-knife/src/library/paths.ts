@@ -7,8 +7,3 @@ export function engineHome(env: Environment, userHome: string): string {
 	if (explicit) return resolve(explicit);
 	return resolve(userHome, env.PI_CONFIG_DIR?.trim() || ".inso");
 }
-
-export function pathKey(path: string, platform: NodeJS.Platform = process.platform): string {
-	const slashed = platform === "win32" ? path.replaceAll("\\", "/") : path;
-	return platform === "win32" || platform === "darwin" ? slashed.toLowerCase() : slashed;
-}

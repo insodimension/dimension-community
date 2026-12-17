@@ -1816,7 +1816,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { constants as constants2 } from "node:fs";
 import { open as open2, realpath as realpath3, stat as stat2 } from "node:fs/promises";
-import { basename as basename4, isAbsolute, join as join3, resolve as resolve4 } from "node:path";
+import { basename as basename4, isAbsolute, join as join3, resolve as resolve3 } from "node:path";
 
 // ../../../packages/palace-store/src/anchors.ts
 var AnchorError = class extends Error {
@@ -2056,13 +2056,7 @@ async function writeFileAtomic(filePath, data, options = {}) {
   await fsyncDirectory(directory);
 }
 
-// src/library/paths.ts
-import { resolve as resolve3 } from "node:path";
-function engineHome(env, userHome) {
-  const explicit = env.INSO_HOME?.trim();
-  if (explicit) return resolve3(explicit);
-  return resolve3(userHome, env.PI_CONFIG_DIR?.trim() || ".inso");
-}
+// ../../../packages/palace-store/src/path-key.ts
 function pathKey(path2, platform = process.platform) {
   const slashed = platform === "win32" ? path2.replaceAll("\\", "/") : path2;
   return platform === "win32" || platform === "darwin" ? slashed.toLowerCase() : slashed;
@@ -2449,11 +2443,11 @@ function createPalaceLibrary(options) {
     if (!isAbsolute(requested)) throw refuse(`"${requested}" is not an absolute path`);
     const spelling = textRefusal(requested, platform, "presentable");
     if (spelling !== void 0) throw refuse(spelling);
-    const early = denyReason(resolve4(requested));
+    const early = denyReason(resolve3(requested));
     if (early !== void 0) throw refuse(early);
     let real;
     try {
-      real = await realpath3(resolve4(requested));
+      real = await realpath3(resolve3(requested));
     } catch (error) {
       throw refuse(hasCode(error, "ENOENT", "ENOTDIR") ? `no such file: "${requested}"` : `"${requested}" cannot be resolved (${errorMessage(error)})`);
     }
@@ -2742,6 +2736,14 @@ function createPalaceLibrary(options) {
     shares,
     comments
   };
+}
+
+// src/library/paths.ts
+import { resolve as resolve4 } from "node:path";
+function engineHome(env, userHome) {
+  const explicit = env.INSO_HOME?.trim();
+  if (explicit) return resolve4(explicit);
+  return resolve4(userHome, env.PI_CONFIG_DIR?.trim() || ".inso");
 }
 
 // src/library/shared.ts

@@ -31676,10 +31676,6 @@ function engineHome(env, userHome) {
   if (explicit) return resolve(explicit);
   return resolve(userHome, env.PI_CONFIG_DIR?.trim() || ".inso");
 }
-function pathKey(path3, platform = process.platform) {
-  const slashed = platform === "win32" ? path3.replaceAll("\\", "/") : path3;
-  return platform === "win32" || platform === "darwin" ? slashed.toLowerCase() : slashed;
-}
 
 // ../src/library/palace-library.ts
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -32678,6 +32674,12 @@ function errorMessage(error51) {
 }
 function hasCode(error51, ...codes) {
   return error51 instanceof Error && "code" in error51 && typeof error51.code === "string" && codes.includes(error51.code);
+}
+
+// ../../../../packages/palace-store/src/path-key.ts
+function pathKey(path3, platform = process.platform) {
+  const slashed = platform === "win32" ? path3.replaceAll("\\", "/") : path3;
+  return platform === "win32" || platform === "darwin" ? slashed.toLowerCase() : slashed;
 }
 
 // ../src/library/remote.ts

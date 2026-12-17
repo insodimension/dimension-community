@@ -21,7 +21,7 @@ import { classifyFile, type PresentedKind } from "@dimension/sdk/presentation";
 import { denyReason, textRefusal } from "../../viewer/src/fence";
 import { MAX_THUMB_BYTES } from "../thumbnail";
 import { errorMessage, hasCode, LibraryError } from "./errors";
-import { pathKey } from "./paths";
+import { pathKey } from "@inso/palace-store/path-key";
 import { revokeRemote as defaultRevokeRemote } from "./remote";
 import { type RevisionSpan, seqOf } from "./revision";
 import { MAX_TAG_CHARS, MAX_TAGS } from "./tags";
