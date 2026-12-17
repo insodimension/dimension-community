@@ -1,7 +1,6 @@
 import type { PalaceHostDoor } from "@inso/palace-store/host-door";
 import { PERSONAL_ORG, type PalaceWrite } from "@inso/palace-store/ports";
 import type { PresentDetails } from "../present";
-import { pathKey } from "./paths";
 
 const SNAPSHOT_REF = /^blob:sha256:([0-9a-f]{64})$/;
 
@@ -26,7 +25,7 @@ export function presentedFileWrites(details: PresentDetails, sessionId: string):
 					...(item.width !== undefined ? { width: item.width } : {}),
 					...(item.height !== undefined ? { height: item.height } : {}),
 				},
-				local: { originPath: item.path, pathKey: pathKey(item.path), mtimeMs: item.mtimeMs },
+				local: { originPath: item.path, mtimeMs: item.mtimeMs },
 				...(kept && item.snapshot !== undefined ? { adopt: item.snapshot.path } : {}),
 			},
 		};

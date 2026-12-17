@@ -56,7 +56,7 @@ test("present files what it showed through the host's palace/file.put, a kept co
 		version: { sha256: blob?.hash, size: TINY_PNG.length, mime: "image/png" },
 		local: { originPath: picture },
 	});
-	expect(shown?.local?.pathKey).toBe(process.platform === "win32" ? picture.replaceAll("\\", "/").toLowerCase() : picture);
+	expect(Object.keys(shown?.local ?? {}).sort()).toEqual(["mtimeMs", "originPath"]);
 	const noteBlob = blobs.stored.find(stored => stored.bytes.toString() === "# notes\n");
 	expect(note).toMatchObject({ storage: "kept", adopt: noteBlob?.displayPath, version: { sha256: noteBlob?.hash } });
 });
