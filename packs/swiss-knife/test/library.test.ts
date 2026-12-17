@@ -137,6 +137,28 @@ describe("the Library over the palace", () => {
 		expect((await library.restore(ref, item.id)).state).toBe("live");
 	});
 
+	test("a discarded file stays out when re-presented unchanged, and returns when it was made again or a human adds it", async () => {
+		const { library } = fixture;
+		const ref = fixture.session();
+		const path = await made("deck.pptx", "deck");
+		await utimes(path, new Date(0), new Date(1_000));
+		const { id } = await library.stamp(ref, { path, source: "present" });
+		await library.setThumb(ref, id, PNG, "image/png");
+		await library.discard(ref, id, { trash: false });
+		const discarded = await library.get(ref, id);
+		expect(discarded).toMatchObject({ state: "discarded", hasThumb: false });
+		expect(discarded?.thumbKey).toBeUndefined();
+		expect((await library.stamp(ref, { path, source: "present" })).state).toBe("discarded");
+		expect(await library.isLent(ref, path)).toBe(false);
+		expect((await library.query(ref, {})).total).toBe(0);
+		await utimes(path, new Date(), new Date(Date.now() + 5_000));
+		const back = await library.stamp(ref, { path, source: "present" });
+		expect(back.state).toBe("live");
+		expect(back.discardedAt).toBeUndefined();
+		await library.discard(ref, id, { trash: false });
+		expect((await library.stamp(ref, { path, source: "human" })).state).toBe("live");
+	});
+
 	test("a thumbnail goes to the host's session blobs dir, is adopted by the palace, and is read from the store's kept-blob root, though the engine's home differs from the pack's", async () => {
 		const { library, blobDirs } = fixture;
 		const ref = fixture.session();

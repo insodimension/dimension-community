@@ -39,8 +39,9 @@
 			"title": "Swiss Knife",
 			"icon": "assets/icon.webp",
 			"category": "tools",
+			"channel": "canary",
 			"requires": {
-				"dimension": ">=0.12.26"
+				"dimension": ">=0.12.37"
 			},
 			"supersedes": ["viewer", "ban-comments"],
 			"toolRenderer": [

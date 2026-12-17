@@ -95,6 +95,7 @@ export interface LibraryItem {
 	readonly openedAt?: EpochMs;
 	readonly discardedAt?: EpochMs;
 	readonly hasThumb: boolean;
+	readonly thumbKey?: string;
 	readonly shares: readonly ShareSummary[];
 }
 

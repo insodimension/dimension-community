@@ -2171,6 +2171,7 @@ var MAX_NOTE_CHARS = 4e3;
 var READ_FLAGS = constants2.O_RDONLY | (constants2.O_NONBLOCK ?? 0);
 var LIBRARY_CAUSE = "library";
 var THUMB_EXTENSIONS = { "image/webp": "webp", "image/png": "png", "image/jpeg": "jpg" };
+var THUMB_KEY_CHARS = 16;
 function cleanText(field, value, max) {
   if (value === void 0 || value === null) return value;
   const trimmed = value.trim();
@@ -2205,22 +2206,16 @@ function shareUrl(baseUrl, remoteId) {
 function keptBlobFile(palaceBlobsDir, sha256) {
   return join3(palaceBlobsDir, "sha256", sha256.slice(0, 2), sha256.slice(2, 4), sha256);
 }
-function anchorOf(typed) {
-  if (typed === null) return void 0;
-  switch (typed.kind) {
-    case "text":
-      return { text: { quote: typed.anchor.quote, prefix: typed.anchor.prefix, suffix: typed.anchor.suffix } };
-    case "spatial":
-      return {
-        shape: typed.anchor.shape,
-        ...typed.anchor.page === void 0 ? {} : { page: typed.anchor.page },
-        ...typed.anchor.atMs === void 0 ? {} : { startMs: typed.anchor.atMs }
-      };
-    case "temporal":
-      return { startMs: typed.anchor.startMs, ...typed.anchor.endMs === void 0 ? {} : { endMs: typed.anchor.endMs } };
-    default:
-      return void 0;
-  }
+function anchorOf(view) {
+  const typed = view.anchor;
+  const at = {
+    ...view.pageNo === null ? {} : { page: view.pageNo },
+    ...view.tStartMs === null ? {} : { startMs: view.tStartMs },
+    ...view.tEndMs === null ? {} : { endMs: view.tEndMs }
+  };
+  if (typed?.kind === "text") return { text: { quote: typed.anchor.quote, prefix: typed.anchor.prefix, suffix: typed.anchor.suffix }, ...at };
+  if (typed?.kind === "spatial") return { shape: typed.anchor.shape, ...at };
+  return Object.keys(at).length === 0 ? void 0 : at;
 }
 function summaryOf(view) {
   return {
@@ -2258,7 +2253,7 @@ function rowOf(view) {
   };
 }
 function commentOf(view, shareUrls) {
-  const anchor = anchorOf(view.anchor);
+  const anchor = anchorOf(view);
   return {
     id: view.annotationId,
     shareId: view.shareId ?? "",
@@ -2272,31 +2267,17 @@ function commentOf(view, shareUrls) {
     shareUrl: shareUrls.get(view.shareId ?? "") ?? ""
   };
 }
-function workspaceOfPlace(placePath, workspaces) {
-  return workspaces.find((workspace) => placePath.startsWith(workspace));
-}
 function createPalaceLibrary(options) {
   const { home, link } = options;
   const platform = options.platform ?? process.platform;
   const revokeRemote2 = options.revokeRemote ?? revokeRemote;
   const trashFile = options.trash ?? ((path2) => moveToTrash(path2, platform));
   const sessionWorkspaces = /* @__PURE__ */ new Map();
-  let knownWorkspaces;
   const write = (ref, batch) => link.write(ref, batch, LIBRARY_CAUSE);
-  async function workspacePaths(ref) {
-    const revision2 = await link.query(ref, { q: "revision" });
-    if (knownWorkspaces?.revision !== revision2) {
-      const facets2 = await link.query(ref, { q: "fileFacets" });
-      knownWorkspaces = { revision: revision2, paths: facets2.workspaces.map((workspace) => workspace.value) };
-    }
-    return knownWorkspaces.paths;
-  }
-  async function itemsOf(ref, files) {
-    if (files.length === 0) return [];
-    const workspaces = await workspacePaths(ref);
+  function itemsOf(files) {
     return files.map((file) => {
-      const workspace = workspaceOfPlace(file.placePath, workspaces);
       const { file: fields } = file;
+      const thumbSha = fields.state === "discarded" ? null : fields.thumbSha256 ?? fields.posterSha256;
       return {
         id: file.recordId,
         path: fields.originPath ?? "",
@@ -2311,7 +2292,7 @@ function createPalaceLibrary(options) {
         ...fields.width === null ? {} : { width: fields.width },
         ...fields.height === null ? {} : { height: fields.height },
         ...fields.durationMs === null ? {} : { durationMs: fields.durationMs },
-        ...workspace === void 0 ? {} : { workspace },
+        ...file.workspacePath === null ? {} : { workspace: file.workspacePath },
         ...file.madeIn === null ? {} : { sessionId: file.madeIn },
         source: fields.source,
         starred: fields.starred,
@@ -2320,7 +2301,8 @@ function createPalaceLibrary(options) {
         presentedAt: file.updatedAt,
         ...fields.openedAt === null ? {} : { openedAt: fields.openedAt },
         ...fields.discardedAt === null ? {} : { discardedAt: fields.discardedAt },
-        hasThumb: (fields.thumbSha256 ?? fields.posterSha256) !== null,
+        hasThumb: thumbSha !== null,
+        ...thumbSha === null ? {} : { thumbKey: thumbSha.slice(0, THUMB_KEY_CHARS) },
         shares: file.shares.map(summaryOf)
       };
     });
@@ -2330,7 +2312,7 @@ function createPalaceLibrary(options) {
   }
   async function get(ref, id) {
     const found = await fileItem(ref, id);
-    return found === void 0 ? void 0 : (await itemsOf(ref, [found]))[0];
+    return found === void 0 ? void 0 : itemsOf([found])[0];
   }
   async function requireItem(ref, id) {
     const item = await get(ref, id);
@@ -2369,7 +2351,7 @@ function createPalaceLibrary(options) {
       ...request.cursor === void 0 ? {} : { cursor: request.cursor },
       ...request.limit === void 0 ? {} : { limit: request.limit }
     });
-    return { items: await itemsOf(ref, page.items), ...page.cursor === null ? {} : { next: page.cursor }, total: page.total };
+    return { items: itemsOf(page.items), ...page.cursor === null ? {} : { next: page.cursor }, total: page.total };
   }
   async function facets(ref, scope) {
     const counted = await link.query(ref, {
@@ -2388,7 +2370,7 @@ function createPalaceLibrary(options) {
   }
   async function getByPath(ref, realPath) {
     const found = await link.query(ref, { q: "fileByPath", path: realPath });
-    return found === null ? void 0 : (await itemsOf(ref, [found]))[0];
+    return found === null ? void 0 : itemsOf([found])[0];
   }
   function patchWrites(current, patch) {
     const writes = [];
@@ -2504,13 +2486,14 @@ function createPalaceLibrary(options) {
     if (id === void 0) throw new LibraryError(`"${requested}" could not be recorded`);
     const current = await fileItem(ref, id);
     if (current === void 0) throw new LibraryError(`"${requested}" could not be recorded`);
+    if (current.file.state === "discarded") return await requireItem(ref, id);
     const later = patchWrites(current, {
       ...title === void 0 || title === current.title ? {} : { title },
       ...note === void 0 || note === current.file.note ? {} : { note },
       ...tags === void 0 ? {} : { tags: [.../* @__PURE__ */ new Set([...current.tags, ...tags])] }
     });
     if (later.length > 0) await write(ref, later);
-    if (input.thumb !== void 0 && current.file.state !== "discarded") await setThumb(ref, id, input.thumb.bytes, input.thumb.mime);
+    if (input.thumb !== void 0) await setThumb(ref, id, input.thumb.bytes, input.thumb.mime);
     return await requireItem(ref, id);
   }
   async function verifiedFile(item) {
@@ -2569,7 +2552,8 @@ function createPalaceLibrary(options) {
           let next = known;
           try {
             const info = await stat2(file.file.originPath);
-            next = info.isFile() ? { id: file.recordId, state: "live", size: info.size, mtimeMs: info.mtimeMs } : { ...known, state: "missing" };
+            const kept = file.file.storage === "kept";
+            next = info.isFile() ? { id: file.recordId, state: "live", size: kept ? known.size : info.size, mtimeMs: info.mtimeMs } : { ...known, state: "missing" };
           } catch (error) {
             if (hasCode(error, "ENOENT", "ENOTDIR")) next = { ...known, state: "missing" };
           }
@@ -2661,13 +2645,19 @@ function createPalaceLibrary(options) {
       const remoteId = row.remoteId ?? row.id;
       const known = await link.query(ref, { q: "comments", shareId: row.shareId });
       if (known.some((comment) => comment.remoteId === remoteId)) return false;
+      const mark = commentMark(row.anchor);
       const receipt = await write(ref, [
         {
           w: "annotation.add",
           input: {
             recordId: share.recordId,
             body: row.body,
-            anchor: commentMark(row.anchor).typed,
+            anchor: mark.typed,
+            at: {
+              ...mark.projection.tStartMs === null ? {} : { tStartMs: mark.projection.tStartMs },
+              ...mark.projection.tEndMs === null ? {} : { tEndMs: mark.projection.tEndMs },
+              ...mark.projection.pageNo === null ? {} : { pageNo: mark.projection.pageNo }
+            },
             authorName: row.author,
             shareId: row.shareId,
             remoteId,

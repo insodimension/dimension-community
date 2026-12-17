@@ -70,6 +70,7 @@ const MAX_NOTE_CHARS = 4000;
 const READ_FLAGS = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0);
 const LIBRARY_CAUSE = "library";
 const THUMB_EXTENSIONS: Record<ThumbMime, string> = { "image/webp": "webp", "image/png": "png", "image/jpeg": "jpg" };
+const THUMB_KEY_CHARS = 16;
 
 type Checked = Pick<LibraryItem, "id" | "state" | "size" | "mtimeMs">;
 
@@ -112,22 +113,16 @@ export function keptBlobFile(palaceBlobsDir: string, sha256: string): string {
 	return join(palaceBlobsDir, "sha256", sha256.slice(0, 2), sha256.slice(2, 4), sha256);
 }
 
-function anchorOf(typed: TypedAnchor | null): CommentAnchor | undefined {
-	if (typed === null) return undefined;
-	switch (typed.kind) {
-		case "text":
-			return { text: { quote: typed.anchor.quote, prefix: typed.anchor.prefix, suffix: typed.anchor.suffix } };
-		case "spatial":
-			return {
-				shape: typed.anchor.shape as CommentAnchor["shape"],
-				...(typed.anchor.page === undefined ? {} : { page: typed.anchor.page }),
-				...(typed.anchor.atMs === undefined ? {} : { startMs: typed.anchor.atMs }),
-			};
-		case "temporal":
-			return { startMs: typed.anchor.startMs, ...(typed.anchor.endMs === undefined ? {} : { endMs: typed.anchor.endMs }) };
-		default:
-			return undefined;
-	}
+function anchorOf(view: CommentView): CommentAnchor | undefined {
+	const typed = view.anchor;
+	const at: CommentAnchor = {
+		...(view.pageNo === null ? {} : { page: view.pageNo }),
+		...(view.tStartMs === null ? {} : { startMs: view.tStartMs }),
+		...(view.tEndMs === null ? {} : { endMs: view.tEndMs }),
+	};
+	if (typed?.kind === "text") return { text: { quote: typed.anchor.quote, prefix: typed.anchor.prefix, suffix: typed.anchor.suffix }, ...at };
+	if (typed?.kind === "spatial") return { shape: typed.anchor.shape as CommentAnchor["shape"], ...at };
+	return Object.keys(at).length === 0 ? undefined : at;
 }
 
 function summaryOf(view: ShareSummaryView): ShareSummary {
@@ -168,7 +163,7 @@ function rowOf(view: ShareView): ShareRow {
 }
 
 function commentOf(view: CommentView, shareUrls: ReadonlyMap<string, string>): CommentRow & { readonly shareUrl: string } {
-	const anchor = anchorOf(view.anchor);
+	const anchor = anchorOf(view);
 	return {
 		id: view.annotationId,
 		shareId: view.shareId ?? "",
@@ -183,35 +178,19 @@ function commentOf(view: CommentView, shareUrls: ReadonlyMap<string, string>): C
 	};
 }
 
-function workspaceOfPlace(placePath: string, workspaces: readonly string[]): string | undefined {
-	return workspaces.find(workspace => placePath.startsWith(workspace));
-}
-
 export function createPalaceLibrary(options: PalaceLibraryOptions): Library {
 	const { home, link } = options;
 	const platform = options.platform ?? process.platform;
 	const revokeRemote = options.revokeRemote ?? defaultRevokeRemote;
 	const trashFile = options.trash ?? ((path: string) => moveToTrash(path, platform));
 	const sessionWorkspaces = new Map<string, string | null>();
-	let knownWorkspaces: { readonly revision: string; readonly paths: readonly string[] } | undefined;
 
 	const write = (ref: PalaceRef, batch: readonly PalaceWrite[]): Promise<WriteReceipt> => link.write(ref, batch, LIBRARY_CAUSE);
 
-	async function workspacePaths(ref: PalaceRef): Promise<readonly string[]> {
-		const revision = await link.query(ref, { q: "revision" });
-		if (knownWorkspaces?.revision !== revision) {
-			const facets = await link.query(ref, { q: "fileFacets" });
-			knownWorkspaces = { revision, paths: facets.workspaces.map(workspace => workspace.value) };
-		}
-		return knownWorkspaces.paths;
-	}
-
-	async function itemsOf(ref: PalaceRef, files: readonly FileItem[]): Promise<LibraryItem[]> {
-		if (files.length === 0) return [];
-		const workspaces = await workspacePaths(ref);
+	function itemsOf(files: readonly FileItem[]): LibraryItem[] {
 		return files.map(file => {
-			const workspace = workspaceOfPlace(file.placePath, workspaces);
 			const { file: fields } = file;
+			const thumbSha = fields.state === "discarded" ? null : (fields.thumbSha256 ?? fields.posterSha256);
 			return {
 				id: file.recordId,
 				path: fields.originPath ?? "",
@@ -226,7 +205,7 @@ export function createPalaceLibrary(options: PalaceLibraryOptions): Library {
 				...(fields.width === null ? {} : { width: fields.width }),
 				...(fields.height === null ? {} : { height: fields.height }),
 				...(fields.durationMs === null ? {} : { durationMs: fields.durationMs }),
-				...(workspace === undefined ? {} : { workspace }),
+				...(file.workspacePath === null ? {} : { workspace: file.workspacePath }),
 				...(file.madeIn === null ? {} : { sessionId: file.madeIn }),
 				source: fields.source,
 				starred: fields.starred,
@@ -235,7 +214,8 @@ export function createPalaceLibrary(options: PalaceLibraryOptions): Library {
 				presentedAt: file.updatedAt,
 				...(fields.openedAt === null ? {} : { openedAt: fields.openedAt }),
 				...(fields.discardedAt === null ? {} : { discardedAt: fields.discardedAt }),
-				hasThumb: (fields.thumbSha256 ?? fields.posterSha256) !== null,
+				hasThumb: thumbSha !== null,
+				...(thumbSha === null ? {} : { thumbKey: thumbSha.slice(0, THUMB_KEY_CHARS) }),
 				shares: file.shares.map(summaryOf),
 			};
 		});
@@ -247,7 +227,7 @@ export function createPalaceLibrary(options: PalaceLibraryOptions): Library {
 
 	async function get(ref: PalaceRef, id: ArtifactId): Promise<LibraryItem | undefined> {
 		const found = await fileItem(ref, id);
-		return found === undefined ? undefined : (await itemsOf(ref, [found]))[0];
+		return found === undefined ? undefined : itemsOf([found])[0];
 	}
 
 	async function requireItem(ref: PalaceRef, id: ArtifactId): Promise<LibraryItem> {
@@ -291,7 +271,7 @@ export function createPalaceLibrary(options: PalaceLibraryOptions): Library {
 			...(request.cursor === undefined ? {} : { cursor: request.cursor }),
 			...(request.limit === undefined ? {} : { limit: request.limit }),
 		});
-		return { items: await itemsOf(ref, page.items), ...(page.cursor === null ? {} : { next: page.cursor }), total: page.total };
+		return { items: itemsOf(page.items), ...(page.cursor === null ? {} : { next: page.cursor }), total: page.total };
 	}
 
 	async function facets(ref: PalaceRef, scope: { readonly workspace?: string; readonly state?: "live" | "discarded" }): Promise<LibraryFacets> {
@@ -312,7 +292,7 @@ export function createPalaceLibrary(options: PalaceLibraryOptions): Library {
 
 	async function getByPath(ref: PalaceRef, realPath: string): Promise<LibraryItem | undefined> {
 		const found = await link.query(ref, { q: "fileByPath", path: realPath });
-		return found === null ? undefined : (await itemsOf(ref, [found]))[0];
+		return found === null ? undefined : itemsOf([found])[0];
 	}
 
 	function patchWrites(current: FileItem, patch: ArtifactPatch): PalaceWrite[] {
@@ -434,13 +414,14 @@ export function createPalaceLibrary(options: PalaceLibraryOptions): Library {
 		if (id === undefined) throw new LibraryError(`"${requested}" could not be recorded`);
 		const current = await fileItem(ref, id);
 		if (current === undefined) throw new LibraryError(`"${requested}" could not be recorded`);
+		if (current.file.state === "discarded") return await requireItem(ref, id);
 		const later = patchWrites(current, {
 			...(title === undefined || title === current.title ? {} : { title }),
 			...(note === undefined || note === current.file.note ? {} : { note }),
 			...(tags === undefined ? {} : { tags: [...new Set([...current.tags, ...tags])] }),
 		});
 		if (later.length > 0) await write(ref, later);
-		if (input.thumb !== undefined && current.file.state !== "discarded") await setThumb(ref, id, input.thumb.bytes, input.thumb.mime);
+		if (input.thumb !== undefined) await setThumb(ref, id, input.thumb.bytes, input.thumb.mime);
 		return await requireItem(ref, id);
 	}
 
@@ -503,7 +484,8 @@ export function createPalaceLibrary(options: PalaceLibraryOptions): Library {
 					let next = known;
 					try {
 						const info = await stat(file.file.originPath);
-						next = info.isFile() ? { id: file.recordId, state: "live", size: info.size, mtimeMs: info.mtimeMs } : { ...known, state: "missing" };
+						const kept = file.file.storage === "kept";
+						next = info.isFile() ? { id: file.recordId, state: "live", size: kept ? known.size : info.size, mtimeMs: info.mtimeMs } : { ...known, state: "missing" };
 					} catch (error) {
 						if (hasCode(error, "ENOENT", "ENOTDIR")) next = { ...known, state: "missing" };
 					}
@@ -601,13 +583,19 @@ export function createPalaceLibrary(options: PalaceLibraryOptions): Library {
 			const remoteId = row.remoteId ?? row.id;
 			const known = await link.query(ref, { q: "comments", shareId: row.shareId });
 			if (known.some(comment => comment.remoteId === remoteId)) return false;
+			const mark = commentMark(row.anchor);
 			const receipt = await write(ref, [
 				{
 					w: "annotation.add",
 					input: {
 						recordId: share.recordId,
 						body: row.body,
-						anchor: commentMark(row.anchor).typed,
+						anchor: mark.typed,
+						at: {
+							...(mark.projection.tStartMs === null ? {} : { tStartMs: mark.projection.tStartMs }),
+							...(mark.projection.tEndMs === null ? {} : { tEndMs: mark.projection.tEndMs }),
+							...(mark.projection.pageNo === null ? {} : { pageNo: mark.projection.pageNo }),
+						},
 						authorName: row.author,
 						shareId: row.shareId,
 						remoteId,

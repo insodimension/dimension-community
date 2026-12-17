@@ -1959,8 +1959,9 @@
 				"tools"
 			],
 			"requires": {
-				"dimension": ">=0.12.26"
-			}
+				"dimension": ">=0.12.37"
+			},
+			"channel": "canary"
 		},
 		{
 			"name": "taste",

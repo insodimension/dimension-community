@@ -75,13 +75,14 @@ export async function palaceFixture(
 			if ("principal" in ref) {
 				const outside = batch.find(write => !isPackPrincipalWrite(write.w));
 				if (outside !== undefined) throw new Error(`${ref.principal} may not write ${outside.w}`);
+				if (batch.some(write => write.w === "library.cutover")) return (await palace.cutOverLibrary({})).receipt;
 				return palace.write(batch, { actor: packPrincipal(FIXTURE_PACK), ...(cause === undefined ? {} : { cause }) });
 			}
 			if (!stamped.has(ref.sessionId)) {
 				await palace.write([{ w: "place.stamp", target: { session: ref.sessionId } }], { actor: "engine" });
 				stamped.add(ref.sessionId);
 			}
-			return palace.write(batch, { actor: `agent:${ref.sessionId}`, ...(cause === undefined ? {} : { cause }) });
+			return palace.write(batch, { actor: `agent:${ref.sessionId}`, via: FIXTURE_PACK, ...(cause === undefined ? {} : { cause }) });
 		},
 	};
 	const library = createPalaceLibrary({ home, link, ...options });

@@ -13,7 +13,7 @@ import { MAX_CHUNK_BYTES, mediaTokenSchema, VIEWER_VIEW_URI } from "./contract";
 import { createFence, type Fence } from "./fence";
 import { registerLibraryTools } from "./library-tools";
 import { type MediaServer, startMediaServer } from "./media-server";
-import { refFromMeta, viewerPackRef, viewerPalaceLink } from "./palace-link";
+import { declareLibraryCutover, refFromMeta, viewerPackRef, viewerPalaceLink } from "./palace-link";
 import { registerShareTools, type ShareRuntime, startShareRuntime } from "./share";
 import { APP_ONLY, describeError, failure, openViewedFile } from "./tool-support";
 
@@ -44,8 +44,14 @@ export async function createViewerServer(options: ViewerServerOptions = {}): Pro
 	const userHome = options.home ?? homedir();
 	const home = engineHome(env, userHome);
 	const server = new McpServer({ name: "dimension-community-viewer", version: "0.1.0" });
-	const library = createPalaceLibrary({ home, link: options.link ?? viewerPalaceLink(server) });
+	const link = options.link ?? viewerPalaceLink(server);
+	const library = createPalaceLibrary({ home, link });
 	const background = options.packRef ?? viewerPackRef(server);
+	server.server.oninitialized = () => {
+		declareLibraryCutover(link, background).catch(error => {
+			if (!closed) console.error(`viewer: the host was not told the Library runs on the Palace: ${describeError(error)}`);
+		});
+	};
 	const fence =
 		options.fence ??
 		createFence({

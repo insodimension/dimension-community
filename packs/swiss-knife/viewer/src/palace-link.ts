@@ -65,3 +65,7 @@ export function viewerPackRef(server: McpServer): () => Promise<PackRef> {
 		return issued;
 	};
 }
+
+export async function declareLibraryCutover(link: PalaceLink, packRef: () => Promise<PackRef>): Promise<void> {
+	await link.write(await packRef(), [{ w: "library.cutover" }], "swiss-knife runs on the Palace and no longer writes library.db");
+}
