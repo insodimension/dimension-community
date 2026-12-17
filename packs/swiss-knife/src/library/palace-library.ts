@@ -405,6 +405,7 @@ export function createPalaceLibrary(options: PalaceLibraryOptions): Library {
 				w: "file.put",
 				input: {
 					place: { session: ref.sessionId },
+					madeIn: ref.sessionId,
 					kind: facts.kind,
 					fileKind: facts.kind,
 					name: basename(real),
