@@ -1,5 +1,5 @@
 export { LibraryError } from "./errors";
-export { createLibrary, type LibraryOptions } from "./library";
+export { createPalaceLibrary, type PalaceLibraryOptions, type PalaceLink } from "./palace-library";
 export { engineHome } from "./paths";
 export { defaultTrash } from "./trash";
 export type * from "./types";

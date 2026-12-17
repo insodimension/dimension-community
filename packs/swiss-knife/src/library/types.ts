@@ -15,6 +15,13 @@ export interface SessionRef {
 	readonly token?: string;
 }
 
+export interface PackRef {
+	readonly principal: `pack:${string}`;
+	readonly token: string;
+}
+
+export type PalaceRef = SessionRef | PackRef;
+
 export interface ShareRow {
 	readonly id: string;
 	readonly artifactId: ArtifactId;
@@ -152,43 +159,43 @@ export interface DiscardOutcome {
 export type SharePatch = Partial<Pick<ShareRow, "version" | "versionAt" | "audience" | "expiresAt" | "revokedAt" | "allowComments" | "commentsSeenAt">>;
 
 export interface LibraryShares {
-	insert(ref: SessionRef, row: ShareRow): Promise<void>;
-	update(ref: SessionRef, id: string, patch: SharePatch): Promise<void>;
-	get(ref: SessionRef, id: string): Promise<ShareRow | undefined>;
-	summary(ref: SessionRef, id: string): Promise<ShareSummary | undefined>;
-	forArtifact(ref: SessionRef, artifactId: ArtifactId): Promise<readonly ShareRow[]>;
-	live(ref: SessionRef): Promise<readonly ShareRow[]>;
+	insert(ref: PalaceRef, row: ShareRow): Promise<void>;
+	update(ref: PalaceRef, id: string, patch: SharePatch): Promise<void>;
+	get(ref: PalaceRef, id: string): Promise<ShareRow | undefined>;
+	summary(ref: PalaceRef, id: string): Promise<ShareSummary | undefined>;
+	forArtifact(ref: PalaceRef, artifactId: ArtifactId): Promise<readonly ShareRow[]>;
+	live(ref: PalaceRef): Promise<readonly ShareRow[]>;
 }
 
 export type CommentWithUrl = CommentRow & { readonly shareUrl: string };
 
 export interface LibraryComments {
-	upsert(ref: SessionRef, row: CommentRow): Promise<boolean>;
-	forArtifact(ref: SessionRef, artifactId: ArtifactId, options?: { readonly unread?: boolean }): Promise<readonly CommentWithUrl[]>;
-	get(ref: SessionRef, id: string): Promise<CommentWithUrl | undefined>;
-	byRemoteId(ref: SessionRef, shareId: string, remoteId: string): Promise<CommentWithUrl | undefined>;
-	latestRemoteId(ref: SessionRef, shareId: string): Promise<string | undefined>;
-	markRead(ref: SessionRef, ids: readonly string[]): Promise<void>;
+	upsert(ref: PalaceRef, row: CommentRow): Promise<boolean>;
+	forArtifact(ref: PalaceRef, artifactId: ArtifactId, options?: { readonly unread?: boolean }): Promise<readonly CommentWithUrl[]>;
+	get(ref: PalaceRef, id: string): Promise<CommentWithUrl | undefined>;
+	byRemoteId(ref: PalaceRef, shareId: string, remoteId: string): Promise<CommentWithUrl | undefined>;
+	latestRemoteId(ref: PalaceRef, shareId: string): Promise<string | undefined>;
+	markRead(ref: PalaceRef, ids: readonly string[]): Promise<void>;
 }
 
 export interface Library {
 	readonly home: string;
 	workspaceOf(ref: SessionRef): Promise<string | undefined>;
 	query(ref: SessionRef, query: LibraryQuery): Promise<LibraryPage>;
-	revision(ref: SessionRef): Promise<string>;
-	witnessed<T>(ref: SessionRef, write: () => Promise<T>): Promise<{ readonly value: T; readonly span: RevisionSpan }>;
-	facets(ref: SessionRef, scope: { readonly workspace?: string; readonly state?: "live" | "discarded" }): Promise<LibraryFacets>;
-	get(ref: SessionRef, id: ArtifactId): Promise<LibraryItem | undefined>;
-	getByPath(ref: SessionRef, realPath: string): Promise<LibraryItem | undefined>;
+	revision(ref: PalaceRef): Promise<string>;
+	witnessed<T>(ref: PalaceRef, write: () => Promise<T>): Promise<{ readonly value: T; readonly span: RevisionSpan }>;
+	facets(ref: PalaceRef, scope: { readonly workspace?: string; readonly state?: "live" | "discarded" }): Promise<LibraryFacets>;
+	get(ref: PalaceRef, id: ArtifactId): Promise<LibraryItem | undefined>;
+	getByPath(ref: PalaceRef, realPath: string): Promise<LibraryItem | undefined>;
 	stamp(ref: SessionRef, input: StampInput): Promise<LibraryItem>;
 	update(ref: SessionRef, id: ArtifactId, patch: ArtifactPatch): Promise<LibraryItem>;
 	discard(ref: SessionRef, id: ArtifactId, options: { readonly trash: boolean }): Promise<DiscardOutcome>;
 	restore(ref: SessionRef, id: ArtifactId): Promise<LibraryItem>;
-	check(ref: SessionRef, ids: readonly ArtifactId[]): Promise<readonly Pick<LibraryItem, "id" | "state" | "size" | "mtimeMs">[]>;
+	check(ref: PalaceRef, ids: readonly ArtifactId[]): Promise<readonly Pick<LibraryItem, "id" | "state" | "size" | "mtimeMs">[]>;
 	markOpened(ref: SessionRef, id: ArtifactId): Promise<void>;
 	setThumb(ref: SessionRef, id: ArtifactId, bytes: Uint8Array, mime: ThumbMime): Promise<RevisionSpan>;
-	thumbPath(ref: SessionRef, id: ArtifactId): Promise<string | undefined>;
-	isLent(ref: SessionRef, realPath: string): Promise<boolean>;
+	thumbPath(ref: PalaceRef, id: ArtifactId): Promise<string | undefined>;
+	isLent(ref: PalaceRef, realPath: string): Promise<boolean>;
 	readonly shares: LibraryShares;
 	readonly comments: LibraryComments;
 }

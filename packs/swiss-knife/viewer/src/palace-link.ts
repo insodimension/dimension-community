@@ -1,5 +1,6 @@
 import {
 	ARTIFACTORY_HOST_CONTEXT_META_KEY,
+	ARTIFACTORY_PALACE_PRINCIPAL_METHOD,
 	ARTIFACTORY_PALACE_QUERY_METHOD,
 	ARTIFACTORY_PALACE_WRITE_METHOD,
 } from "@dimension/sdk/artifactory";
@@ -8,10 +9,11 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { LibraryError } from "../../src/library/errors";
 import type { PalaceLink } from "../../src/library/palace-library";
-import type { SessionRef } from "../../src/library/types";
+import type { PackRef, SessionRef } from "../../src/library/types";
 
 const ANSWER = z.object({ ok: z.literal(true), value: z.unknown() });
 const HOST_CONTEXT_REF = z.object({ sessionId: z.string().min(1), token: z.string().min(1) });
+const PACK_REF = z.object({ principal: z.custom<`pack:${string}`>(value => typeof value === "string" && value.startsWith("pack:")), token: z.string().min(1) });
 
 export function refFromMeta(meta: unknown): SessionRef | undefined {
 	if (typeof meta !== "object" || meta === null) return undefined;
@@ -41,5 +43,13 @@ export function viewerPalaceLink(server: McpServer): PalaceLink {
 			);
 			return answer.value as WriteReceipt;
 		},
+	};
+}
+
+export function viewerPackRef(server: McpServer): () => Promise<PackRef> {
+	let issued: PackRef | undefined;
+	return async () => {
+		issued ??= await server.server.request({ method: ARTIFACTORY_PALACE_PRINCIPAL_METHOD, params: {} }, PACK_REF);
+		return issued;
 	};
 }

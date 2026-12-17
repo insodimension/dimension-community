@@ -22,7 +22,6 @@ import { errorMessage, hasCode, LibraryError } from "./errors";
 import { pathKey } from "./paths";
 import { revokeRemote as defaultRevokeRemote } from "./remote";
 import type { RevisionSpan } from "./revision";
-import { shareUrl } from "./rows";
 import { MAX_TAG_CHARS, MAX_TAGS } from "./tags";
 import { moveToTrash } from "./trash";
 import type {
@@ -37,6 +36,7 @@ import type {
 	LibraryPage,
 	LibraryQuery,
 	LibraryShares,
+	PalaceRef,
 	RevokeRemote,
 	SessionRef,
 	ShareRow,
@@ -47,8 +47,8 @@ import type {
 } from "./types";
 
 export interface PalaceLink {
-	query<Q extends PalaceQuery>(ref: SessionRef, q: Q): Promise<QueryResultOf<Q>>;
-	write(ref: SessionRef, batch: readonly PalaceWrite[], cause?: string): Promise<WriteReceipt>;
+	query<Q extends PalaceQuery>(ref: PalaceRef, q: Q): Promise<QueryResultOf<Q>>;
+	write(ref: PalaceRef, batch: readonly PalaceWrite[], cause?: string): Promise<WriteReceipt>;
 }
 
 export interface PalaceLibraryOptions {
@@ -94,10 +94,15 @@ function cleanTags(tags: readonly string[] | undefined): string[] | undefined {
 	return clean;
 }
 
-function matchesMime(bytes: Uint8Array, mime: ThumbMime): boolean {
-	if (mime === "image/png") return bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
-	if (mime === "image/jpeg") return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
-	return Buffer.from(bytes.subarray(0, 4)).toString("latin1") === "RIFF" && Buffer.from(bytes.subarray(8, 12)).toString("latin1") === "WEBP";
+export function thumbMimeOf(bytes: Uint8Array): ThumbMime | undefined {
+	if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "image/png";
+	if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+	if (Buffer.from(bytes.subarray(0, 4)).toString("latin1") === "RIFF" && Buffer.from(bytes.subarray(8, 12)).toString("latin1") === "WEBP") return "image/webp";
+	return undefined;
+}
+
+export function shareUrl(baseUrl: string, remoteId: string): string {
+	return `${baseUrl.replace(/\/+$/, "")}/a/${encodeURIComponent(remoteId)}`;
 }
 
 export function blobFile(home: string, sha256: string): string {
@@ -187,9 +192,9 @@ export function createPalaceLibrary(options: PalaceLibraryOptions): Library {
 	const sessionWorkspaces = new Map<string, string | null>();
 	let knownWorkspaces: { readonly revision: string; readonly paths: readonly string[] } | undefined;
 
-	const write = (ref: SessionRef, batch: readonly PalaceWrite[]): Promise<WriteReceipt> => link.write(ref, batch, LIBRARY_CAUSE);
+	const write = (ref: PalaceRef, batch: readonly PalaceWrite[]): Promise<WriteReceipt> => link.write(ref, batch, LIBRARY_CAUSE);
 
-	async function workspacePaths(ref: SessionRef): Promise<readonly string[]> {
+	async function workspacePaths(ref: PalaceRef): Promise<readonly string[]> {
 		const revision = await link.query(ref, { q: "revision" });
 		if (knownWorkspaces?.revision !== revision) {
 			const facets = await link.query(ref, { q: "fileFacets" });
@@ -198,7 +203,7 @@ export function createPalaceLibrary(options: PalaceLibraryOptions): Library {
 		return knownWorkspaces.paths;
 	}
 
-	async function itemsOf(ref: SessionRef, files: readonly FileItem[]): Promise<LibraryItem[]> {
+	async function itemsOf(ref: PalaceRef, files: readonly FileItem[]): Promise<LibraryItem[]> {
 		if (files.length === 0) return [];
 		const workspaces = await workspacePaths(ref);
 		return files.map(file => {
@@ -233,26 +238,26 @@ export function createPalaceLibrary(options: PalaceLibraryOptions): Library {
 		});
 	}
 
-	async function fileItem(ref: SessionRef, id: ArtifactId): Promise<FileItem | undefined> {
+	async function fileItem(ref: PalaceRef, id: ArtifactId): Promise<FileItem | undefined> {
 		return (await link.query(ref, { q: "fileItems", ids: [id] }))[0];
 	}
 
-	async function get(ref: SessionRef, id: ArtifactId): Promise<LibraryItem | undefined> {
+	async function get(ref: PalaceRef, id: ArtifactId): Promise<LibraryItem | undefined> {
 		const found = await fileItem(ref, id);
 		return found === undefined ? undefined : (await itemsOf(ref, [found]))[0];
 	}
 
-	async function requireItem(ref: SessionRef, id: ArtifactId): Promise<LibraryItem> {
+	async function requireItem(ref: PalaceRef, id: ArtifactId): Promise<LibraryItem> {
 		const item = await get(ref, id);
 		if (item === undefined) throw new LibraryError(`no artifact ${id} in the library`);
 		return item;
 	}
 
-	async function revision(ref: SessionRef): Promise<string> {
+	async function revision(ref: PalaceRef): Promise<string> {
 		return await link.query(ref, { q: "revision" });
 	}
 
-	async function witnessed<T>(ref: SessionRef, run: () => Promise<T>): Promise<{ readonly value: T; readonly span: RevisionSpan }> {
+	async function witnessed<T>(ref: PalaceRef, run: () => Promise<T>): Promise<{ readonly value: T; readonly span: RevisionSpan }> {
 		const before = await revision(ref);
 		const value = await run();
 		return { value, span: { before, after: await revision(ref) } };
@@ -286,7 +291,7 @@ export function createPalaceLibrary(options: PalaceLibraryOptions): Library {
 		return { items: await itemsOf(ref, page.items), ...(page.cursor === null ? {} : { next: page.cursor }), total: page.total };
 	}
 
-	async function facets(ref: SessionRef, scope: { readonly workspace?: string; readonly state?: "live" | "discarded" }): Promise<LibraryFacets> {
+	async function facets(ref: PalaceRef, scope: { readonly workspace?: string; readonly state?: "live" | "discarded" }): Promise<LibraryFacets> {
 		const counted = await link.query(ref, {
 			q: "fileFacets",
 			...(scope.workspace === undefined ? {} : { below: scope.workspace as `/${string}` }),
@@ -302,7 +307,7 @@ export function createPalaceLibrary(options: PalaceLibraryOptions): Library {
 		};
 	}
 
-	async function getByPath(ref: SessionRef, realPath: string): Promise<LibraryItem | undefined> {
+	async function getByPath(ref: PalaceRef, realPath: string): Promise<LibraryItem | undefined> {
 		const found = await link.query(ref, { q: "fileByPath", path: realPath });
 		return found === null ? undefined : (await itemsOf(ref, [found]))[0];
 	}
@@ -347,7 +352,7 @@ export function createPalaceLibrary(options: PalaceLibraryOptions): Library {
 		if (bytes.length === 0 || bytes.length > MAX_THUMB_BYTES) {
 			throw new LibraryError(`a thumbnail is 1 byte to ${MAX_THUMB_BYTES} bytes; this one is ${bytes.length}`);
 		}
-		if (!matchesMime(bytes, mime)) throw new LibraryError(`the thumbnail bytes are not ${mime}`);
+		if (thumbMimeOf(bytes) !== mime) throw new LibraryError(`the thumbnail bytes are not ${mime}`);
 		const sha = createHash("sha256").update(bytes).digest("hex");
 		const directory = join(home, "blobs");
 		const target = join(directory, `${sha}.${THUMB_EXTENSIONS[mime]}`);
@@ -439,7 +444,7 @@ export function createPalaceLibrary(options: PalaceLibraryOptions): Library {
 		return real;
 	}
 
-	async function liveShareRows(ref: SessionRef, id: ArtifactId): Promise<ShareRow[]> {
+	async function liveShareRows(ref: PalaceRef, id: ArtifactId): Promise<ShareRow[]> {
 		return (await link.query(ref, { q: "shares", recordId: id })).filter(view => view.revokedAt === null).map(rowOf);
 	}
 
@@ -474,7 +479,7 @@ export function createPalaceLibrary(options: PalaceLibraryOptions): Library {
 		return { item: await requireItem(ref, id), trashed, ...(trashError === undefined ? {} : { trashError }), revoked, unrevoked };
 	}
 
-	async function check(ref: SessionRef, ids: readonly ArtifactId[]): Promise<readonly Checked[]> {
+	async function check(ref: PalaceRef, ids: readonly ArtifactId[]): Promise<readonly Checked[]> {
 		const wanted = [...new Set(ids)].slice(0, MAX_CHECK_IDS);
 		if (wanted.length === 0) return [];
 		const files = await link.query(ref, { q: "fileItems", ids: wanted });
@@ -518,7 +523,7 @@ export function createPalaceLibrary(options: PalaceLibraryOptions): Library {
 		return await requireItem(ref, id);
 	}
 
-	async function shareUrlsOf(ref: SessionRef, recordId: string): Promise<Map<string, string>> {
+	async function shareUrlsOf(ref: PalaceRef, recordId: string): Promise<Map<string, string>> {
 		const views = await link.query(ref, { q: "shares", recordId });
 		return new Map(views.map(view => [view.shareId, summaryOf(view).url]));
 	}

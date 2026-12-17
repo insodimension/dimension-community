@@ -3,10 +3,6 @@ export interface RevisionSpan {
 	readonly after: string;
 }
 
-export function revisionMarker(own: number, foreign: number): string {
-	return `${own}:${foreign}`;
-}
-
 function foreignOf(marker: string): string {
 	return marker.slice(marker.indexOf(":") + 1);
 }

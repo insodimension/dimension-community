@@ -20,6 +20,7 @@ export interface LibraryToolDeps {
 	readonly library: Library;
 	readonly fence: Fence;
 	readonly media: MediaServer;
+	readonly wakeSharing?: () => void;
 }
 
 interface Answer {
@@ -44,7 +45,7 @@ async function answer(run: () => Promise<Answer> | Answer): Promise<CallToolResu
 	}
 }
 
-export function registerLibraryTools(server: McpServer, { library, fence, media }: LibraryToolDeps): void {
+export function registerLibraryTools(server: McpServer, { library, fence, media, wakeSharing }: LibraryToolDeps): void {
 	registerAppTool(
 		server,
 		"open_library",
@@ -88,6 +89,7 @@ export function registerLibraryTools(server: McpServer, { library, fence, media 
 		},
 		(args, extra) =>
 			answer(async () => {
+				wakeSharing?.();
 				const page = await library.query(callerRef(extra._meta), args);
 				return { text: `${page.items.length} of ${page.total} artifacts.`, data: { ...page } };
 			}),
@@ -266,7 +268,7 @@ export function registerLibraryTools(server: McpServer, { library, fence, media 
 			annotations: READ_ONLY,
 			_meta: APP_ONLY,
 		},
-		() => answer(() => ({ text: "Thumbnail origin.", data: { base: media.thumbBase } })),
+		(_args, extra) => answer(() => ({ text: "Thumbnail origin.", data: { base: media.thumbBase(callerRef(extra._meta)) } })),
 	);
 
 	registerAppTool(

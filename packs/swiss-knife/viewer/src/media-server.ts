@@ -1,13 +1,13 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { type FileHandle, open, readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, extname, isAbsolute, join, parse, relative } from "node:path";
+import { dirname, isAbsolute, join, parse, relative } from "node:path";
 import { createServer } from "node:http";
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
-import { THUMB_CONTENT_TYPES } from "../../src/library/thumbs";
-import type { Library } from "../../src/library/types";
+import { thumbMimeOf } from "../../src/library/palace-library";
+import type { SessionRef } from "../../src/library/types";
 import { readRange } from "./chunk";
 import { MAX_CHUNK_BYTES, MEDIA_TOKEN_PATTERN } from "./contract";
 import { denyReason, type Fence, insideRoot, textRefusal } from "./fence";
@@ -28,14 +28,17 @@ const THUMB_ROUTE = /^\/thumbs\/([a-f0-9]{48})\/([A-Za-z0-9]{8,40})(?:\?.*)?$/;
 const MEDIA_ROUTE = /^\/media\/([a-f0-9]{48})$/;
 const PAGE_ROUTE = /^\/page\/([a-f0-9]{48})\/([^?#]*)(?:\?.*)?$/;
 const UNLENT_HOME_FOLDERS = ["Downloads", "Desktop"] as const;
+const MAX_THUMB_CALLERS = 64;
 
 type Held = { path: string; meta: unknown; responses: Set<ServerResponse>; lastSeen: number };
 type Lease = Held & { kind: "recording"; size: number; mtimeMs: number; mime: string };
 type PageLease = Held & { kind: "page"; folder: string; recordings: ReadonlySet<string> };
 
+export type ThumbPath = (ref: SessionRef, id: string) => Promise<string | undefined>;
+
 export interface MediaServer {
 	readonly origin: string;
-	readonly thumbBase: string;
+	thumbBase(ref: SessionRef): string;
 	acquire(path: string, size: number, mtimeMs: number, meta: unknown, token: string): Promise<{ url: string; token: string; mime: string }>;
 	acquirePage(path: string, meta: unknown, token: string, origin?: string): Promise<{ base?: string; token: string }>;
 	release(token: string): void;
@@ -207,10 +210,11 @@ async function streamPageRecording(req: IncomingMessage, res: ServerResponse, pa
 export async function startMediaServer(
 	fence: Fence,
 	now: () => number = Date.now,
-	thumbs?: Pick<Library, "thumbPath">,
+	thumbPath?: ThumbPath,
 	home: string = homedir(),
 ): Promise<MediaServer> {
-	const thumbCapability = randomBytes(24).toString("hex");
+	const thumbKey = randomBytes(32);
+	const thumbCallers = new Map<string, SessionRef>();
 	const leases = new Map<string, Lease | PageLease>();
 
 	async function serveThumb(req: IncomingMessage, res: ServerResponse, capability: string, id: string): Promise<void> {
@@ -218,13 +222,14 @@ export async function startMediaServer(
 			res.writeHead(405, { Allow: "GET, HEAD" }).end();
 			return;
 		}
-		const path = capability === thumbCapability ? await thumbs?.thumbPath(id) : undefined;
-		const type = path === undefined ? undefined : THUMB_CONTENT_TYPES[extname(path).slice(1)];
-		if (path === undefined || type === undefined) {
+		const caller = thumbCallers.get(capability);
+		const path = caller === undefined ? undefined : await thumbPath?.(caller, id);
+		const bytes = path === undefined ? undefined : await readFile(path);
+		const type = bytes === undefined ? undefined : thumbMimeOf(bytes);
+		if (bytes === undefined || type === undefined) {
 			res.writeHead(404).end();
 			return;
 		}
-		const bytes = await readFile(path);
 		res.writeHead(200, {
 			"Content-Type": type,
 			"Content-Length": bytes.length,
@@ -350,7 +355,16 @@ export async function startMediaServer(
 	}
 	return {
 		origin,
-		thumbBase: `${origin}/thumbs/${thumbCapability}`,
+		thumbBase(ref: SessionRef) {
+			const capability = createHmac("sha256", thumbKey).update(ref.sessionId).update("\0").update(ref.token ?? "").digest("hex").slice(0, 48);
+			thumbCallers.delete(capability);
+			thumbCallers.set(capability, ref);
+			for (const [oldest] of thumbCallers) {
+				if (thumbCallers.size <= MAX_THUMB_CALLERS) break;
+				thumbCallers.delete(oldest);
+			}
+			return `${origin}/thumbs/${capability}`;
+		},
 		async acquire(path: string, size: number, mtimeMs: number, meta: unknown, token: string) {
 			const lease = await hold(token, () => admitRecording(fence, path, size, mtimeMs, meta));
 			if (lease === undefined) throw new Error("Recording opening was cancelled.");

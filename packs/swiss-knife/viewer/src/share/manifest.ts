@@ -1,12 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { ASP_CHUNK_BYTES, ASP_MAX_POSTER_BYTES, type AspManifest, chunkCount } from "@dimension/sdk/artifact-share";
-import type { Library, LibraryItem } from "../../../src/library/types";
+import type { Library, LibraryItem, PalaceRef } from "../../../src/library/types";
 
 const MAX_NAME_CHARS = 255;
 const MAX_TITLE_CHARS = 500;
 
-async function posterOf(library: Library, artifactId: string): Promise<string | undefined> {
-	const path = await library.thumbPath(artifactId);
+async function posterOf(library: Library, ref: PalaceRef, artifactId: string): Promise<string | undefined> {
+	const path = await library.thumbPath(ref, artifactId);
 	if (path === undefined) return undefined;
 	try {
 		const bytes = await readFile(path);
@@ -16,8 +16,8 @@ async function posterOf(library: Library, artifactId: string): Promise<string | 
 	}
 }
 
-export async function buildManifest(library: Library, item: LibraryItem, version: number, size: number): Promise<AspManifest> {
-	const poster = await posterOf(library, item.id);
+export async function buildManifest(library: Library, ref: PalaceRef, item: LibraryItem, version: number, size: number): Promise<AspManifest> {
+	const poster = await posterOf(library, ref, item.id);
 	const title = item.title?.trim().slice(0, MAX_TITLE_CHARS);
 	return {
 		asp: 1,

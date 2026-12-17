@@ -1,7 +1,7 @@
 import { decodeBase64Url, deriveCommentKey, openComment } from "@dimension/sdk/artifact-share";
 import { z } from "zod";
 import { errorMessage } from "../../../src/library/errors";
-import type { Library, ShareRow } from "../../../src/library/types";
+import type { Library, PalaceRef, ShareRow } from "../../../src/library/types";
 import { HostClient, type SealedComment } from "./host-api";
 import { P2P_HOST_ID } from "./hosts";
 import { backoffDelay, type BackoffOptions, sleepFor } from "./retry";
@@ -19,6 +19,7 @@ const readyEventSchema = z.object({ rejected: z.array(z.object({ id: z.string(),
 
 export interface CommentSyncOptions {
 	readonly library: Library;
+	readonly ref: () => Promise<PalaceRef>;
 	readonly fetch?: typeof fetch;
 	readonly backoff?: BackoffOptions;
 	readonly now?: () => number;
@@ -55,7 +56,7 @@ export class CommentSync {
 	async #cursor(row: ShareRow): Promise<string | undefined> {
 		const known = this.#cursors.get(row.id);
 		if (known !== undefined) return known;
-		const latest = await this.#options.library.comments.latestId(row.id);
+		const latest = await this.#options.library.comments.latestRemoteId(await this.#options.ref(), row.id);
 		if (latest !== undefined) this.#cursors.set(row.id, latest);
 		return latest;
 	}
@@ -65,13 +66,13 @@ export class CommentSync {
 		if (cursor === undefined || sealed.id > cursor) this.#cursors.set(row.id, sealed.id);
 		try {
 			const comment = await openComment(await this.#commentKey(row), decodeBase64Url(sealed.sealed));
-			await this.#options.library.comments.upsert({
+			await this.#options.library.comments.upsert(await this.#options.ref(), {
 				id: sealed.id,
+				remoteId: sealed.id,
 				shareId: row.id,
 				author: comment.author,
 				body: comment.body,
 				...(comment.anchor === undefined ? {} : { anchor: comment.anchor }),
-				version: comment.version,
 				createdAt: sealed.at,
 			});
 		} catch {
@@ -81,8 +82,9 @@ export class CommentSync {
 
 	async #markEnded(row: ShareRow, reason: "revoked" | "expired"): Promise<void> {
 		const now = (this.#options.now ?? Date.now)();
-		if (reason === "revoked") await this.#options.library.shares.update(row.id, { revokedAt: now });
-		else if (row.expiresAt === undefined || row.expiresAt > now) await this.#options.library.shares.update(row.id, { expiresAt: now });
+		const ref = await this.#options.ref();
+		if (reason === "revoked") await this.#options.library.shares.update(ref, row.id, { revokedAt: now });
+		else if (row.expiresAt === undefined || row.expiresAt > now) await this.#options.library.shares.update(ref, row.id, { expiresAt: now });
 		this.#options.onShareEnded?.();
 	}
 
