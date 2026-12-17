@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { build } from "esbuild";
+import { nodeBundle } from "../scripts/node-bundle.mjs";
 import { chromePidsByThrowaway, isAlive } from "./chrome-processes";
 import { startPages, type Pages } from "./code-host-fixture";
 import { BROWSER_TEST_TIMEOUT_MS, chromePath, waitUntil } from "./fixture";
@@ -33,11 +34,9 @@ beforeAll(async () => {
   out = mkdtempSync(join(tmpdir(), "dimension-browser-bundle-"));
   // The shipped layout: the bundles and the built View in app/, the presets beside it, the packages above.
   const app = join(out, "app");
-  // Exactly scripts/build.mjs's options: the declared runtime packages stay external (they install beside the pack); the SDK authoring surface (a workspace package whose exports are TypeScript source here) is bundled, so Node never has to run it.
-  const pkg = JSON.parse(readFileSync(join(PACK, "package.json"), "utf8")) as { dependencies: Record<string, string> };
-  const bundle = { bundle: true, platform: "node", format: "esm", target: "node22", external: Object.keys(pkg.dependencies), sourcemap: false, loader: { ".txt": "text", ".md": "text" } } as const;
-  await build({ ...bundle, entryPoints: [join(PACK, "src/stdio.ts")], outfile: join(app, "server.mjs"), logLevel: "silent" });
-  await build({ ...bundle, entryPoints: [join(PACK, "src/code/worker/entry.ts")], outfile: join(app, "code-worker.mjs"), logLevel: "silent" });
+  const bundle = { ...nodeBundle(PACK), logLevel: "silent" } as const;
+  await build({ ...bundle, entryPoints: [join(PACK, "src/stdio.ts")], outfile: join(app, "server.mjs") });
+  await build({ ...bundle, entryPoints: [join(PACK, "src/code/worker/entry.ts")], outfile: join(app, "code-worker.mjs") });
   cpSync(join(PACK, "app/dist"), join(app, "dist"), { recursive: true });
   cpSync(join(PACK, "recipes"), join(out, "recipes"), { recursive: true });
   // The task worker runs from `python/` beside `app/`, as the pack ships it (package.json `files`).

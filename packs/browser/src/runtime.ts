@@ -111,6 +111,7 @@ import { type AdmittedInput, admitInput } from "./input.js";
 import { type Publication, cancel, confirm, isPending, prepare, publishRecord, requirePending, validateMode, validateRecipe, waitSettled } from "./publish.js";
 import { blockedReason, DEFAULT_READ_CHARS, MAX_READ_CHARS, READ_TIMEOUT_MS, readPolicy, TIMEOUT_REASON } from "./read.js";
 import { ActionNotDispatched, fail, MAX_PROFILES, ProfileStore, validateProfile } from "./store.js";
+import { describeMachineHold, type MachineHoldChannel, machineHoldReader, stopHoldRefusal } from "@dimension/sdk/process";
 import { type RunningWorker, releaseSpare, startWorker } from "./task.js";
 import { createGuardedTaskEndpoint } from "./task-authority.js";
 import type { CodeLifetime, CodeSeam, ContinueListener, EndListener, EndWhy } from "./code/host/runtime-port.js";
@@ -245,6 +246,7 @@ export interface BrowserRuntimeOptions {
 	 * found anything or not, and of the page a dropped re-look was meant for. Not reachable from any tool input.
 	 */
 	probes?: { table?: readonly SiteProbe[]; settleMs?: number; relookMs?: number; recordVisit?: (url: string) => boolean; looked?: (url: string) => void };
+	machineHold?: MachineHoldChannel;
 }
 
 /** A wait step after `validateWait`. */
@@ -304,6 +306,7 @@ interface Entry {
 	/** null: a throwaway browser (no saved profile). */
 	profile: string | null;
 	engine: BrowserEngine;
+	ownsProcess: boolean;
 	viewport: Viewport;
 	driver: EngineDriver;
 	seats: Map<string, Seat>;
@@ -479,6 +482,8 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	private readonly viewListeners = new Set<(browserId: string) => void>();
 	private readonly continueListeners = new Set<ContinueListener>();
 	private seam: CodeSeam | undefined;
+	private readonly machineHold: MachineHoldChannel | undefined;
+	private readonly stopWatchingMachineHold: (() => void) | undefined;
 
 	constructor(options: BrowserRuntimeOptions = {}) {
 		this.options = options;
@@ -486,6 +491,10 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		this.profileIdleMs = timerMs("profileIdleMs", options.profileIdleMs, PROFILE_IDLE_MS);
 		this.unheldIdleMs = timerMs("unheldIdleMs", options.unheldIdleMs, UNHELD_IDLE_MS);
 		this.viewGoneMs = timerMs("viewGoneMs", options.viewGoneMs, VIEW_GONE_MS);
+		this.machineHold = options.machineHold ?? machineHoldReader();
+		this.stopWatchingMachineHold = this.machineHold?.subscribe(
+			() => void this.applyMachineHold().catch((error: unknown) => console.error("A browser was not parked for the machine hold:", describe(error))),
+		);
 		this.store = new ProfileStore(options.rootDir);
 		this.annotationFiles = new AnnotationFiles(join(this.store.rootDir, "annotations"));
 		this.credentialKey = new CredentialKey(this.store.rootDir);
@@ -580,6 +589,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			if (await this.leaveForRoom(options.leaving, opener)) continue;
 			await this.makeRoom(opener.session);
 		}
+		if (ownsProcess(engine, attach)) this.assertMachineHoldAdmits("browser");
 		assertEngineAvailable(engine);
 
 		// A throwaway browser has no name to guard; its slot only counts against the bound. `:` is not a slug character.
@@ -670,7 +680,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			if (this.issuedIds.size > MAX_ISSUED_IDS) this.issuedIds.delete(this.issuedIds.values().next().value as string);
 			entry = {
 				browserId,
-				profile, engine, viewport: initial.viewport, driver, seats: new Map(), continued: new Map(), watching: new Map(), wheelSeat: undefined,
+				profile, engine, ownsProcess: ownsProcess(engine, attach), viewport: initial.viewport, driver, seats: new Map(), continued: new Map(), watching: new Map(), wheelSeat: undefined,
 				release, frames: [], queue: Promise.resolve(), inputQueue: Promise.resolve(), closed: false,
 				task: null, worker: null, publish: null, secrets: new Set(), annotations,
 				openers, takenOver: false, starting: null, agentAt: null, look: profile === null || profile === RELAY_PROFILE ? null : resolveProfileMeta(profile, this.store.meta(profile)),
@@ -819,6 +829,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 
 	async dispose(): Promise<void> {
 		this.disposed = true;
+		this.stopWatchingMachineHold?.();
 		this.connectionListeners.clear();
 		this.profileWatcher?.close();
 		this.profileWatcher = undefined;
@@ -932,6 +943,26 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			throw error;
 		});
 		return entry.retiring;
+	}
+
+	async applyMachineHold(): Promise<void> {
+		await Promise.allSettled(this.opening.values());
+		const hold = this.machineHold?.current();
+		if (hold?.level !== "stop" || this.disposed) return;
+		const parking: Promise<void>[] = [];
+		for (const entry of this.byId.values()) {
+			if (entry.closed || !entry.ownsProcess) continue;
+			if (entry.code?.kind?.kind === "spawned") entry.code.kill = true;
+			parking.push(this.retire(entry, `the machine hold parked it: ${describeMachineHold(hold)}; open it again with ${reopenWith(entry)} once the hold ends`));
+		}
+		parking.push(this.closeReader());
+		const failures = (await Promise.allSettled(parking)).flatMap((outcome) => (outcome.status === "rejected" ? [describe(outcome.reason)] : []));
+		if (failures.length > 0) fail("machine_hold_park_incomplete", `some browsers did not close for the machine hold: ${failures.join("; ")}`);
+	}
+
+	private assertMachineHoldAdmits(what: string): void {
+		const refusal = stopHoldRefusal(this.machineHold?.current(), what);
+		if (refusal !== undefined) fail("machine_hold", refusal.message);
 	}
 
 	private remember(browserId: string, reason: string): void {
@@ -1134,6 +1165,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	codeSeam(): CodeSeam {
 		return (this.seam ??= {
 			open: async (options, opener, code, attach) => await this.open(options, opener, code, attach),
+			admitLaunch: (what) => this.assertMachineHoldAdmits(what),
 			resize: async (browserId, session, viewport, scale) => await this.resize(browserId, viewport, scale, session),
 			close: async (browserId, session) => await this.close(browserId, undefined, undefined, session),
 			require: (browserId) => this.require(browserId),
@@ -2523,6 +2555,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			await this.makeRoom(undefined);
 			if (this.disposed) fail("disposed", "runtime has been disposed");
 		}
+		this.assertMachineHoldAdmits("reader browser");
 		this.readerLaunching = true;
 		try {
 			this.pageReader = await launchReader({
@@ -2745,6 +2778,10 @@ function normalizeEngine(engine: BrowserEngine | undefined): BrowserEngine {
 	const selected = engine ?? "chromium";
 	if (BROWSER_ENGINES.includes(selected)) return selected;
 	fail("bad_engine", `Unsupported engine ${JSON.stringify(engine)}`);
+}
+
+function ownsProcess(engine: BrowserEngine, attach: AttachTarget | undefined): boolean {
+	return engine !== "chrome-relay" || attach?.terminate !== undefined;
 }
 
 function normalizeViewport(viewport: Viewport | undefined): Viewport {

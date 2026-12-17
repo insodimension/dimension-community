@@ -35,6 +35,7 @@ export interface EstablishOptions {
   /** Spawned only: replace what scans the running processes, or what starts one. */
   scanner?: ProcessScanner;
   spawner?: Spawner;
+  admitSpawn?: () => void;
   /** Relay only: replace how a relay is started. */
   startRelay?: EnsureRelayOptions["start"];
   /** Cmux only: replace the socket client (tests pass a fake socket). */
@@ -100,6 +101,7 @@ export async function establishKind(kind: EstablishableKind, opts: EstablishOpti
         ...(opts.signal ? { signal: opts.signal } : {}),
         ...(opts.scanner ? { scanner: opts.scanner } : {}),
         ...(opts.spawner ? { spawner: opts.spawner } : {}),
+        ...(opts.admitSpawn ? { admit: opts.admitSpawn } : {}),
         ...(opts.timings ? { waitMs: opts.timings.spawnedMs } : {}),
       });
       return { attach: { kind: "spawned", cdpUrl: app.cdpUrl, label: describeBrowser(kind, { pid: app.pid }), pid: app.pid, ...(app.terminate ? { terminate: app.terminate } : {}) } };
