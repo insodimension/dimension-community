@@ -95,10 +95,13 @@ a `present` card or an Open button, and the Viewer is not a tool the model calls
 - **The library's own cost.** `artifacts` is the second eager tool; its wire entry (name, description, parameters and
   the intent field) is held to 240 tokens by the same test. The Library tab, its thumbnails and its search cost
   nothing until it is opened: they run in the Viewer's server and the View, never in the model's context.
-- **The library is local and bounded.** One SQLite file with FTS5 trigram search, `<home>/artifacts/library.db`
-  (one row per file, never a copy of it). A 50 000-row library answers a search in under 2 ms, a first page in
-  about 1 ms and the filter counts in about 15 ms the first time after a change, then from memory until the next
-  write. A row is created by `present`, by the agent's `artifacts stamp`, or by a person's Add file; `artifacts
+- **The library is the Palace.** Since 0.8.0 the Library is the Personal Palace store the host keeps
+  (`<home>/palace/personal/palace.db`, one record per file, never a copy of it), read and written through the host's
+  `palace` door (the `palace` grant in `plugin.json`), with the Palace's trigram search. The first time 0.8.0 starts,
+  the Viewer writes `library.cutover`: the host imports what an older Library left in `<home>/artifacts/library.db`
+  one last time, in the same writer request, and marks the cutover; until then every host open imports what an older
+  swiss-knife added. 0.8.0 never reads or writes `library.db` again, and the file is left in place. A record is
+  created by `present`, by the agent's `artifacts stamp`, or by a person's Add file; `artifacts
   discard` and the Library's Discard revoke every live link, drop the thumbnail and, when asked, send the file to the
   OS recycle bin (never delete it outright); a discarded row can be restored for 30 days and is purged after.
   `artifacts` is read-class for `search`, `get` and `comments`, write-class for the rest; secrets are refused when a

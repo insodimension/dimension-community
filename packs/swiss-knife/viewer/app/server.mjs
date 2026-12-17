@@ -23615,6 +23615,22 @@ import { homedir as homedir2 } from "node:os";
 import { extname as extname2, join as join6 } from "node:path";
 import { fileURLToPath } from "node:url";
 
+// ../../../../packages/sdk/src/artifactory/artifactory-decl.ts
+var ARTIFACTORY_GRANT_META_KEY = "ai.insodimension/grant";
+var PACK_CONNECTION_REPORT_MAX_BYTES = 64 * 1024;
+
+// ../../../../packages/sdk/src/artifactory/host-context.ts
+var ARTIFACTORY_HOST_CONTEXT_META_KEY = "ai.insodimension/host-context";
+var ARTIFACTORY_HOST_CONTEXT_ENDED_METHOD = "notifications/ai.insodimension/host-context-ended";
+var ARTIFACTORY_PALACE_QUERY_METHOD = "ai.insodimension/palace/query";
+var ARTIFACTORY_PALACE_WRITE_METHOD = "ai.insodimension/palace/write";
+var ARTIFACTORY_PALACE_PRINCIPAL_METHOD = "ai.insodimension/palace/principal";
+
+// ../../../../packages/sdk/src/type-guards.ts
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 // ../../../../node_modules/zod/v3/helpers/util.js
 var util;
 (function(util2) {
@@ -32128,7 +32144,7 @@ function classifyFile(name, head) {
 }
 
 // ../../../../fraym/packages/driver/src/type-guards.ts
-function isRecord(value) {
+function isRecord2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -32319,7 +32335,7 @@ var PALETTE = {
       if (String(node.kind).trim().toLowerCase() === "donut" && series.length > 1)
         issue2(`${path3}.series`, "a donut takes exactly one series");
       series.forEach((entry, index) => {
-        const values = isRecord(entry) && Array.isArray(entry.values) ? entry.values.length : labels;
+        const values = isRecord2(entry) && Array.isArray(entry.values) ? entry.values.length : labels;
         if (values !== labels)
           issue2(`${path3}.series[${index}].values`, `has ${values} values but there are ${labels} labels`);
       });
@@ -32401,23 +32417,6 @@ var TERMINAL_CONTINUATION_REASONS = Object.assign(
 // src/fence.ts
 import { realpath as nativeRealpath, stat as nativeStat } from "node:fs/promises";
 import * as nodePath from "node:path";
-
-// ../../../../packages/sdk/src/artifactory/artifactory-decl.ts
-var ARTIFACTORY_GRANT_META_KEY = "ai.insodimension/grant";
-var PACK_CONNECTION_REPORT_MAX_BYTES = 64 * 1024;
-
-// ../../../../packages/sdk/src/artifactory/host-context.ts
-var ARTIFACTORY_HOST_CONTEXT_META_KEY = "ai.insodimension/host-context";
-var ARTIFACTORY_PALACE_QUERY_METHOD = "ai.insodimension/palace/query";
-var ARTIFACTORY_PALACE_WRITE_METHOD = "ai.insodimension/palace/write";
-var ARTIFACTORY_PALACE_PRINCIPAL_METHOD = "ai.insodimension/palace/principal";
-
-// ../../../../packages/sdk/src/type-guards.ts
-function isRecord2(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-// src/fence.ts
 var pathApi = (platform) => platform === "win32" ? nodePath.win32 : nodePath.posix;
 var foldsCase = (platform) => platform === "win32" || platform === "darwin";
 var comparable = (path3, platform) => foldsCase(platform) ? path3.toLowerCase() : path3;
@@ -34288,6 +34287,9 @@ async function startMediaServer(fence, now = Date.now, thumbPath, home = homedir
       }
       return `${origin}/thumbs/${capability}`;
     },
+    forgetSession(sessionId) {
+      for (const [capability, ref] of thumbCallers) if (ref.sessionId === sessionId) thumbCallers.delete(capability);
+    },
     async acquire(path3, size, mtimeMs, meta3, token) {
       const lease = await hold(token, () => admitRecording(fence, path3, size, mtimeMs, meta3));
       if (lease === void 0) throw new Error("Recording opening was cancelled.");
@@ -34539,7 +34541,7 @@ function optionalField(raw, parse4) {
   return parse4(raw) ?? INVALID3;
 }
 function parseManifest(value) {
-  if (!isRecord2(value) || value.asp !== ASP_VERSION) return void 0;
+  if (!isRecord(value) || value.asp !== ASP_VERSION) return void 0;
   const name = boundedString(value.name, MAX_NAME);
   const mime = boundedString(value.mime, MAX_MIME);
   const kind = isShareKind(value.kind) ? value.kind : void 0;
@@ -34574,12 +34576,12 @@ function parseManifest(value) {
   };
 }
 function parsePoint(value) {
-  if (!isRecord2(value)) return void 0;
+  if (!isRecord(value)) return void 0;
   const unit3 = (n) => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 1;
   return unit3(value.x) && unit3(value.y) ? { x: value.x, y: value.y } : void 0;
 }
 function parseShape(value) {
-  if (!isRecord2(value)) return void 0;
+  if (!isRecord(value)) return void 0;
   if (value.kind === "pin") {
     const at = parsePoint(value.at);
     return at === void 0 ? void 0 : { kind: "pin", at };
@@ -34601,7 +34603,7 @@ function parseShape(value) {
   return void 0;
 }
 function parseQuote(value) {
-  if (!isRecord2(value)) return void 0;
+  if (!isRecord(value)) return void 0;
   const quote = boundedString(value.quote, ASP_MAX_QUOTE);
   const fits = (text2) => typeof text2 === "string" && text2.length <= ASP_MAX_QUOTE_CONTEXT;
   return quote !== void 0 && fits(value.prefix) && fits(value.suffix) ? { quote, prefix: value.prefix, suffix: value.suffix } : void 0;
@@ -34631,7 +34633,7 @@ function wireAnchor(anchor) {
   return { kind: "region", ...region, ...anchor };
 }
 function parseCommentAnchor(value) {
-  if (!isRecord2(value)) return void 0;
+  if (!isRecord(value)) return void 0;
   const startMs = optionalField(value.startMs, millis2);
   const endMs = optionalField(value.endMs, millis2);
   const page = optionalField(value.page, positiveInt);
@@ -34650,7 +34652,7 @@ function parseCommentAnchor(value) {
   };
 }
 function parseComment(value) {
-  if (!isRecord2(value)) return void 0;
+  if (!isRecord(value)) return void 0;
   const author = boundedString(typeof value.author === "string" ? value.author.trim() : value.author, ASP_MAX_AUTHOR);
   const body = boundedString(typeof value.body === "string" ? value.body.trim() : value.body, ASP_MAX_COMMENT_BODY);
   const version2 = positiveInt(value.version);
@@ -34670,7 +34672,7 @@ function stringList(value, max) {
   return out;
 }
 function parseAudience(value) {
-  if (!isRecord2(value)) return void 0;
+  if (!isRecord(value)) return void 0;
   if (value.kind === "link") return { kind: "link" };
   if (value.kind !== "signin") return void 0;
   const emails = optionalField(value.emails, (list) => stringList(list, 500));
@@ -34683,7 +34685,7 @@ function parseAudience(value) {
   };
 }
 function parsePolicy(value) {
-  if (!isRecord2(value)) return void 0;
+  if (!isRecord(value)) return void 0;
   const maxBytes = positiveInt(value.maxBytes);
   const maxDays = positiveInt(value.maxDays);
   if (typeof value.publicLinks !== "boolean" || typeof value.signinRequired !== "boolean" || maxBytes === void 0 || maxDays === void 0)
@@ -34699,14 +34701,14 @@ function parsePolicy(value) {
   };
 }
 function parseDiscovery(value) {
-  if (!isRecord2(value) || value.asp !== ASP_VERSION) return void 0;
+  if (!isRecord(value) || value.asp !== ASP_VERSION) return void 0;
   const name = boundedString(value.name, 120);
   const mode = value.mode === "host" || value.mode === "relay" ? value.mode : void 0;
   const policy = parsePolicy(value.policy);
-  if (name === void 0 || mode === void 0 || policy === void 0 || !isRecord2(value.auth)) return void 0;
+  if (name === void 0 || mode === void 0 || policy === void 0 || !isRecord(value.auth)) return void 0;
   const oidc = value.auth.oidc;
   if (oidc === void 0) return { asp: 1, name, mode, auth: {}, policy };
-  if (!isRecord2(oidc) || typeof oidc.issuer !== "string") return void 0;
+  if (!isRecord(oidc) || typeof oidc.issuer !== "string") return void 0;
   return { asp: 1, name, mode, auth: { oidc: { issuer: oidc.issuer } }, policy };
 }
 function audienceAllowedBy(audience, policy) {
@@ -37244,6 +37246,10 @@ async function createViewerServer(options2 = {}) {
   try {
     const html = await readFile3(join6(viewDir, "index.html"), "utf8");
     media = await startMediaServer(fence, Date.now, (ref, id2) => library.thumbPath(ref, id2));
+    server2.server.setNotificationHandler(
+      external_exports.object({ method: external_exports.literal(ARTIFACTORY_HOST_CONTEXT_ENDED_METHOD), params: external_exports.object({ sessionId: external_exports.string() }).passthrough() }),
+      async (notification) => media?.forgetSession(notification.params.sessionId)
+    );
     server2.server.onclose = () => {
       void release().catch((error51) => console.error(error51));
     };

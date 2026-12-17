@@ -39,6 +39,7 @@ export type ThumbPath = (ref: SessionRef, id: string) => Promise<string | undefi
 export interface MediaServer {
 	readonly origin: string;
 	thumbBase(ref: SessionRef): string;
+	forgetSession(sessionId: string): void;
 	acquire(path: string, size: number, mtimeMs: number, meta: unknown, token: string): Promise<{ url: string; token: string; mime: string }>;
 	acquirePage(path: string, meta: unknown, token: string, origin?: string): Promise<{ base?: string; token: string }>;
 	release(token: string): void;
@@ -364,6 +365,9 @@ export async function startMediaServer(
 				thumbCallers.delete(oldest);
 			}
 			return `${origin}/thumbs/${capability}`;
+		},
+		forgetSession(sessionId: string) {
+			for (const [capability, ref] of thumbCallers) if (ref.sessionId === sessionId) thumbCallers.delete(capability);
 		},
 		async acquire(path: string, size: number, mtimeMs: number, meta: unknown, token: string) {
 			const lease = await hold(token, () => admitRecording(fence, path, size, mtimeMs, meta));

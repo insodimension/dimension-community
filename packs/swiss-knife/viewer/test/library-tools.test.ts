@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { ARTIFACTORY_HOST_CONTEXT_META_KEY } from "@dimension/sdk/artifactory";
+import { ARTIFACTORY_HOST_CONTEXT_ENDED_METHOD, ARTIFACTORY_HOST_CONTEXT_META_KEY } from "@dimension/sdk/artifactory";
 import { type PalaceFixture, palaceFixture } from "../../test/palace-fixture";
 import { removeTree, TINY_PNG } from "../../test/fixtures";
 import { TAB_META_KEY, VIEWER_VIEW_URI } from "../src/contract";
@@ -189,6 +189,11 @@ describe("thumbnails over the loopback origin", () => {
 		expect((await fetch(`${stranger}/${added.id}`)).status).toBe(404);
 		expect((await fetch(`${thumbBase}/${"A".repeat(20)}`)).status).toBe(404);
 		expect((await fetch(`${thumbBase}/${added.id}`, { method: "POST" })).status).toBe(405);
+
+		const { sessionId, token } = palace.session();
+		await client.notification({ method: ARTIFACTORY_HOST_CONTEXT_ENDED_METHOD, params: { sessionId, token } });
+		await client.listTools();
+		expect((await fetch(`${thumbBase}/${added.id}`)).status).toBe(404);
 
 		await call("library_discard", { id: added.id, trash: false });
 		expect((await fetch(`${thumbBase}/${added.id}`)).status).toBe(404);

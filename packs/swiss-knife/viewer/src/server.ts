@@ -2,6 +2,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ARTIFACTORY_HOST_CONTEXT_ENDED_METHOD } from "@dimension/sdk/artifactory";
 import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -85,6 +86,10 @@ export async function createViewerServer(options: ViewerServerOptions = {}): Pro
 	try {
 		const html = await readFile(join(viewDir, "index.html"), "utf8");
 		media = await startMediaServer(fence, Date.now, (ref, id) => library.thumbPath(ref, id));
+		server.server.setNotificationHandler(
+			z.object({ method: z.literal(ARTIFACTORY_HOST_CONTEXT_ENDED_METHOD), params: z.object({ sessionId: z.string() }).passthrough() }),
+			async notification => media?.forgetSession(notification.params.sessionId),
+		);
 		server.server.onclose = () => {
 			void release().catch(error => console.error(error));
 		};
