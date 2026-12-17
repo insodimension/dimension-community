@@ -80,7 +80,7 @@
 					"label": "Viewer",
 					"icon": "file",
 					"modelSpaces": [],
-					"grants": ["files:read", "dictation", "session:open"],
+					"grants": ["files:read", "dictation", "session:open", "palace"],
 					"opens": [
 						{
 							"tool": "view_file",

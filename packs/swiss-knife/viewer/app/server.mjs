@@ -419,9 +419,9 @@ function stringifyPrimitive(value) {
     return `"${value}"`;
   return `${value}`;
 }
-function optionalKeys(shape2) {
-  return Object.keys(shape2).filter((k2) => {
-    return shape2[k2]._zod.optin === "optional" && shape2[k2]._zod.optout === "optional";
+function optionalKeys(shape3) {
+  return Object.keys(shape3).filter((k2) => {
+    return shape3[k2]._zod.optin === "optional" && shape3[k2]._zod.optout === "optional";
   });
 }
 function pick(schema, mask) {
@@ -474,15 +474,15 @@ function omit(schema, mask) {
   });
   return clone(schema, def);
 }
-function extend(schema, shape2) {
-  if (!isPlainObject(shape2)) {
+function extend(schema, shape3) {
+  if (!isPlainObject(shape3)) {
     throw new Error("Invalid input to extend: expected a plain object");
   }
   const checks = schema._zod.def.checks;
   const hasChecks = checks && checks.length > 0;
   if (hasChecks) {
     const existingShape = schema._zod.def.shape;
-    for (const key in shape2) {
+    for (const key in shape3) {
       if (Object.getOwnPropertyDescriptor(existingShape, key) !== void 0) {
         throw new Error("Cannot overwrite keys on object schemas containing refinements. Use `.safeExtend()` instead.");
       }
@@ -490,20 +490,20 @@ function extend(schema, shape2) {
   }
   const def = mergeDefs(schema._zod.def, {
     get shape() {
-      const _shape = { ...schema._zod.def.shape, ...shape2 };
+      const _shape = { ...schema._zod.def.shape, ...shape3 };
       assignProp(this, "shape", _shape);
       return _shape;
     }
   });
   return clone(schema, def);
 }
-function safeExtend(schema, shape2) {
-  if (!isPlainObject(shape2)) {
+function safeExtend(schema, shape3) {
+  if (!isPlainObject(shape3)) {
     throw new Error("Invalid input to safeExtend: expected a plain object");
   }
   const def = mergeDefs(schema._zod.def, {
     get shape() {
-      const _shape = { ...schema._zod.def.shape, ...shape2 };
+      const _shape = { ...schema._zod.def.shape, ...shape3 };
       assignProp(this, "shape", _shape);
       return _shape;
     }
@@ -537,7 +537,7 @@ function partial(Class2, schema, mask) {
   const def = mergeDefs(schema._zod.def, {
     get shape() {
       const oldShape = schema._zod.def.shape;
-      const shape2 = { ...oldShape };
+      const shape3 = { ...oldShape };
       if (mask) {
         for (const key in mask) {
           if (!(key in oldShape)) {
@@ -545,21 +545,21 @@ function partial(Class2, schema, mask) {
           }
           if (!mask[key])
             continue;
-          shape2[key] = Class2 ? new Class2({
+          shape3[key] = Class2 ? new Class2({
             type: "optional",
             innerType: oldShape[key]
           }) : oldShape[key];
         }
       } else {
         for (const key in oldShape) {
-          shape2[key] = Class2 ? new Class2({
+          shape3[key] = Class2 ? new Class2({
             type: "optional",
             innerType: oldShape[key]
           }) : oldShape[key];
         }
       }
-      assignProp(this, "shape", shape2);
-      return shape2;
+      assignProp(this, "shape", shape3);
+      return shape3;
     },
     checks: []
   });
@@ -569,29 +569,29 @@ function required(Class2, schema, mask) {
   const def = mergeDefs(schema._zod.def, {
     get shape() {
       const oldShape = schema._zod.def.shape;
-      const shape2 = { ...oldShape };
+      const shape3 = { ...oldShape };
       if (mask) {
         for (const key in mask) {
-          if (!(key in shape2)) {
+          if (!(key in shape3)) {
             throw new Error(`Unrecognized key: "${key}"`);
           }
           if (!mask[key])
             continue;
-          shape2[key] = new Class2({
+          shape3[key] = new Class2({
             type: "nonoptional",
             innerType: oldShape[key]
           });
         }
       } else {
         for (const key in oldShape) {
-          shape2[key] = new Class2({
+          shape3[key] = new Class2({
             type: "nonoptional",
             innerType: oldShape[key]
           });
         }
       }
-      assignProp(this, "shape", shape2);
-      return shape2;
+      assignProp(this, "shape", shape3);
+      return shape3;
     }
   });
   return clone(schema, def);
@@ -2878,10 +2878,10 @@ var init_schemas = __esm({
       }
       const _normalized = cached(() => normalizeDef(def));
       defineLazy(inst._zod, "propValues", () => {
-        const shape2 = def.shape;
+        const shape3 = def.shape;
         const propValues = {};
-        for (const key in shape2) {
-          const field = shape2[key]._zod;
+        for (const key in shape3) {
+          const field = shape3[key]._zod;
           if (field.values) {
             propValues[key] ?? (propValues[key] = /* @__PURE__ */ new Set());
             for (const v2 of field.values)
@@ -2907,9 +2907,9 @@ var init_schemas = __esm({
         }
         payload.value = {};
         const proms = [];
-        const shape2 = value.shape;
+        const shape3 = value.shape;
         for (const key of value.keys) {
-          const el = shape2[key];
+          const el = shape3[key];
           const isOptionalIn = el._zod.optin === "optional";
           const isOptionalOut = el._zod.optout === "optional";
           const r2 = el._zod.run({ value: input[key], issues: [] }, ctx);
@@ -2929,7 +2929,7 @@ var init_schemas = __esm({
       $ZodObject.init(inst, def);
       const superParse = inst._zod.parse;
       const _normalized = cached(() => normalizeDef(def));
-      const generateFastpass = (shape2) => {
+      const generateFastpass = (shape3) => {
         const doc = new Doc(["shape", "payload", "ctx"]);
         const normalized = _normalized.value;
         const parseStr = (key) => {
@@ -2946,7 +2946,7 @@ var init_schemas = __esm({
         for (const key of normalized.keys) {
           const id2 = ids[key];
           const k2 = esc(key);
-          const schema = shape2[key];
+          const schema = shape3[key];
           const isOptionalIn = schema?._zod?.optin === "optional";
           const isOptionalOut = schema?._zod?.optout === "optional";
           doc.write(`const ${id2} = ${parseStr(key)};`);
@@ -3020,7 +3020,7 @@ var init_schemas = __esm({
         doc.write(`payload.value = newResult;`);
         doc.write(`return payload;`);
         const fn = doc.compile();
-        return (payload, ctx) => fn(shape2, payload, ctx);
+        return (payload, ctx) => fn(shape3, payload, ctx);
       };
       let fastpass;
       const isObject2 = isObject;
@@ -4286,8 +4286,8 @@ var init_be = __esm({
             const sizing = getSizing(issue2.origin);
             if (sizing) {
               const maxValue = Number(issue2.maximum);
-              const unit2 = getBelarusianPlural(maxValue, sizing.unit.one, sizing.unit.few, sizing.unit.many);
-              return `\u0417\u0430\u043D\u0430\u0434\u0442\u0430 \u0432\u044F\u043B\u0456\u043A\u0456: \u0447\u0430\u043A\u0430\u043B\u0430\u0441\u044F, \u0448\u0442\u043E ${issue2.origin ?? "\u0437\u043D\u0430\u0447\u044D\u043D\u043D\u0435"} \u043F\u0430\u0432\u0456\u043D\u043D\u0430 ${sizing.verb} ${adj}${issue2.maximum.toString()} ${unit2}`;
+              const unit3 = getBelarusianPlural(maxValue, sizing.unit.one, sizing.unit.few, sizing.unit.many);
+              return `\u0417\u0430\u043D\u0430\u0434\u0442\u0430 \u0432\u044F\u043B\u0456\u043A\u0456: \u0447\u0430\u043A\u0430\u043B\u0430\u0441\u044F, \u0448\u0442\u043E ${issue2.origin ?? "\u0437\u043D\u0430\u0447\u044D\u043D\u043D\u0435"} \u043F\u0430\u0432\u0456\u043D\u043D\u0430 ${sizing.verb} ${adj}${issue2.maximum.toString()} ${unit3}`;
             }
             return `\u0417\u0430\u043D\u0430\u0434\u0442\u0430 \u0432\u044F\u043B\u0456\u043A\u0456: \u0447\u0430\u043A\u0430\u043B\u0430\u0441\u044F, \u0448\u0442\u043E ${issue2.origin ?? "\u0437\u043D\u0430\u0447\u044D\u043D\u043D\u0435"} \u043F\u0430\u0432\u0456\u043D\u043D\u0430 \u0431\u044B\u0446\u044C ${adj}${issue2.maximum.toString()}`;
           }
@@ -4296,8 +4296,8 @@ var init_be = __esm({
             const sizing = getSizing(issue2.origin);
             if (sizing) {
               const minValue = Number(issue2.minimum);
-              const unit2 = getBelarusianPlural(minValue, sizing.unit.one, sizing.unit.few, sizing.unit.many);
-              return `\u0417\u0430\u043D\u0430\u0434\u0442\u0430 \u043C\u0430\u043B\u044B: \u0447\u0430\u043A\u0430\u043B\u0430\u0441\u044F, \u0448\u0442\u043E ${issue2.origin} \u043F\u0430\u0432\u0456\u043D\u043D\u0430 ${sizing.verb} ${adj}${issue2.minimum.toString()} ${unit2}`;
+              const unit3 = getBelarusianPlural(minValue, sizing.unit.one, sizing.unit.few, sizing.unit.many);
+              return `\u0417\u0430\u043D\u0430\u0434\u0442\u0430 \u043C\u0430\u043B\u044B: \u0447\u0430\u043A\u0430\u043B\u0430\u0441\u044F, \u0448\u0442\u043E ${issue2.origin} \u043F\u0430\u0432\u0456\u043D\u043D\u0430 ${sizing.verb} ${adj}${issue2.minimum.toString()} ${unit3}`;
             }
             return `\u0417\u0430\u043D\u0430\u0434\u0442\u0430 \u043C\u0430\u043B\u044B: \u0447\u0430\u043A\u0430\u043B\u0430\u0441\u044F, \u0448\u0442\u043E ${issue2.origin} \u043F\u0430\u0432\u0456\u043D\u043D\u0430 \u0431\u044B\u0446\u044C ${adj}${issue2.minimum.toString()}`;
           }
@@ -6457,8 +6457,8 @@ var init_hy = __esm({
             const sizing = getSizing(issue2.origin);
             if (sizing) {
               const maxValue = Number(issue2.maximum);
-              const unit2 = getArmenianPlural(maxValue, sizing.unit.one, sizing.unit.many);
-              return `\u0549\u0561\u0583\u0561\u0566\u0561\u0576\u0581 \u0574\u0565\u056E \u0561\u0580\u056A\u0565\u0584\u2024 \u057D\u057A\u0561\u057D\u057E\u0578\u0582\u0574 \u0567, \u0578\u0580 ${withDefiniteArticle(issue2.origin ?? "\u0561\u0580\u056A\u0565\u0584")} \u056F\u0578\u0582\u0576\u0565\u0576\u0561 ${adj}${issue2.maximum.toString()} ${unit2}`;
+              const unit3 = getArmenianPlural(maxValue, sizing.unit.one, sizing.unit.many);
+              return `\u0549\u0561\u0583\u0561\u0566\u0561\u0576\u0581 \u0574\u0565\u056E \u0561\u0580\u056A\u0565\u0584\u2024 \u057D\u057A\u0561\u057D\u057E\u0578\u0582\u0574 \u0567, \u0578\u0580 ${withDefiniteArticle(issue2.origin ?? "\u0561\u0580\u056A\u0565\u0584")} \u056F\u0578\u0582\u0576\u0565\u0576\u0561 ${adj}${issue2.maximum.toString()} ${unit3}`;
             }
             return `\u0549\u0561\u0583\u0561\u0566\u0561\u0576\u0581 \u0574\u0565\u056E \u0561\u0580\u056A\u0565\u0584\u2024 \u057D\u057A\u0561\u057D\u057E\u0578\u0582\u0574 \u0567, \u0578\u0580 ${withDefiniteArticle(issue2.origin ?? "\u0561\u0580\u056A\u0565\u0584")} \u056C\u056B\u0576\u056B ${adj}${issue2.maximum.toString()}`;
           }
@@ -6467,8 +6467,8 @@ var init_hy = __esm({
             const sizing = getSizing(issue2.origin);
             if (sizing) {
               const minValue = Number(issue2.minimum);
-              const unit2 = getArmenianPlural(minValue, sizing.unit.one, sizing.unit.many);
-              return `\u0549\u0561\u0583\u0561\u0566\u0561\u0576\u0581 \u0583\u0578\u0584\u0580 \u0561\u0580\u056A\u0565\u0584\u2024 \u057D\u057A\u0561\u057D\u057E\u0578\u0582\u0574 \u0567, \u0578\u0580 ${withDefiniteArticle(issue2.origin)} \u056F\u0578\u0582\u0576\u0565\u0576\u0561 ${adj}${issue2.minimum.toString()} ${unit2}`;
+              const unit3 = getArmenianPlural(minValue, sizing.unit.one, sizing.unit.many);
+              return `\u0549\u0561\u0583\u0561\u0566\u0561\u0576\u0581 \u0583\u0578\u0584\u0580 \u0561\u0580\u056A\u0565\u0584\u2024 \u057D\u057A\u0561\u057D\u057E\u0578\u0582\u0574 \u0567, \u0578\u0580 ${withDefiniteArticle(issue2.origin)} \u056F\u0578\u0582\u0576\u0565\u0576\u0561 ${adj}${issue2.minimum.toString()} ${unit3}`;
             }
             return `\u0549\u0561\u0583\u0561\u0566\u0561\u0576\u0581 \u0583\u0578\u0584\u0580 \u0561\u0580\u056A\u0565\u0584\u2024 \u057D\u057A\u0561\u057D\u057E\u0578\u0582\u0574 \u0567, \u0578\u0580 ${withDefiniteArticle(issue2.origin)} \u056C\u056B\u0576\u056B ${adj}${issue2.minimum.toString()}`;
           }
@@ -7278,18 +7278,18 @@ var init_ko = __esm({
             const adj = issue2.inclusive ? "\uC774\uD558" : "\uBBF8\uB9CC";
             const suffix = adj === "\uBBF8\uB9CC" ? "\uC774\uC5B4\uC57C \uD569\uB2C8\uB2E4" : "\uC5EC\uC57C \uD569\uB2C8\uB2E4";
             const sizing = getSizing(issue2.origin);
-            const unit2 = sizing?.unit ?? "\uC694\uC18C";
+            const unit3 = sizing?.unit ?? "\uC694\uC18C";
             if (sizing)
-              return `${issue2.origin ?? "\uAC12"}\uC774 \uB108\uBB34 \uD07D\uB2C8\uB2E4: ${issue2.maximum.toString()}${unit2} ${adj}${suffix}`;
+              return `${issue2.origin ?? "\uAC12"}\uC774 \uB108\uBB34 \uD07D\uB2C8\uB2E4: ${issue2.maximum.toString()}${unit3} ${adj}${suffix}`;
             return `${issue2.origin ?? "\uAC12"}\uC774 \uB108\uBB34 \uD07D\uB2C8\uB2E4: ${issue2.maximum.toString()} ${adj}${suffix}`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? "\uC774\uC0C1" : "\uCD08\uACFC";
             const suffix = adj === "\uC774\uC0C1" ? "\uC774\uC5B4\uC57C \uD569\uB2C8\uB2E4" : "\uC5EC\uC57C \uD569\uB2C8\uB2E4";
             const sizing = getSizing(issue2.origin);
-            const unit2 = sizing?.unit ?? "\uC694\uC18C";
+            const unit3 = sizing?.unit ?? "\uC694\uC18C";
             if (sizing) {
-              return `${issue2.origin ?? "\uAC12"}\uC774 \uB108\uBB34 \uC791\uC2B5\uB2C8\uB2E4: ${issue2.minimum.toString()}${unit2} ${adj}${suffix}`;
+              return `${issue2.origin ?? "\uAC12"}\uC774 \uB108\uBB34 \uC791\uC2B5\uB2C8\uB2E4: ${issue2.minimum.toString()}${unit3} ${adj}${suffix}`;
             }
             return `${issue2.origin ?? "\uAC12"}\uC774 \uB108\uBB34 \uC791\uC2B5\uB2C8\uB2E4: ${issue2.minimum.toString()} ${adj}${suffix}`;
           }
@@ -8708,8 +8708,8 @@ var init_ru = __esm({
             const sizing = getSizing(issue2.origin);
             if (sizing) {
               const maxValue = Number(issue2.maximum);
-              const unit2 = getRussianPlural(maxValue, sizing.unit.one, sizing.unit.few, sizing.unit.many);
-              return `\u0421\u043B\u0438\u0448\u043A\u043E\u043C \u0431\u043E\u043B\u044C\u0448\u043E\u0435 \u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0435: \u043E\u0436\u0438\u0434\u0430\u043B\u043E\u0441\u044C, \u0447\u0442\u043E ${issue2.origin ?? "\u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0435"} \u0431\u0443\u0434\u0435\u0442 \u0438\u043C\u0435\u0442\u044C ${adj}${issue2.maximum.toString()} ${unit2}`;
+              const unit3 = getRussianPlural(maxValue, sizing.unit.one, sizing.unit.few, sizing.unit.many);
+              return `\u0421\u043B\u0438\u0448\u043A\u043E\u043C \u0431\u043E\u043B\u044C\u0448\u043E\u0435 \u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0435: \u043E\u0436\u0438\u0434\u0430\u043B\u043E\u0441\u044C, \u0447\u0442\u043E ${issue2.origin ?? "\u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0435"} \u0431\u0443\u0434\u0435\u0442 \u0438\u043C\u0435\u0442\u044C ${adj}${issue2.maximum.toString()} ${unit3}`;
             }
             return `\u0421\u043B\u0438\u0448\u043A\u043E\u043C \u0431\u043E\u043B\u044C\u0448\u043E\u0435 \u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0435: \u043E\u0436\u0438\u0434\u0430\u043B\u043E\u0441\u044C, \u0447\u0442\u043E ${issue2.origin ?? "\u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0435"} \u0431\u0443\u0434\u0435\u0442 ${adj}${issue2.maximum.toString()}`;
           }
@@ -8718,8 +8718,8 @@ var init_ru = __esm({
             const sizing = getSizing(issue2.origin);
             if (sizing) {
               const minValue = Number(issue2.minimum);
-              const unit2 = getRussianPlural(minValue, sizing.unit.one, sizing.unit.few, sizing.unit.many);
-              return `\u0421\u043B\u0438\u0448\u043A\u043E\u043C \u043C\u0430\u043B\u0435\u043D\u044C\u043A\u043E\u0435 \u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0435: \u043E\u0436\u0438\u0434\u0430\u043B\u043E\u0441\u044C, \u0447\u0442\u043E ${issue2.origin} \u0431\u0443\u0434\u0435\u0442 \u0438\u043C\u0435\u0442\u044C ${adj}${issue2.minimum.toString()} ${unit2}`;
+              const unit3 = getRussianPlural(minValue, sizing.unit.one, sizing.unit.few, sizing.unit.many);
+              return `\u0421\u043B\u0438\u0448\u043A\u043E\u043C \u043C\u0430\u043B\u0435\u043D\u044C\u043A\u043E\u0435 \u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0435: \u043E\u0436\u0438\u0434\u0430\u043B\u043E\u0441\u044C, \u0447\u0442\u043E ${issue2.origin} \u0431\u0443\u0434\u0435\u0442 \u0438\u043C\u0435\u0442\u044C ${adj}${issue2.minimum.toString()} ${unit3}`;
             }
             return `\u0421\u043B\u0438\u0448\u043A\u043E\u043C \u043C\u0430\u043B\u0435\u043D\u044C\u043A\u043E\u0435 \u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0435: \u043E\u0436\u0438\u0434\u0430\u043B\u043E\u0441\u044C, \u0447\u0442\u043E ${issue2.origin} \u0431\u0443\u0434\u0435\u0442 ${adj}${issue2.minimum.toString()}`;
           }
@@ -12020,14 +12020,14 @@ var init_json_schema_processors = __esm({
       const def = schema._zod.def;
       json2.type = "object";
       json2.properties = {};
-      const shape2 = def.shape;
-      for (const key in shape2) {
-        json2.properties[key] = process2(shape2[key], ctx, {
+      const shape3 = def.shape;
+      for (const key in shape3) {
+        json2.properties[key] = process2(shape3[key], ctx, {
           ...params,
           path: [...params.path, "properties", key]
         });
       }
-      const allKeys = new Set(Object.keys(shape2));
+      const allKeys = new Set(Object.keys(shape3));
       const requiredKeys = new Set([...allKeys].filter((key) => {
         const v2 = def.shape[key]._zod;
         if (ctx.io === "input") {
@@ -13185,29 +13185,29 @@ function array(element, params) {
   return _array(ZodArray, element, params);
 }
 function keyof(schema) {
-  const shape2 = schema._zod.def.shape;
-  return _enum2(Object.keys(shape2));
+  const shape3 = schema._zod.def.shape;
+  return _enum2(Object.keys(shape3));
 }
-function object(shape2, params) {
+function object(shape3, params) {
   const def = {
     type: "object",
-    shape: shape2 ?? {},
+    shape: shape3 ?? {},
     ...util_exports.normalizeParams(params)
   };
   return new ZodObject(def);
 }
-function strictObject(shape2, params) {
+function strictObject(shape3, params) {
   return new ZodObject({
     type: "object",
-    shape: shape2,
+    shape: shape3,
     catchall: never(),
     ...util_exports.normalizeParams(params)
   });
 }
-function looseObject(shape2, params) {
+function looseObject(shape3, params) {
   return new ZodObject({
     type: "object",
-    shape: shape2,
+    shape: shape3,
     catchall: unknown(),
     ...util_exports.normalizeParams(params)
   });
@@ -14538,21 +14538,21 @@ function convertBaseSchema(schema, ctx) {
       break;
     }
     case "object": {
-      const shape2 = {};
+      const shape3 = {};
       const properties = schema.properties || {};
       const requiredSet = new Set(schema.required || []);
       for (const [key, propSchema] of Object.entries(properties)) {
         const propZodSchema = convertSchema(propSchema, ctx);
-        shape2[key] = requiredSet.has(key) ? propZodSchema : propZodSchema.optional();
+        shape3[key] = requiredSet.has(key) ? propZodSchema : propZodSchema.optional();
       }
       if (schema.propertyNames) {
         const keySchema = convertSchema(schema.propertyNames, ctx);
         const valueSchema = schema.additionalProperties && typeof schema.additionalProperties === "object" ? convertSchema(schema.additionalProperties, ctx) : z.any();
-        if (Object.keys(shape2).length === 0) {
+        if (Object.keys(shape3).length === 0) {
           zodSchema = z.record(keySchema, valueSchema);
           break;
         }
-        const objectSchema2 = z.object(shape2).passthrough();
+        const objectSchema2 = z.object(shape3).passthrough();
         const recordSchema = z.looseRecord(keySchema, valueSchema);
         zodSchema = z.intersection(objectSchema2, recordSchema);
         break;
@@ -14567,8 +14567,8 @@ function convertBaseSchema(schema, ctx) {
           looseRecords.push(z.looseRecord(keySchema, patternValue));
         }
         const schemasToIntersect = [];
-        if (Object.keys(shape2).length > 0) {
-          schemasToIntersect.push(z.object(shape2).passthrough());
+        if (Object.keys(shape3).length > 0) {
+          schemasToIntersect.push(z.object(shape3).passthrough());
         }
         schemasToIntersect.push(...looseRecords);
         if (schemasToIntersect.length === 0) {
@@ -14584,7 +14584,7 @@ function convertBaseSchema(schema, ctx) {
         }
         break;
       }
-      const objectSchema = z.object(shape2);
+      const objectSchema = z.object(shape3);
       if (schema.additionalProperties === false) {
         zodSchema = objectSchema.strict();
       } else if (typeof schema.additionalProperties === "object") {
@@ -18076,7 +18076,7 @@ var require_compile = __commonJS({
       const schOrFunc = root.refs[ref];
       if (schOrFunc)
         return schOrFunc;
-      let _sch = resolve4.call(this, root, ref);
+      let _sch = resolve3.call(this, root, ref);
       if (_sch === void 0) {
         const schema = (_a3 = root.localRefs) === null || _a3 === void 0 ? void 0 : _a3[ref];
         const { schemaId } = this.opts;
@@ -18103,7 +18103,7 @@ var require_compile = __commonJS({
     function sameSchemaEnv(s1, s2) {
       return s1.schema === s2.schema && s1.root === s2.root && s1.baseId === s2.baseId;
     }
-    function resolve4(root, ref) {
+    function resolve3(root, ref) {
       let sch;
       while (typeof (sch = this.refs[ref]) == "string")
         ref = sch;
@@ -18734,55 +18734,55 @@ var require_fast_uri = __commonJS({
       }
       return uri;
     }
-    function resolve4(baseURI, relativeURI, options2) {
+    function resolve3(baseURI, relativeURI, options2) {
       const schemelessOptions = options2 ? Object.assign({ scheme: "null" }, options2) : { scheme: "null" };
       const resolved = resolveComponent(parse4(baseURI, schemelessOptions), parse4(relativeURI, schemelessOptions), schemelessOptions, true);
       schemelessOptions.skipEscape = true;
       return serialize(resolved, schemelessOptions);
     }
-    function resolveComponent(base, relative3, options2, skipNormalization) {
+    function resolveComponent(base, relative2, options2, skipNormalization) {
       const target = {};
       if (!skipNormalization) {
         base = parse4(serialize(base, options2), options2);
-        relative3 = parse4(serialize(relative3, options2), options2);
+        relative2 = parse4(serialize(relative2, options2), options2);
       }
       options2 = options2 || {};
-      if (!options2.tolerant && relative3.scheme) {
-        target.scheme = relative3.scheme;
-        target.userinfo = relative3.userinfo;
-        target.host = relative3.host;
-        target.port = relative3.port;
-        target.path = removeDotSegments(relative3.path || "");
-        target.query = relative3.query;
+      if (!options2.tolerant && relative2.scheme) {
+        target.scheme = relative2.scheme;
+        target.userinfo = relative2.userinfo;
+        target.host = relative2.host;
+        target.port = relative2.port;
+        target.path = removeDotSegments(relative2.path || "");
+        target.query = relative2.query;
       } else {
-        if (relative3.userinfo !== void 0 || relative3.host !== void 0 || relative3.port !== void 0) {
-          target.userinfo = relative3.userinfo;
-          target.host = relative3.host;
-          target.port = relative3.port;
-          target.path = removeDotSegments(relative3.path || "");
-          target.query = relative3.query;
+        if (relative2.userinfo !== void 0 || relative2.host !== void 0 || relative2.port !== void 0) {
+          target.userinfo = relative2.userinfo;
+          target.host = relative2.host;
+          target.port = relative2.port;
+          target.path = removeDotSegments(relative2.path || "");
+          target.query = relative2.query;
         } else {
-          if (!relative3.path) {
+          if (!relative2.path) {
             target.path = base.path;
-            if (relative3.query !== void 0) {
-              target.query = relative3.query;
+            if (relative2.query !== void 0) {
+              target.query = relative2.query;
             } else {
               target.query = base.query;
             }
           } else {
-            if (relative3.path[0] === "/") {
-              target.path = removeDotSegments(relative3.path);
+            if (relative2.path[0] === "/") {
+              target.path = removeDotSegments(relative2.path);
             } else {
               if ((base.userinfo !== void 0 || base.host !== void 0 || base.port !== void 0) && !base.path) {
-                target.path = "/" + relative3.path;
+                target.path = "/" + relative2.path;
               } else if (!base.path) {
-                target.path = relative3.path;
+                target.path = relative2.path;
               } else {
-                target.path = base.path.slice(0, base.path.lastIndexOf("/") + 1) + relative3.path;
+                target.path = base.path.slice(0, base.path.lastIndexOf("/") + 1) + relative2.path;
               }
               target.path = removeDotSegments(target.path);
             }
-            target.query = relative3.query;
+            target.query = relative2.query;
           }
           target.userinfo = base.userinfo;
           target.host = base.host;
@@ -18790,7 +18790,7 @@ var require_fast_uri = __commonJS({
         }
         target.scheme = base.scheme;
       }
-      target.fragment = relative3.fragment;
+      target.fragment = relative2.fragment;
       return target;
     }
     function equal(uriA, uriB, options2) {
@@ -18998,7 +18998,7 @@ var require_fast_uri = __commonJS({
     var fastUri = {
       SCHEMES,
       normalize,
-      resolve: resolve4,
+      resolve: resolve3,
       resolveComponent,
       equal,
       serialize,
@@ -23598,21 +23598,21 @@ var StdioServerTransport = class {
     this.onclose?.();
   }
   send(message) {
-    return new Promise((resolve4) => {
+    return new Promise((resolve3) => {
       const json2 = serializeMessage(message);
       if (this._stdout.write(json2)) {
-        resolve4();
+        resolve3();
       } else {
-        this._stdout.once("drain", resolve4);
+        this._stdout.once("drain", resolve3);
       }
     });
   }
 };
 
 // src/server.ts
-import { readdir as readdir3, readFile as readFile3 } from "node:fs/promises";
+import { readdir as readdir2, readFile as readFile3 } from "node:fs/promises";
 import { homedir as homedir2 } from "node:os";
-import { extname as extname3, join as join8 } from "node:path";
+import { extname as extname2, join as join6 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // ../../../../node_modules/zod/v3/helpers/util.js
@@ -25873,9 +25873,9 @@ var ZodObject2 = class _ZodObject extends ZodType2 {
   _getCached() {
     if (this._cached !== null)
       return this._cached;
-    const shape2 = this._def.shape();
-    const keys = util.objectKeys(shape2);
-    this._cached = { shape: shape2, keys };
+    const shape3 = this._def.shape();
+    const keys = util.objectKeys(shape3);
+    this._cached = { shape: shape3, keys };
     return this._cached;
   }
   _parse(input) {
@@ -25890,7 +25890,7 @@ var ZodObject2 = class _ZodObject extends ZodType2 {
       return INVALID;
     }
     const { status, ctx } = this._processInputParams(input);
-    const { shape: shape2, keys: shapeKeys } = this._getCached();
+    const { shape: shape3, keys: shapeKeys } = this._getCached();
     const extraKeys = [];
     if (!(this._def.catchall instanceof ZodNever2 && this._def.unknownKeys === "strip")) {
       for (const key in ctx.data) {
@@ -25901,7 +25901,7 @@ var ZodObject2 = class _ZodObject extends ZodType2 {
     }
     const pairs = [];
     for (const key of shapeKeys) {
-      const keyValidator = shape2[key];
+      const keyValidator = shape3[key];
       const value = ctx.data[key];
       pairs.push({
         key: { status: "valid", value: key },
@@ -26107,27 +26107,27 @@ var ZodObject2 = class _ZodObject extends ZodType2 {
     });
   }
   pick(mask) {
-    const shape2 = {};
+    const shape3 = {};
     for (const key of util.objectKeys(mask)) {
       if (mask[key] && this.shape[key]) {
-        shape2[key] = this.shape[key];
+        shape3[key] = this.shape[key];
       }
     }
     return new _ZodObject({
       ...this._def,
-      shape: () => shape2
+      shape: () => shape3
     });
   }
   omit(mask) {
-    const shape2 = {};
+    const shape3 = {};
     for (const key of util.objectKeys(this.shape)) {
       if (!mask[key]) {
-        shape2[key] = this.shape[key];
+        shape3[key] = this.shape[key];
       }
     }
     return new _ZodObject({
       ...this._def,
-      shape: () => shape2
+      shape: () => shape3
     });
   }
   /**
@@ -26174,27 +26174,27 @@ var ZodObject2 = class _ZodObject extends ZodType2 {
     return createZodEnum(util.objectKeys(this.shape));
   }
 };
-ZodObject2.create = (shape2, params) => {
+ZodObject2.create = (shape3, params) => {
   return new ZodObject2({
-    shape: () => shape2,
+    shape: () => shape3,
     unknownKeys: "strip",
     catchall: ZodNever2.create(),
     typeName: ZodFirstPartyTypeKind2.ZodObject,
     ...processCreateParams(params)
   });
 };
-ZodObject2.strictCreate = (shape2, params) => {
+ZodObject2.strictCreate = (shape3, params) => {
   return new ZodObject2({
-    shape: () => shape2,
+    shape: () => shape3,
     unknownKeys: "strict",
     catchall: ZodNever2.create(),
     typeName: ZodFirstPartyTypeKind2.ZodObject,
     ...processCreateParams(params)
   });
 };
-ZodObject2.lazycreate = (shape2, params) => {
+ZodObject2.lazycreate = (shape3, params) => {
   return new ZodObject2({
-    shape: shape2,
+    shape: shape3,
     unknownKeys: "strip",
     catchall: ZodNever2.create(),
     typeName: ZodFirstPartyTypeKind2.ZodObject,
@@ -27537,10 +27537,10 @@ var ZodMiniObject = /* @__PURE__ */ $constructor("ZodMiniObject", (inst, def) =>
   defineLazy(inst, "shape", () => def.shape);
 });
 // @__NO_SIDE_EFFECTS__
-function object2(shape2, params) {
+function object2(shape3, params) {
   const def = {
     type: "object",
-    shape: shape2 ?? {},
+    shape: shape3 ?? {},
     ...normalizeParams(params)
   };
   return new ZodMiniObject(def);
@@ -27555,16 +27555,16 @@ function isZ4Schema(s) {
   const schema = s;
   return !!schema._zod;
 }
-function objectFromShape(shape2) {
-  const values = Object.values(shape2);
+function objectFromShape(shape3) {
+  const values = Object.values(shape3);
   if (values.length === 0)
     return object2({});
   const allV4 = values.every(isZ4Schema);
   const allV3 = values.every((s) => !isZ4Schema(s));
   if (allV4)
-    return object2(shape2);
+    return object2(shape3);
   if (allV3)
-    return objectType(shape2);
+    return objectType(shape3);
   throw new Error("Mixed Zod versions detected in object shape.");
 }
 function safeParse3(schema, data) {
@@ -28618,9 +28618,9 @@ function parseObjectDef(def, refs) {
     properties: {}
   };
   const required2 = [];
-  const shape2 = def.shape();
-  for (const propName in shape2) {
-    let propDef = shape2[propName];
+  const shape3 = def.shape();
+  for (const propName in shape3) {
+    let propDef = shape3[propName];
     if (propDef === void 0 || propDef._def === void 0) {
       continue;
     }
@@ -29006,8 +29006,8 @@ function toJsonSchemaCompat(schema, opts) {
   });
 }
 function getMethodLiteral(schema) {
-  const shape2 = getObjectShape(schema);
-  const methodSchema = shape2?.method;
+  const shape3 = getObjectShape(schema);
+  const methodSchema = shape3?.method;
   if (!methodSchema) {
     throw new Error("Schema is missing a method literal");
   }
@@ -29525,7 +29525,7 @@ var Protocol = class {
           return;
         }
         const pollInterval = task2.pollInterval ?? this._options?.defaultTaskPollInterval ?? 1e3;
-        await new Promise((resolve4) => setTimeout(resolve4, pollInterval));
+        await new Promise((resolve3) => setTimeout(resolve3, pollInterval));
         options2?.signal?.throwIfAborted();
       }
     } catch (error51) {
@@ -29542,7 +29542,7 @@ var Protocol = class {
    */
   request(request, resultSchema, options2) {
     const { relatedRequestId, resumptionToken, onresumptiontoken, task, relatedTask } = options2 ?? {};
-    return new Promise((resolve4, reject) => {
+    return new Promise((resolve3, reject) => {
       const earlyReject = (error51) => {
         reject(error51);
       };
@@ -29620,7 +29620,7 @@ var Protocol = class {
           if (!parseResult.success) {
             reject(parseResult.error);
           } else {
-            resolve4(parseResult.data);
+            resolve3(parseResult.data);
           }
         } catch (error51) {
           reject(error51);
@@ -29881,12 +29881,12 @@ var Protocol = class {
       }
     } catch {
     }
-    return new Promise((resolve4, reject) => {
+    return new Promise((resolve3, reject) => {
       if (signal.aborted) {
         reject(new McpError(ErrorCode.InvalidRequest, "Request cancelled"));
         return;
       }
-      const timeoutId = setTimeout(resolve4, interval);
+      const timeoutId = setTimeout(resolve3, interval);
       signal.addEventListener("abort", () => {
         clearTimeout(timeoutId);
         reject(new McpError(ErrorCode.InvalidRequest, "Request cancelled"));
@@ -30451,8 +30451,8 @@ var Server = class extends Protocol {
    * Override request handler registration to enforce server-side validation for tools/call.
    */
   setRequestHandler(requestSchema, handler) {
-    const shape2 = getObjectShape(requestSchema);
-    const methodSchema = shape2?.method;
+    const shape3 = getObjectShape(requestSchema);
+    const methodSchema = shape3?.method;
     if (!methodSchema) {
       throw new Error("Schema is missing a method literal");
     }
@@ -31085,7 +31085,7 @@ var McpServer = class {
     let task = createTaskResult.task;
     const pollInterval = task.pollInterval ?? 5e3;
     while (task.status !== "completed" && task.status !== "failed" && task.status !== "cancelled") {
-      await new Promise((resolve4) => setTimeout(resolve4, pollInterval));
+      await new Promise((resolve3) => setTimeout(resolve3, pollInterval));
       const updatedTask = await extra.taskStore.getTask(taskId);
       if (!updatedTask) {
         throw new McpError(ErrorCode.InternalError, `Task ${taskId} not found during polling`);
@@ -31612,10 +31612,10 @@ function getZodSchemaObject(schema) {
   return schema;
 }
 function promptArgumentsFromSchema(schema) {
-  const shape2 = getObjectShape(schema);
-  if (!shape2)
+  const shape3 = getObjectShape(schema);
+  if (!shape3)
     return [];
-  return Object.entries(shape2).map(([name, field]) => {
+  return Object.entries(shape3).map(([name, field]) => {
     const description = getSchemaDescription(field);
     const isOptional = isSchemaOptional(field);
     return {
@@ -31626,8 +31626,8 @@ function promptArgumentsFromSchema(schema) {
   });
 }
 function getMethodValue(schema) {
-  const shape2 = getObjectShape(schema);
-  const methodSchema = shape2?.method;
+  const shape3 = getObjectShape(schema);
+  const methodSchema = shape3?.method;
   if (!methodSchema) {
     throw new Error("Schema is missing a method literal");
   }
@@ -31653,21 +31653,143 @@ var EMPTY_COMPLETION_RESULT = {
   }
 };
 
-// ../src/library/errors.ts
-var LibraryError = class extends Error {
-  name = "LibraryError";
-};
-function errorMessage(error51) {
-  return error51 instanceof Error ? error51.message : String(error51);
+// ../src/library/paths.ts
+import { resolve } from "node:path";
+function engineHome(env, userHome) {
+  const explicit = env.INSO_HOME?.trim();
+  if (explicit) return resolve(explicit);
+  return resolve(userHome, env.PI_CONFIG_DIR?.trim() || ".inso");
 }
-function hasCode(error51, ...codes) {
-  return error51 instanceof Error && "code" in error51 && typeof error51.code === "string" && codes.includes(error51.code);
+function pathKey(path3, platform = process.platform) {
+  const slashed = platform === "win32" ? path3.replaceAll("\\", "/") : path3;
+  return platform === "win32" || platform === "darwin" ? slashed.toLowerCase() : slashed;
 }
 
-// ../src/library/library.ts
-import { constants, statSync as statSync3 } from "node:fs";
-import { chmod as chmod2, mkdir, open as open2, realpath, stat } from "node:fs/promises";
-import { basename as basename4, isAbsolute, join as join4, resolve as resolve3 } from "node:path";
+// ../src/library/palace-library.ts
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import { mkdir, open, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { basename as basename2, isAbsolute, join, resolve as resolve2 } from "node:path";
+
+// ../../../../packages/palace-store/src/anchors.ts
+var AnchorError = class extends Error {
+  name = "AnchorError";
+};
+var finite = (value) => typeof value === "number" && Number.isFinite(value);
+var optionalFinite = (value) => value === void 0 || finite(value);
+var nonNegativeInt = (value) => Number.isInteger(value) && value >= 0;
+function point(value) {
+  const p2 = value;
+  return typeof p2 === "object" && p2 !== null && finite(p2.x) && finite(p2.y);
+}
+function shape(value) {
+  const s = value;
+  if (typeof s !== "object" || s === null) return false;
+  switch (s.kind) {
+    case "pin":
+      return point(s.at);
+    case "box":
+    case "ellipse":
+    case "arrow":
+      return point(s.from) && point(s.to);
+    case "pen":
+      return Array.isArray(s.points) && s.points.length > 0 && s.points.every(point);
+    default:
+      return false;
+  }
+}
+var VALIDATORS = {
+  spatial: (a) => shape(a.shape) && (a.page === void 0 || nonNegativeInt(a.page)) && optionalFinite(a.atMs),
+  temporal: (a) => nonNegativeInt(a.startMs) && (a.endMs === void 0 || nonNegativeInt(a.endMs) && a.endMs >= a.startMs),
+  text: (a) => typeof a.quote === "string" && a.quote !== "" && typeof a.prefix === "string" && typeof a.suffix === "string" && [a.start, a.end, a.line].every((v2) => v2 === void 0 || nonNegativeInt(v2)),
+  structural: (a) => {
+    const cell = a.cell;
+    return typeof a.blockId === "string" && a.blockId !== "" && (cell === void 0 || nonNegativeInt(cell.row) && nonNegativeInt(cell.col)) && (a.itemId === void 0 || typeof a.itemId === "string");
+  },
+  geo: (a) => finite(a.lat) && finite(a.lng) && Math.abs(a.lat) <= 90 && Math.abs(a.lng) <= 180 && (a.radiusM === void 0 || finite(a.radiusM) && a.radiusM >= 0),
+  model: (a) => finite(a.x) && finite(a.y) && finite(a.z) && (a.normal === void 0 || Array.isArray(a.normal) && a.normal.length === 3 && a.normal.every(finite))
+};
+function isAnchorType(kind) {
+  return typeof kind === "string" && Object.hasOwn(VALIDATORS, kind);
+}
+function validateAnchor(kind, anchor) {
+  if (!isAnchorType(kind)) throw new AnchorError(`'${String(kind)}' is not an anchor kind`);
+  if (typeof anchor !== "object" || anchor === null || Array.isArray(anchor))
+    throw new AnchorError(`a ${kind} anchor is an object`);
+  if (!VALIDATORS[kind](anchor))
+    throw new AnchorError(`${JSON.stringify(anchor)} is not a valid ${kind} anchor`);
+  return { kind, anchor };
+}
+var NO_PROJECTION = { tStartMs: null, tEndMs: null, pageNo: null, blockId: null };
+function projectAnchor(typed) {
+  if (typed === null) return NO_PROJECTION;
+  switch (typed.kind) {
+    case "temporal":
+      return { ...NO_PROJECTION, tStartMs: typed.anchor.startMs, tEndMs: typed.anchor.endMs ?? null };
+    case "spatial":
+      return { ...NO_PROJECTION, tStartMs: typed.anchor.atMs ?? null, pageNo: typed.anchor.page ?? null };
+    case "structural":
+      return { ...NO_PROJECTION, blockId: typed.anchor.blockId };
+    default:
+      return NO_PROJECTION;
+  }
+}
+function millis(value) {
+  return finite(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER ? Math.round(value) : void 0;
+}
+function unit(value) {
+  return finite(value) && value >= 0 && value <= 1;
+}
+function regionShape(region) {
+  if (!unit(region.x) || !unit(region.y) || !unit(region.w) || !unit(region.h)) return void 0;
+  return {
+    kind: "box",
+    from: { x: region.x, y: region.y },
+    to: { x: Math.min(1, region.x + region.w), y: Math.min(1, region.y + region.h) }
+  };
+}
+function validOrNull(kind, anchor) {
+  try {
+    return validateAnchor(kind, anchor);
+  } catch (err) {
+    if (err instanceof AnchorError) return null;
+    throw err;
+  }
+}
+function typedFromComment(comment, startMs, endMs, page) {
+  const quote = comment.text;
+  if (typeof quote === "object" && quote !== null)
+    return validOrNull("text", { quote: quote.quote, prefix: quote.prefix, suffix: quote.suffix });
+  const shape3 = comment.shape ?? (comment.kind === "region" ? regionShape(comment) : void 0);
+  if (shape3 !== void 0)
+    return validOrNull("spatial", {
+      shape: shape3,
+      ...page !== void 0 ? { page } : {},
+      ...startMs !== void 0 ? { atMs: startMs } : {}
+    });
+  if (startMs !== void 0) return validOrNull("temporal", { startMs, ...endMs !== void 0 ? { endMs } : {} });
+  return null;
+}
+function commentMark(comment) {
+  if (typeof comment !== "object" || comment === null || Array.isArray(comment))
+    return { typed: null, projection: NO_PROJECTION };
+  const json2 = comment;
+  const startMs = millis(json2.startMs);
+  const rawEnd = millis(json2.endMs);
+  const endMs = rawEnd !== void 0 && startMs !== void 0 && rawEnd >= startMs ? rawEnd : void 0;
+  const page = nonNegativeInt(json2.page) ? json2.page : void 0;
+  const typed = typedFromComment(json2, startMs, endMs, page);
+  const projected = projectAnchor(typed);
+  return {
+    typed,
+    projection: {
+      tStartMs: projected.tStartMs ?? startMs ?? null,
+      tEndMs: projected.tEndMs ?? endMs ?? null,
+      pageNo: projected.pageNo ?? page ?? null,
+      blockId: projected.blockId
+    }
+  };
+}
 
 // ../../../../fraym/packages/driver/src/classify-file.ts
 var BINARY = { kind: "binary", mime: "application/octet-stream" };
@@ -31845,7 +31967,7 @@ var flag = { k: "bool" };
 var tone = { k: "enum", values: UI_TONES };
 var kids = { k: "nodes" };
 var items = (of, max = L.maxItems, min = 1) => ({ k: "list", of, min, max });
-var shape = (fields, shorthand) => shorthand === void 0 ? { k: "shape", fields } : { k: "shape", fields, shorthand };
+var shape2 = (fields, shorthand) => shorthand === void 0 ? { k: "shape", fields } : { k: "shape", fields, shorthand };
 var PALETTE = {
   stack: {
     group: "Layout",
@@ -31858,7 +31980,7 @@ var PALETTE = {
   },
   tabs: {
     group: "Layout",
-    fields: { tabs: items(shape({ label: label(60), children: kids }), L.maxTabs) }
+    fields: { tabs: items(shape2({ label: label(60), children: kids }), L.maxTabs) }
   },
   collapse: { group: "Layout", fields: { title: label(), "open?": flag, children: kids } },
   divider: { group: "Layout", fields: {} },
@@ -31867,20 +31989,20 @@ var PALETTE = {
   callout: { group: "Text", fields: { "tone?": tone, "title?": label(), text: text() } },
   tags: {
     group: "Text",
-    fields: { items: items(shape({ text: label(60), "tone?": tone }, "text"), 30) }
+    fields: { items: items(shape2({ text: label(60), "tone?": tone }, "text"), 30) }
   },
   list: {
     group: "Lists",
     fields: {
       "ordered?": flag,
-      items: items(shape({ text: text(400), "detail?": text(400) }, "text"))
+      items: items(shape2({ text: text(400), "detail?": text(400) }, "text"))
     }
   },
   checklist: {
     group: "Lists",
     fields: {
       "title?": label(),
-      items: items(shape({ text: text(300), "detail?": text(300), "checked?": flag }, "text")),
+      items: items(shape2({ text: text(300), "detail?": text(300), "checked?": flag }, "text")),
       "submit?": label(60)
     }
   },
@@ -31888,14 +32010,14 @@ var PALETTE = {
     group: "Lists",
     fields: {
       "columns?": int2(1, 2),
-      items: items(shape({ label: label(80), value: text(400), "detail?": text(300) }))
+      items: items(shape2({ label: label(80), value: text(400), "detail?": text(300) }))
     }
   },
   timeline: {
     group: "Lists",
     fields: {
       items: items(
-        shape({ "time?": label(60), title: label(200), "detail?": text(600), "tag?": label(40), "tone?": tone })
+        shape2({ "time?": label(60), title: label(200), "detail?": text(600), "tag?": label(40), "tone?": tone })
       )
     }
   },
@@ -31904,7 +32026,7 @@ var PALETTE = {
     fields: {
       "caption?": label(),
       columns: items(
-        shape({ label: label(60), "align?": pick2("start", "center", "end") }, "label"),
+        shape2({ label: label(60), "align?": pick2("start", "center", "end") }, "label"),
         L.maxTableColumns
       ),
       rows: items({ k: "list", of: { k: "cell" }, min: 0, max: L.maxTableColumns }, L.maxTableRows)
@@ -31923,11 +32045,11 @@ var PALETTE = {
     group: "Data",
     fields: {
       options: items(
-        shape({
+        shape2({
           name: label(80),
           "tagline?": label(),
           "recommended?": flag,
-          "facts?": items(shape({ label: label(80), value: text(300) }), 12, 0),
+          "facts?": items(shape2({ label: label(80), value: text(300) }), 12, 0),
           "pros?": items(text(300), 8, 0),
           "cons?": items(text(300), 8, 0)
         }),
@@ -31940,7 +32062,7 @@ var PALETTE = {
     group: "Data",
     fields: {
       items: items(
-        shape({
+        shape2({
           label: label(80),
           value: label(40),
           "unit?": label(16),
@@ -31970,7 +32092,7 @@ var PALETTE = {
       "title?": label(),
       labels: items(label(40), L.maxLabels),
       series: items(
-        shape({ name: label(60), values: items({ k: "num", nullable: true }, L.maxLabels) }),
+        shape2({ name: label(60), values: items({ k: "num", nullable: true }, L.maxLabels) }),
         L.maxSeries
       ),
       "unit?": label(16)
@@ -32068,6 +32190,12 @@ import * as nodePath from "node:path";
 var ARTIFACTORY_GRANT_META_KEY = "ai.insodimension/grant";
 var PACK_CONNECTION_REPORT_MAX_BYTES = 64 * 1024;
 
+// ../../../../packages/sdk/src/artifactory/host-context.ts
+var ARTIFACTORY_HOST_CONTEXT_META_KEY = "ai.insodimension/host-context";
+var ARTIFACTORY_PALACE_QUERY_METHOD = "ai.insodimension/palace/query";
+var ARTIFACTORY_PALACE_WRITE_METHOD = "ai.insodimension/palace/write";
+var ARTIFACTORY_PALACE_PRINCIPAL_METHOD = "ai.insodimension/palace/principal";
+
 // ../../../../packages/sdk/src/type-guards.ts
 function isRecord2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -32091,8 +32219,8 @@ function configuredRoots(env, home, platform) {
 }
 function insideRoot(target, root, platform) {
   const api = pathApi(platform);
-  const relative3 = api.relative(comparable(root, platform), comparable(target, platform));
-  return relative3 === "" || relative3 !== ".." && !relative3.startsWith(`..${api.sep}`) && !api.isAbsolute(relative3);
+  const relative2 = api.relative(comparable(root, platform), comparable(target, platform));
+  return relative2 === "" || relative2 !== ".." && !relative2.startsWith(`..${api.sep}`) && !api.isAbsolute(relative2);
 }
 var SECRET_DIRECTORIES = {
   ".ssh": true,
@@ -32279,8 +32407,8 @@ function createFence(options2) {
     const wanted = comparable(real, platform);
     return lent.some((file2) => comparable(file2, platform) === wanted) && await isPresentFile(real);
   }
-  async function isIndexed(real) {
-    return await options2.indexed?.isLent(real) === true && await isPresentFile(real);
+  async function isIndexed(real, meta3) {
+    return await options2.indexed?.(real, meta3) === true && await isPresentFile(real);
   }
   async function check2(requested, meta3) {
     if (typeof requested !== "string" || requested.trim() === "") return refuse("the path is empty");
@@ -32301,8 +32429,8 @@ function createFence(options2) {
       const unlentCopy2 = lentText ? void 0 : denyReason(lexical);
       if (unlentCopy2 !== void 0) return refuse(`refused to open "${requested}": ${unlentCopy2}`);
       const anchor = await nearestReal(lexical);
-      const within2 = lentText || await options2.indexed?.isLent(lexical) === true || anchor !== void 0 && [...roots, ...await realRoots()].some((root) => insideRoot(anchor, root, platform));
-      if (!within2) return refuseOutside(requested, `it does not resolve (${code ?? "unknown error"})`);
+      const within = lentText || await options2.indexed?.(lexical, meta3) === true || anchor !== void 0 && [...roots, ...await realRoots()].some((root) => insideRoot(anchor, root, platform));
+      if (!within) return refuseOutside(requested, `it does not resolve (${code ?? "unknown error"})`);
       if (code === "ENOENT" || code === "ENOTDIR") return refuse(`no such file: "${requested}"`);
       if (code === "EACCES" || code === "EPERM") return refuse(`"${requested}" cannot be read: permission denied`);
       return refuse(`"${requested}" cannot be resolved${code ? ` (${code})` : ""}`);
@@ -32311,7 +32439,7 @@ function createFence(options2) {
     const unlentCopy = lentFile ? void 0 : denyReason(lexical);
     if (unlentCopy !== void 0) return refuse(`refused to open "${requested}": ${unlentCopy}`);
     const allowed = await realRoots();
-    if (!allowed.some((root) => insideRoot(real, root, platform)) && !lentFile && !await isIndexed(real)) {
+    if (!allowed.some((root) => insideRoot(real, root, platform)) && !lentFile && !await isIndexed(real, meta3)) {
       return refuseOutside(requested, `it resolves to ${JSON.stringify(real)}`);
     }
     const denied = denyReason(real, { allowBlobCopy: lentFile });
@@ -32321,227 +32449,19 @@ function createFence(options2) {
   return { roots, check: check2 };
 }
 
-// ../src/library/cursor.ts
-function encodeCursor(position) {
-  return Buffer.from(JSON.stringify([position.ordering, position.key, position.id])).toString("base64url");
-}
-function decodeCursor(text2, ordering) {
-  const refusal = new RangeError("the page cursor is not valid for this query");
-  let parsed;
-  try {
-    parsed = JSON.parse(Buffer.from(text2, "base64url").toString("utf8"));
-  } catch {
-    throw refusal;
-  }
-  if (!Array.isArray(parsed) || parsed.length !== 3) throw refusal;
-  const [cursorOrdering, key, id2] = parsed;
-  if (cursorOrdering !== ordering || typeof id2 !== "string") throw refusal;
-  if (key !== null && typeof key !== "string" && typeof key !== "number") throw refusal;
-  return { ordering, key, id: id2 };
-}
+// ../src/thumbnail.ts
+var MAX_THUMB_BYTES = 150 * 1024;
+var MAX_THUMB_SOURCE_BYTES = 25 * 1024 * 1024;
 
-// ../src/library/driver.ts
-import { chmod, open } from "node:fs/promises";
-function adapt(db) {
-  return {
-    exec: (sql) => db.exec(sql),
-    prepare(sql) {
-      const statement = db.prepare(sql);
-      return {
-        all(...params) {
-          return statement.all(...params);
-        },
-        get(...params) {
-          return statement.get(...params) ?? void 0;
-        },
-        run: (...params) => ({ changes: Number(statement.run(...params).changes) }),
-        finalize: () => statement.finalize?.()
-      };
-    },
-    close: () => db.close()
-  };
-}
-var PRIVATE_FILE_MODE = 384;
-var DATABASE_FILE_SUFFIXES = ["", "-wal", "-shm"];
-var BUSY_TIMEOUT_MS = 2e3;
-async function openDriver(file2) {
-  if (process.platform !== "win32") await (await open(file2, "a", PRIVATE_FILE_MODE)).close();
-  let db;
-  if (typeof Bun !== "undefined") {
-    const { Database } = await import("bun:sqlite");
-    db = adapt(new Database(file2, { create: true }));
-  } else {
-    const { DatabaseSync } = await import("node:sqlite");
-    db = adapt(new DatabaseSync(file2));
-  }
-  try {
-    configureConnection(db);
-  } catch (error51) {
-    db.close();
-    throw error51;
-  }
-  return db;
-}
-function configureConnection(db) {
-  db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}; PRAGMA foreign_keys = ON;`);
-  const journal = db.prepare("PRAGMA journal_mode = WAL");
-  let journalMode;
-  try {
-    journalMode = journal.get()?.journal_mode;
-  } finally {
-    journal.finalize();
-  }
-  db.exec(`PRAGMA synchronous = ${journalMode === "wal" ? "NORMAL" : "FULL"}`);
-}
-async function restrictDatabaseFiles(file2) {
-  if (process.platform === "win32") return;
-  for (const suffix of DATABASE_FILE_SUFFIXES) {
-    try {
-      await chmod(file2 + suffix, PRIVATE_FILE_MODE);
-    } catch (error51) {
-      if (!hasCode(error51, "ENOENT")) throw error51;
-    }
-  }
-}
-
-// ../src/library/paths.ts
-import { resolve } from "node:path";
-function engineHome(env, userHome) {
-  const explicit = env.INSO_HOME?.trim();
-  if (explicit) return resolve(explicit);
-  return resolve(userHome, env.PI_CONFIG_DIR?.trim() || ".inso");
-}
-function pathKey(path3, platform = process.platform) {
-  const slashed = platform === "win32" ? path3.replaceAll("\\", "/") : path3;
-  return platform === "win32" || platform === "darwin" ? slashed.toLowerCase() : slashed;
-}
-
-// ../src/library/search.ts
-var MAX_SEARCH_CHARS = 200;
-var TRIGRAM_CHARS = 3;
-var CONTROL_CHARS = /[\u0000-\u001f\u007f]/g;
-var HIGHEST_CODE_POINT = "\u{10FFFF}";
-function parseSearch(text2) {
-  const trimmed = (text2 ?? "").replace(CONTROL_CHARS, " ").trim().slice(0, MAX_SEARCH_CHARS);
-  if (trimmed === "") return void 0;
-  const terms = trimmed.split(/\s+/).filter((term) => [...term].length >= TRIGRAM_CHARS);
-  if (terms.length > 0) {
-    return { kind: "match", expression: terms.map((term) => `"${term.replaceAll('"', '""')}"`).join(" ") };
-  }
-  return { kind: "prefix", from: trimmed, to: `${trimmed}${HIGHEST_CODE_POINT}` };
-}
-
-// ../src/library/tags.ts
-var MAX_TAGS = 24;
-var MAX_TAG_CHARS = 48;
-var MAX_FACET_TAGS = 200;
-var ASCII_UPPER = /[A-Z]/g;
-var HAS_TAGS = "a.tags != '[]'";
-var CARRIES_TAG = "EXISTS (SELECT 1 FROM json_each(a.tags) WHERE lower(value) = ?)";
-function foldAsciiCase(tag) {
-  return tag.trim().replace(ASCII_UPPER, (letter) => letter.toLowerCase());
-}
-function tagPredicates(tags) {
-  const wanted = /* @__PURE__ */ new Set();
-  for (const tag of tags ?? []) {
-    const folded = foldAsciiCase(tag);
-    if (folded !== "") wanted.add(folded);
-  }
-  if (wanted.size === 0) return { clauses: [], params: [] };
-  if (wanted.size > MAX_TAGS) throw new LibraryError(`filter by at most ${MAX_TAGS} tags`);
-  return { clauses: [HAS_TAGS, ...Array.from(wanted, () => CARRIES_TAG)], params: [...wanted] };
-}
-
-// ../src/library/queries.ts
-var DEFAULT_PAGE_SIZE = 50;
-var MAX_PAGE_SIZE = 200;
-var ORDERINGS = {
-  recent: { column: "a.presented_at", idColumn: "a.id", field: "presented_at", descending: true, nullable: false },
-  discarded: { column: "a.discarded_at", idColumn: "a.id", field: "discarded_at", descending: true, nullable: false },
-  name: { column: "a.name", idColumn: "a.id", field: "name", descending: false, nullable: false },
-  size: { column: "a.size", idColumn: "a.id", field: "size", descending: true, nullable: false },
-  opened: { column: "a.opened_at", idColumn: "a.id", field: "opened_at", descending: true, nullable: true },
-  relevance: { column: "score", idColumn: "id", field: "score", descending: false, nullable: false }
+// ../src/library/errors.ts
+var LibraryError = class extends Error {
+  name = "LibraryError";
 };
-var FULL_TEXT_FROM = "artifacts_fts CROSS JOIN artifacts a ON a.rowid = artifacts_fts.rowid";
-var RELEVANCE = "bm25(artifacts_fts, 8.0, 5.0, 2.0, 2.0, 1.0)";
-var LIVE_SHARE_IDS = "SELECT s.artifact_id FROM shares s WHERE s.revoked_at IS NULL AND (s.expires_at IS NULL OR s.expires_at > ?)";
-var EXPIRY_RESOLUTION_MS = 6e4;
-var placeholders = (count) => Array.from({ length: count }, () => "?").join(", ");
-function resolveOrdering(sort, discarded, matched) {
-  if (sort === "relevance" && matched) return "relevance";
-  if (sort === "name" || sort === "size" || sort === "opened") return sort;
-  return discarded ? "discarded" : "recent";
+function errorMessage(error51) {
+  return error51 instanceof Error ? error51.message : String(error51);
 }
-function after(ordering, position) {
-  const { column, idColumn, descending, nullable: nullable2 } = ordering;
-  const key = position.key;
-  if (key === null) return { sql: `(${column} IS NULL AND ${idColumn} > ?)`, params: [position.id] };
-  const beyond = descending ? "<" : ">";
-  const bound = `${column} ${beyond}= ? AND (${column} ${beyond} ? OR ${idColumn} > ?)`;
-  const params = [key, key, position.id];
-  return nullable2 ? { sql: `((${bound}) OR ${column} IS NULL)`, params } : { sql: `(${bound})`, params };
-}
-function planList(query, now) {
-  const search = parseSearch(query.q);
-  const fullText = search?.kind === "match" ? search.expression : void 0;
-  const matched = fullText !== void 0;
-  const discarded = query.state === "discarded";
-  const orderingName = resolveOrdering(query.sort, discarded, matched);
-  const ordering = ORDERINGS[orderingName];
-  const limit = Math.min(Math.max(Math.trunc(query.limit ?? DEFAULT_PAGE_SIZE), 1), MAX_PAGE_SIZE);
-  const where = [discarded ? "a.state = 'discarded'" : "a.state != 'discarded'"];
-  const filterParams = [];
-  if (fullText !== void 0) filterParams.push(fullText);
-  if (query.kinds !== void 0 && query.kinds.length > 0) {
-    where.push(`a.kind IN (${placeholders(query.kinds.length)})`);
-    filterParams.push(...query.kinds);
-  }
-  const tagFilter = tagPredicates(query.tags);
-  where.push(...tagFilter.clauses);
-  filterParams.push(...tagFilter.params);
-  if (query.workspace !== void 0) {
-    where.push("a.workspace = ?");
-    filterParams.push(query.workspace);
-  }
-  if (query.starred !== void 0) {
-    where.push("a.starred = ?");
-    filterParams.push(query.starred ? 1 : 0);
-  }
-  let sharedParam = -1;
-  if (query.shared !== void 0) {
-    where.push(`a.id ${query.shared ? "" : "NOT "}IN (${LIVE_SHARE_IDS})`);
-    sharedParam = filterParams.length;
-    filterParams.push(now);
-  }
-  if (search?.kind === "prefix") {
-    where.push("a.name >= ? AND a.name < ?");
-    filterParams.push(search.from, search.to);
-  }
-  const from = matched ? FULL_TEXT_FROM : "artifacts a";
-  const match = matched ? "artifacts_fts MATCH ? AND " : "";
-  const filtered = `${match}${where.join(" AND ")}`;
-  const cursor = query.cursor === void 0 ? void 0 : after(ordering, decodeCursor(query.cursor, orderingName));
-  const direction = ordering.descending ? " DESC" : "";
-  const cursorParams = cursor?.params ?? [];
-  const page = orderingName === "relevance" ? {
-    sql: `WITH hits AS MATERIALIZED (SELECT a.*, ${RELEVANCE} AS score FROM ${from} WHERE ${filtered}) SELECT * FROM hits${cursor === void 0 ? "" : ` WHERE ${cursor.sql}`} ORDER BY score, id LIMIT ?`,
-    params: [...filterParams, ...cursorParams, limit + 1]
-  } : {
-    sql: `SELECT a.* FROM ${from} WHERE ${filtered}${cursor === void 0 ? "" : ` AND ${cursor.sql}`} ORDER BY ${ordering.column}${direction}, ${ordering.idColumn} LIMIT ?`,
-    params: [...filterParams, ...cursorParams, limit + 1]
-  };
-  const countSql = `SELECT COUNT(*) AS n FROM ${from} WHERE ${filtered}`;
-  const countKeyParams = filterParams.map((value, index) => index === sharedParam ? Math.floor(now / EXPIRY_RESOLUTION_MS) : value);
-  return {
-    page,
-    total: { sql: countSql, params: filterParams, key: JSON.stringify([countSql, countKeyParams]) },
-    limit,
-    positionOf(row) {
-      const key = row[ordering.field] ?? null;
-      return { ordering: orderingName, key, id: row.id };
-    }
-  };
+function hasCode(error51, ...codes) {
+  return error51 instanceof Error && "code" in error51 && typeof error51.code === "string" && codes.includes(error51.code);
 }
 
 // ../src/library/remote.ts
@@ -32575,604 +32495,9 @@ async function deleteRemoteShare(share) {
 }
 var revokeRemote = deleteRemoteShare;
 
-// ../src/library/revision.ts
-function revisionMarker(own, foreign) {
-  return `${own}:${foreign}`;
-}
-
-// ../../../../packages/sdk/src/artifact-share/index.ts
-var ASP_VERSION = 1;
-var ASP_CHUNK_BYTES = 1 << 20;
-var ASP_KEY_BYTES = 32;
-var ASP_PREFIX_BYTES = 4;
-var ASP_NONCE_BYTES = 12;
-var ASP_TAG_BYTES = 16;
-var ASP_MAX_POSTER_BYTES = 64 * 1024;
-var ASP_MAX_COMMENT_BODY = 8e3;
-var ASP_MAX_AUTHOR = 80;
-var MANIFEST_INDEX = 0xffffffffffffffffn;
-var MAX_NAME = 255;
-var MAX_TITLE = 500;
-var MAX_MIME = 255;
-var MAX_POSTER_CHARS = Math.ceil(ASP_MAX_POSTER_BYTES * 4 / 3) + 4;
-var encoder = new TextEncoder();
-var decoder = new TextDecoder("utf-8", { fatal: true });
-var SHARE_KINDS = [
-  "image",
-  "pdf",
-  "docx",
-  "pptx",
-  "xlsx",
-  "markdown",
-  "html",
-  "text",
-  "code",
-  "audio",
-  "video",
-  "archive",
-  "binary"
-];
-function isShareKind(value) {
-  return typeof value === "string" && SHARE_KINDS.includes(value);
-}
-var ASP_MAX_PEN_POINTS = 256;
-var ASP_MAX_QUOTE = 1e3;
-var ASP_MAX_QUOTE_CONTEXT = 200;
-var AspError = class extends Error {
-  name = "AspError";
-};
-function subtle() {
-  const api = globalThis.crypto?.subtle;
-  if (api === void 0) throw new AspError("WebCrypto is not available in this runtime");
-  return api;
-}
-function randomBytes(length) {
-  return globalThis.crypto.getRandomValues(new Uint8Array(length));
-}
-function asBuffer(bytes) {
-  return bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength && bytes.buffer instanceof ArrayBuffer ? bytes.buffer : Uint8Array.prototype.slice.call(bytes).buffer;
-}
-function generateContentKey() {
-  return randomBytes(ASP_KEY_BYTES);
-}
-function newVersionPrefix() {
-  return randomBytes(ASP_PREFIX_BYTES);
-}
-function chunkCount(size, chunkBytes = ASP_CHUNK_BYTES) {
-  if (!Number.isSafeInteger(size) || size < 0) throw new AspError("size must be a non-negative integer");
-  if (!Number.isSafeInteger(chunkBytes) || chunkBytes <= 0)
-    throw new AspError("chunkBytes must be a positive integer");
-  return Math.max(1, Math.ceil(size / chunkBytes));
-}
-function sealedChunkSize(plainBytes) {
-  return plainBytes + ASP_TAG_BYTES;
-}
-function sealedSize(size, chunkBytes = ASP_CHUNK_BYTES) {
-  return size + chunkCount(size, chunkBytes) * ASP_TAG_BYTES;
-}
-function hasNativeEncoder(value) {
-  return "toBase64" in value && typeof value.toBase64 === "function";
-}
-function hasNativeDecoder(value) {
-  return "fromBase64" in value && typeof value.fromBase64 === "function";
-}
-var BASE64URL_TEXT = /^[A-Za-z0-9_-]*$/;
-var nativeToBase64 = hasNativeEncoder(Uint8Array.prototype) ? Uint8Array.prototype.toBase64 : void 0;
-var nativeFromBase64 = hasNativeDecoder(Uint8Array) ? Uint8Array.fromBase64 : void 0;
-function encodeBase64Url(bytes) {
-  if (nativeToBase64 !== void 0) return nativeToBase64.call(bytes, { alphabet: "base64url", omitPadding: true });
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
-}
-function decodeBase64Url(text2) {
-  if (!BASE64URL_TEXT.test(text2)) throw new AspError("not base64url");
-  try {
-    if (nativeFromBase64 !== void 0) return nativeFromBase64.call(Uint8Array, text2, { alphabet: "base64url" });
-    const padded = text2.replaceAll("-", "+").replaceAll("_", "/") + "=".repeat((4 - text2.length % 4) % 4);
-    const binary = atob(padded);
-    const out = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
-    return out;
-  } catch {
-    throw new AspError("not base64url");
-  }
-}
-async function importContentKey(raw) {
-  if (raw.length !== ASP_KEY_BYTES) throw new AspError(`a content key is ${ASP_KEY_BYTES} bytes`);
-  return subtle().importKey("raw", asBuffer(raw), { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
-}
-async function deriveCommentKey(raw) {
-  if (raw.length !== ASP_KEY_BYTES) throw new AspError(`a content key is ${ASP_KEY_BYTES} bytes`);
-  const base = await subtle().importKey("raw", asBuffer(raw), "HKDF", false, ["deriveKey"]);
-  return subtle().deriveKey(
-    { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: encoder.encode("asp1 comments") },
-    base,
-    { name: "AES-GCM", length: 256 },
-    false,
-    ["encrypt", "decrypt"]
-  );
-}
-function nonceFor(prefix, index) {
-  if (prefix.length !== ASP_PREFIX_BYTES) throw new AspError(`a version prefix is ${ASP_PREFIX_BYTES} bytes`);
-  const nonce = new Uint8Array(ASP_NONCE_BYTES);
-  nonce.set(prefix, 0);
-  new DataView(nonce.buffer).setBigUint64(ASP_PREFIX_BYTES, index, false);
-  return nonce;
-}
-function checkVersion(version2) {
-  if (!Number.isSafeInteger(version2) || version2 < 1) throw new AspError("version must be a positive integer");
-}
-function chunkParams(prefix, version2, index, isLast) {
-  checkVersion(version2);
-  if (!Number.isSafeInteger(index) || index < 0) throw new AspError("chunk index must be a non-negative integer");
-  return { nonce: nonceFor(prefix, BigInt(index)), aad: encoder.encode(`asp1|chunk|${version2}|${index}|${isLast ? 1 : 0}`) };
-}
-async function encrypt(key, nonce, aad, plain) {
-  const sealed = await subtle().encrypt(
-    { name: "AES-GCM", iv: asBuffer(nonce), additionalData: asBuffer(aad), tagLength: ASP_TAG_BYTES * 8 },
-    key,
-    asBuffer(plain)
-  );
-  return new Uint8Array(sealed);
-}
-async function decrypt(key, nonce, aad, sealed) {
-  try {
-    const plain = await subtle().decrypt(
-      { name: "AES-GCM", iv: asBuffer(nonce), additionalData: asBuffer(aad), tagLength: ASP_TAG_BYTES * 8 },
-      key,
-      asBuffer(sealed)
-    );
-    return new Uint8Array(plain);
-  } catch {
-    throw new AspError("the data does not open with this key (wrong link, or it was altered)");
-  }
-}
-function concatBytes(head, tail) {
-  const out = new Uint8Array(head.length + tail.length);
-  out.set(head, 0);
-  out.set(tail, head.length);
-  return out;
-}
-function parseSealedJson(plain, label2) {
-  try {
-    return JSON.parse(decoder.decode(plain));
-  } catch {
-    throw new AspError(`the ${label2} is not JSON`);
-  }
-}
-async function sealChunk(key, prefix, version2, index, isLast, plain) {
-  const { nonce, aad } = chunkParams(prefix, version2, index, isLast);
-  return encrypt(key, nonce, aad, plain);
-}
-async function sealManifest(key, prefix, manifest) {
-  const checked = parseManifest(manifest);
-  if (checked === void 0) throw new AspError("the manifest is malformed");
-  const sealed = await encrypt(
-    key,
-    nonceFor(prefix, MANIFEST_INDEX),
-    encoder.encode(`asp1|manifest|${checked.version}`),
-    encoder.encode(JSON.stringify(checked))
-  );
-  return concatBytes(prefix, sealed);
-}
-async function sealComment(commentKey, comment) {
-  const checked = parseComment(comment);
-  if (checked === void 0) throw new AspError("the comment is malformed");
-  const nonce = randomBytes(ASP_NONCE_BYTES);
-  const sealed = await encrypt(
-    commentKey,
-    nonce,
-    encoder.encode("asp1|comment"),
-    encoder.encode(JSON.stringify(checked.anchor === void 0 ? checked : { ...checked, anchor: wireAnchor(checked.anchor) }))
-  );
-  return concatBytes(nonce, sealed);
-}
-async function openComment(commentKey, sealed) {
-  if (sealed.length <= ASP_NONCE_BYTES + ASP_TAG_BYTES) throw new AspError("the comment is truncated");
-  const plain = await decrypt(
-    commentKey,
-    sealed.subarray(0, ASP_NONCE_BYTES),
-    encoder.encode("asp1|comment"),
-    sealed.subarray(ASP_NONCE_BYTES)
-  );
-  const comment = parseComment(parseSealedJson(plain, "comment"));
-  if (comment === void 0) throw new AspError("the comment is malformed");
-  return comment;
-}
-function shareLink(link) {
-  const base = link.base.replace(/\/+$/, "");
-  const version2 = link.version === void 0 ? "" : `&v=${link.version}`;
-  return `${base}/a/${encodeURIComponent(link.id)}#k=${encodeBase64Url(link.key)}${version2}`;
-}
-function boundedString(value, max) {
-  return typeof value === "string" && value.length > 0 && value.length <= max ? value : void 0;
-}
-function positiveInt(value) {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : void 0;
-}
-function nonNegativeInt(value) {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : void 0;
-}
-var INVALID3 = Symbol("invalid");
-function optionalField(raw, parse4) {
-  if (raw === void 0) return void 0;
-  return parse4(raw) ?? INVALID3;
-}
-function parseManifest(value) {
-  if (!isRecord2(value) || value.asp !== ASP_VERSION) return void 0;
-  const name = boundedString(value.name, MAX_NAME);
-  const mime = boundedString(value.mime, MAX_MIME);
-  const kind = isShareKind(value.kind) ? value.kind : void 0;
-  const size = nonNegativeInt(value.size);
-  const chunkBytes = positiveInt(value.chunkBytes);
-  const chunks = positiveInt(value.chunks);
-  const version2 = positiveInt(value.version);
-  const createdAt = nonNegativeInt(value.createdAt);
-  if (name === void 0 || mime === void 0 || kind === void 0 || size === void 0 || chunkBytes === void 0 || chunks === void 0 || version2 === void 0 || createdAt === void 0 || chunks !== chunkCount(size, chunkBytes))
-    return void 0;
-  const title = optionalField(value.title, (text2) => boundedString(text2, MAX_TITLE));
-  const width = optionalField(value.width, positiveInt);
-  const height = optionalField(value.height, positiveInt);
-  const durationMs = optionalField(value.durationMs, nonNegativeInt);
-  const poster = optionalField(value.poster, (text2) => typeof text2 === "string" && text2.length <= MAX_POSTER_CHARS ? text2 : void 0);
-  if (title === INVALID3 || width === INVALID3 || height === INVALID3 || durationMs === INVALID3 || poster === INVALID3) return void 0;
-  return {
-    asp: 1,
-    name,
-    ...title === void 0 ? {} : { title },
-    kind,
-    mime,
-    size,
-    chunkBytes,
-    chunks,
-    version: version2,
-    createdAt,
-    ...width === void 0 ? {} : { width },
-    ...height === void 0 ? {} : { height },
-    ...durationMs === void 0 ? {} : { durationMs },
-    ...poster === void 0 ? {} : { poster }
-  };
-}
-function parsePoint(value) {
-  if (!isRecord2(value)) return void 0;
-  const unit2 = (n) => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 1;
-  return unit2(value.x) && unit2(value.y) ? { x: value.x, y: value.y } : void 0;
-}
-function parseShape(value) {
-  if (!isRecord2(value)) return void 0;
-  if (value.kind === "pin") {
-    const at = parsePoint(value.at);
-    return at === void 0 ? void 0 : { kind: "pin", at };
-  }
-  if (value.kind === "box" || value.kind === "ellipse" || value.kind === "arrow") {
-    const from = parsePoint(value.from);
-    const to = parsePoint(value.to);
-    return from === void 0 || to === void 0 ? void 0 : { kind: value.kind, from, to };
-  }
-  if (value.kind === "pen" && Array.isArray(value.points) && value.points.length >= 2 && value.points.length <= ASP_MAX_PEN_POINTS) {
-    const points = [];
-    for (const raw of value.points) {
-      const point2 = parsePoint(raw);
-      if (point2 === void 0) return void 0;
-      points.push(point2);
-    }
-    return { kind: "pen", points };
-  }
-  return void 0;
-}
-function parseQuote(value) {
-  if (!isRecord2(value)) return void 0;
-  const quote = boundedString(value.quote, ASP_MAX_QUOTE);
-  const fits = (text2) => typeof text2 === "string" && text2.length <= ASP_MAX_QUOTE_CONTEXT;
-  return quote !== void 0 && fits(value.prefix) && fits(value.suffix) ? { quote, prefix: value.prefix, suffix: value.suffix } : void 0;
-}
-function millis(value) {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER ? Math.round(value) : void 0;
-}
-function regionShape(value) {
-  const unit2 = (n) => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 1;
-  if (!unit2(value.x) || !unit2(value.y) || !unit2(value.w) || !unit2(value.h)) return void 0;
-  return { kind: "box", from: { x: value.x, y: value.y }, to: { x: Math.min(1, value.x + value.w), y: Math.min(1, value.y + value.h) } };
-}
-function shapeExtent(shape2) {
-  const points = shape2.kind === "pin" ? [shape2.at] : shape2.kind === "pen" ? shape2.points : [shape2.from, shape2.to];
-  const xs = points.map((point2) => point2.x);
-  const ys = points.map((point2) => point2.y);
-  return { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
-}
-function shapeBounds(shape2) {
-  const { left, top, right, bottom } = shapeExtent(shape2);
-  return { x: left, y: top, w: right - left, h: bottom - top };
-}
-function wireAnchor(anchor) {
-  if (anchor.startMs !== void 0) return { kind: "time", ...anchor };
-  if (anchor.page !== void 0) return { kind: "page", ...anchor };
-  const region = anchor.shape === void 0 ? { x: 0, y: 0, w: 1, h: 1 } : shapeBounds(anchor.shape);
-  return { kind: "region", ...region, ...anchor };
-}
-function parseCommentAnchor(value) {
-  if (!isRecord2(value)) return void 0;
-  const startMs = optionalField(value.startMs, millis);
-  const endMs = optionalField(value.endMs, millis);
-  const page = optionalField(value.page, positiveInt);
-  const text2 = optionalField(value.text, parseQuote);
-  const drawn = optionalField(value.shape, parseShape);
-  const shape2 = drawn === void 0 && text2 === void 0 && value.kind === "region" ? regionShape(value) ?? INVALID3 : drawn;
-  if (startMs === INVALID3 || endMs === INVALID3 || page === INVALID3 || shape2 === INVALID3 || text2 === INVALID3) return void 0;
-  if (endMs !== void 0 && (startMs === void 0 || endMs < startMs)) return void 0;
-  if (startMs === void 0 && page === void 0 && shape2 === void 0 && text2 === void 0) return void 0;
-  return {
-    ...startMs === void 0 ? {} : { startMs },
-    ...endMs === void 0 ? {} : { endMs },
-    ...page === void 0 ? {} : { page },
-    ...shape2 === void 0 ? {} : { shape: shape2 },
-    ...text2 === void 0 ? {} : { text: text2 }
-  };
-}
-function parseComment(value) {
-  if (!isRecord2(value)) return void 0;
-  const author = boundedString(typeof value.author === "string" ? value.author.trim() : value.author, ASP_MAX_AUTHOR);
-  const body = boundedString(typeof value.body === "string" ? value.body.trim() : value.body, ASP_MAX_COMMENT_BODY);
-  const version2 = positiveInt(value.version);
-  const at = nonNegativeInt(value.at);
-  if (author === void 0 || body === void 0 || version2 === void 0 || at === void 0) return void 0;
-  if (value.anchor === void 0) return { author, body, version: version2, at };
-  const anchor = parseCommentAnchor(value.anchor);
-  return anchor === void 0 ? void 0 : { author, body, anchor, version: version2, at };
-}
-function stringList(value, max) {
-  if (!Array.isArray(value) || value.length > max) return void 0;
-  const out = [];
-  for (const entry of value) {
-    if (typeof entry !== "string" || entry.trim() === "" || entry.length > 320) return void 0;
-    out.push(entry.trim().toLowerCase());
-  }
-  return out;
-}
-function parseAudience(value) {
-  if (!isRecord2(value)) return void 0;
-  if (value.kind === "link") return { kind: "link" };
-  if (value.kind !== "signin") return void 0;
-  const emails = optionalField(value.emails, (list) => stringList(list, 500));
-  const domains = optionalField(value.domains, (list) => stringList(list, 50));
-  if (emails === INVALID3 || domains === INVALID3) return void 0;
-  return {
-    kind: "signin",
-    ...emails === void 0 || emails.length === 0 ? {} : { emails },
-    ...domains === void 0 || domains.length === 0 ? {} : { domains }
-  };
-}
-function parsePolicy(value) {
-  if (!isRecord2(value)) return void 0;
-  const maxBytes = positiveInt(value.maxBytes);
-  const maxDays = positiveInt(value.maxDays);
-  if (typeof value.publicLinks !== "boolean" || typeof value.signinRequired !== "boolean" || maxBytes === void 0 || maxDays === void 0)
-    return void 0;
-  const allowedDomains = optionalField(value.allowedDomains, (list) => stringList(list, 50));
-  if (allowedDomains === INVALID3) return void 0;
-  return {
-    publicLinks: value.publicLinks,
-    signinRequired: value.signinRequired,
-    maxBytes,
-    maxDays,
-    ...allowedDomains === void 0 ? {} : { allowedDomains }
-  };
-}
-function parseDiscovery(value) {
-  if (!isRecord2(value) || value.asp !== ASP_VERSION) return void 0;
-  const name = boundedString(value.name, 120);
-  const mode = value.mode === "host" || value.mode === "relay" ? value.mode : void 0;
-  const policy = parsePolicy(value.policy);
-  if (name === void 0 || mode === void 0 || policy === void 0 || !isRecord2(value.auth)) return void 0;
-  const oidc = value.auth.oidc;
-  if (oidc === void 0) return { asp: 1, name, mode, auth: {}, policy };
-  if (!isRecord2(oidc) || typeof oidc.issuer !== "string") return void 0;
-  return { asp: 1, name, mode, auth: { oidc: { issuer: oidc.issuer } }, policy };
-}
-function audienceAllowedBy(audience, policy) {
-  if (audience.kind === "link" && (!policy.publicLinks || policy.signinRequired))
-    return "this server only allows shares that require signing in";
-  if (audience.kind === "signin" && policy.allowedDomains !== void 0 && policy.allowedDomains.length > 0) {
-    const outside = [
-      ...(audience.emails ?? []).filter(
-        (email3) => !policy.allowedDomains?.includes(email3.slice(email3.lastIndexOf("@") + 1))
-      ),
-      ...(audience.domains ?? []).filter((domain2) => !policy.allowedDomains?.includes(domain2))
-    ];
-    if (outside.length > 0) return `this server only shares with ${policy.allowedDomains.join(", ")}`;
-  }
-  return void 0;
-}
-
-// ../src/library/rows.ts
-function readTags(text2) {
-  try {
-    const parsed = JSON.parse(text2);
-    return Array.isArray(parsed) ? parsed.filter((tag) => typeof tag === "string") : [];
-  } catch {
-    return [];
-  }
-}
-function readAudience(shareId2, text2) {
-  let parsed;
-  try {
-    parsed = JSON.parse(text2);
-  } catch {
-    parsed = void 0;
-  }
-  const audience = parseAudience(parsed);
-  if (audience === void 0) throw new LibraryError(`share ${shareId2} has an unreadable audience in library.db`);
-  return audience;
-}
-function shareUrl(baseUrl, remoteId) {
-  return `${baseUrl.replace(/\/+$/, "")}/a/${encodeURIComponent(remoteId)}`;
-}
-function shareFromRecord(record2) {
-  return {
-    id: record2.id,
-    artifactId: record2.artifact_id,
-    host: record2.host,
-    remoteId: record2.remote_id,
-    baseUrl: record2.base_url,
-    key: record2.key,
-    ownerToken: record2.owner_token,
-    audience: readAudience(record2.id, record2.audience),
-    version: record2.version,
-    versionAt: record2.version_at,
-    allowComments: record2.allow_comments === 1,
-    createdAt: record2.created_at,
-    ...record2.expires_at === null ? {} : { expiresAt: record2.expires_at },
-    ...record2.revoked_at === null ? {} : { revokedAt: record2.revoked_at },
-    ...record2.comments_seen_at === null ? {} : { commentsSeenAt: record2.comments_seen_at }
-  };
-}
-function commentFromRecord(record2) {
-  const anchor = record2.anchor === null ? void 0 : parseCommentAnchor(JSON.parse(record2.anchor));
-  return {
-    id: record2.id,
-    shareId: record2.share_id,
-    author: record2.author,
-    body: record2.body,
-    ...anchor === void 0 ? {} : { anchor },
-    version: record2.version,
-    createdAt: record2.created_at,
-    ...record2.read_at === null ? {} : { readAt: record2.read_at },
-    ...record2.resolved_at === null ? {} : { resolvedAt: record2.resolved_at }
-  };
-}
-
-// ../src/library/schema.ts
-var SCHEMA_VERSION = 3;
-var DISCARDED_RETENTION_MS = 30 * 24 * 60 * 60 * 1e3;
-var SCHEMA = `
-CREATE TABLE artifacts(
-  id TEXT PRIMARY KEY,
-  path TEXT NOT NULL,
-  path_key TEXT NOT NULL UNIQUE,
-  name TEXT NOT NULL COLLATE NOCASE, title TEXT, note TEXT, tags TEXT NOT NULL DEFAULT '[]',
-  kind TEXT NOT NULL, mime TEXT NOT NULL,
-  size INTEGER NOT NULL, mtime_ms REAL NOT NULL,
-  width INTEGER, height INTEGER, duration_ms INTEGER,
-  workspace TEXT, session_id TEXT,
-  source TEXT NOT NULL CHECK(source IN ('present','stamp','human')),
-  starred INTEGER NOT NULL DEFAULT 0,
-  state TEXT NOT NULL DEFAULT 'live' CHECK(state IN ('live','missing','discarded')),
-  created_at INTEGER NOT NULL, presented_at INTEGER NOT NULL,
-  opened_at INTEGER, discarded_at INTEGER, thumb TEXT
-);
-CREATE INDEX artifacts_recent ON artifacts(presented_at DESC, id) WHERE state != 'discarded';
-CREATE INDEX artifacts_ws ON artifacts(workspace, presented_at DESC, id) WHERE state != 'discarded';
-CREATE INDEX artifacts_kind ON artifacts(kind, presented_at DESC, id) WHERE state != 'discarded';
-CREATE INDEX artifacts_live ON artifacts(state) WHERE state != 'discarded';
-CREATE INDEX artifacts_name ON artifacts(name, id) WHERE state != 'discarded';
-CREATE INDEX artifacts_size ON artifacts(size DESC, id) WHERE state != 'discarded';
-CREATE INDEX artifacts_opened ON artifacts(opened_at DESC, id) WHERE state != 'discarded';
-CREATE INDEX artifacts_starred ON artifacts(presented_at DESC, id) WHERE starred = 1 AND state != 'discarded';
-CREATE INDEX artifacts_discarded ON artifacts(discarded_at DESC, id) WHERE state = 'discarded';
-CREATE VIRTUAL TABLE artifacts_fts USING fts5(name, title, note, tags, path,
-  content='artifacts', content_rowid='rowid', tokenize='trigram');
-CREATE TRIGGER artifacts_fts_insert AFTER INSERT ON artifacts BEGIN
-  INSERT INTO artifacts_fts(rowid, name, title, note, tags, path)
-  VALUES (new.rowid, new.name, new.title, new.note, new.tags, new.path);
-END;
-CREATE TRIGGER artifacts_fts_delete AFTER DELETE ON artifacts BEGIN
-  INSERT INTO artifacts_fts(artifacts_fts, rowid, name, title, note, tags, path)
-  VALUES ('delete', old.rowid, old.name, old.title, old.note, old.tags, old.path);
-END;
-CREATE TRIGGER artifacts_fts_update AFTER UPDATE OF name, title, note, tags, path ON artifacts
-WHEN old.name IS NOT new.name OR old.title IS NOT new.title OR old.note IS NOT new.note
-  OR old.tags IS NOT new.tags OR old.path IS NOT new.path BEGIN
-  INSERT INTO artifacts_fts(artifacts_fts, rowid, name, title, note, tags, path)
-  VALUES ('delete', old.rowid, old.name, old.title, old.note, old.tags, old.path);
-  INSERT INTO artifacts_fts(rowid, name, title, note, tags, path)
-  VALUES (new.rowid, new.name, new.title, new.note, new.tags, new.path);
-END;
-CREATE TABLE shares(
-  id TEXT PRIMARY KEY, artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
-  host TEXT NOT NULL,
-  remote_id TEXT NOT NULL, base_url TEXT NOT NULL, key TEXT NOT NULL, owner_token TEXT NOT NULL,
-  audience TEXT NOT NULL,
-  version INTEGER NOT NULL, version_at INTEGER NOT NULL, allow_comments INTEGER NOT NULL,
-  created_at INTEGER NOT NULL, expires_at INTEGER, revoked_at INTEGER,
-  comments_seen_at INTEGER
-);
-CREATE INDEX shares_artifact ON shares(artifact_id, created_at);
-CREATE INDEX shares_live ON shares(artifact_id) WHERE revoked_at IS NULL;
-CREATE TABLE comments(
-  id TEXT PRIMARY KEY, share_id TEXT NOT NULL REFERENCES shares(id) ON DELETE CASCADE,
-  author TEXT NOT NULL, body TEXT NOT NULL, anchor TEXT, version INTEGER NOT NULL,
-  created_at INTEGER NOT NULL, read_at INTEGER, resolved_at INTEGER
-);
-CREATE INDEX comments_share ON comments(share_id, created_at);
-CREATE INDEX comments_unread ON comments(share_id) WHERE read_at IS NULL;
-`;
-var MIGRATIONS = {
-  1: (db) => db.exec(`
-ALTER TABLE shares ADD COLUMN version_at INTEGER NOT NULL DEFAULT 0;
-UPDATE shares SET version_at = created_at;
-`),
-  2: rehomeWorkspaces
-};
-function readVersion(db) {
-  const statement = db.prepare("PRAGMA user_version");
-  try {
-    return statement.get()?.user_version ?? 0;
-  } finally {
-    statement.finalize();
-  }
-}
-function upgrade(db, workspaceOf) {
-  const version2 = readVersion(db);
-  if (version2 === 0) {
-    db.exec(SCHEMA);
-  } else {
-    for (let step = version2; step < SCHEMA_VERSION; step++) {
-      const migration = MIGRATIONS[step];
-      if (migration === void 0) throw new LibraryError(`library.db is schema version ${version2} and has no upgrade path to ${SCHEMA_VERSION}.`);
-      migration(db, workspaceOf);
-    }
-  }
-  db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
-}
-function prepareDatabase(db, now, workspaceOf) {
-  if (readVersion(db) < SCHEMA_VERSION) {
-    db.exec("BEGIN IMMEDIATE");
-    try {
-      if (readVersion(db) < SCHEMA_VERSION) upgrade(db, workspaceOf);
-      db.exec("COMMIT");
-    } catch (error51) {
-      db.exec("ROLLBACK");
-      throw error51;
-    }
-  }
-  const version2 = readVersion(db);
-  if (version2 !== SCHEMA_VERSION) {
-    throw new LibraryError(`library.db is schema version ${version2}; this Dimension reads version ${SCHEMA_VERSION}. Update Dimension.`);
-  }
-  const purge = db.prepare("DELETE FROM artifacts WHERE state = 'discarded' AND discarded_at < ?");
-  try {
-    purge.run(now - DISCARDED_RETENTION_MS);
-  } finally {
-    purge.finalize();
-  }
-}
-function rehomeWorkspaces(db, workspaceOf) {
-  const distinct = db.prepare("SELECT DISTINCT workspace FROM artifacts WHERE workspace IS NOT NULL");
-  let moves;
-  try {
-    moves = distinct.all().map(({ workspace }) => [workspace, workspaceOf(workspace)]).filter(([from, to]) => from !== to);
-  } finally {
-    distinct.finalize();
-  }
-  if (moves.length === 0) return;
-  const update = db.prepare("UPDATE artifacts SET workspace = ? WHERE workspace = ?");
-  try {
-    for (const [from, to] of moves) update.run(to, from);
-  } finally {
-    update.finalize();
-  }
-}
+// ../src/library/tags.ts
+var MAX_TAGS = 24;
+var MAX_TAG_CHARS = 48;
 
 // ../src/library/trash.ts
 import { execFile } from "node:child_process";
@@ -33244,494 +32569,15 @@ async function defaultTrash(path3) {
   }
 }
 
-// ../src/library/thumbs.ts
-import { readdir, rm } from "node:fs/promises";
-import { join as join2 } from "node:path";
-
-// ../../../lib/durable-file.mjs
-import { randomBytes as randomBytes2 } from "node:crypto";
-import * as fs from "node:fs";
-import * as path from "node:path";
-var BACKUP_SUFFIX = ".bak";
-var RENAME_RETRY_CODES = { EPERM: true, EBUSY: true, EACCES: true };
-var RENAME_BACKOFF_MS = [1, 2, 4, 8, 16, 32, 64, 128, 256, 256, 256, 256, 256];
-var syncSleepCell = new Int32Array(new SharedArrayBuffer(4));
-var foldersHaveNoFsync = process.platform === "win32";
-var filesHaveNoModes = process.platform === "win32";
-var DurableFileUnreadableError = class extends Error {
-  constructor(filePath, reason, quarantinedAt) {
-    super(
-      `${filePath} could not be read (${reason}) and has no readable backup; it was left in place${quarantinedAt ? ` and copied to ${quarantinedAt}` : ""}. Restore it before writing.`
-    );
-    this.name = "DurableFileUnreadableError";
-    this.filePath = filePath;
-    this.reason = reason;
-    this.quarantinedAt = quarantinedAt;
-  }
-};
-function backupPathOf(filePath) {
-  return `${filePath}${BACKUP_SUFFIX}`;
-}
-function parseJsonBytes(bytes) {
-  return JSON.parse(bytes.toString("utf8"));
-}
-var codeOf = (error51) => typeof error51 === "object" && error51 !== null ? error51.code : void 0;
-var isMissing = (error51) => codeOf(error51) === "ENOENT";
-var isHeldByAnotherProcess = (error51) => Object.hasOwn(RENAME_RETRY_CODES, codeOf(error51));
-var stagingPathOf = (filePath) => `${filePath}.${process.pid}.${randomBytes2(4).toString("hex")}.tmp`;
-var toBuffer = (data) => typeof data === "string" ? Buffer.from(data, "utf8") : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
-function defectOf(bytes) {
-  if (bytes.length === 0) return "zero-length";
-  for (let index = 0; index < bytes.length; index++) if (bytes[index] !== 0) return void 0;
-  return "NUL-filled";
-}
-function parsesWhole(bytes, parse4) {
-  if (defectOf(bytes) !== void 0) return false;
-  try {
-    parse4(bytes);
-    return true;
-  } catch {
-    return false;
-  }
-}
-var permissionsOf = (stats) => stats === void 0 || filesHaveNoModes ? void 0 : stats.mode & 511;
-async function existingMode(filePath) {
-  if (filesHaveNoModes) return void 0;
-  try {
-    return permissionsOf(await fs.promises.stat(filePath));
-  } catch (error51) {
-    if (isMissing(error51)) return void 0;
-    throw error51;
-  }
-}
-var narrowerMode = (left, right) => left === void 0 ? right : right === void 0 ? left : left & right;
-async function fsyncDirectory(directory) {
-  if (foldersHaveNoFsync) return;
-  let handle;
-  try {
-    handle = await fs.promises.open(directory, "r");
-    await handle.sync();
-  } catch {
-    return;
-  } finally {
-    await handle?.close();
-  }
-}
-async function stage(stagedPath, bytes, mode) {
-  const handle = await fs.promises.open(stagedPath, "wx", mode);
-  try {
-    if (mode !== void 0 && !filesHaveNoModes) await handle.chmod(mode);
-    await handle.writeFile(bytes);
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-}
-async function renameOverHeldTarget(from, to) {
-  for (const backoffMs of RENAME_BACKOFF_MS) {
-    try {
-      await fs.promises.rename(from, to);
-      return;
-    } catch (error51) {
-      if (!isHeldByAnotherProcess(error51)) throw error51;
-    }
-    await new Promise((resolve4) => setTimeout(resolve4, backoffMs));
-  }
-  await fs.promises.rename(from, to);
-}
-async function publish(targetPath, bytes, mode) {
-  const stagedPath = stagingPathOf(targetPath);
-  try {
-    await stage(stagedPath, bytes, mode);
-    await renameOverHeldTarget(stagedPath, targetPath);
-  } catch (error51) {
-    await fs.promises.rm(stagedPath, { force: true });
-    throw error51;
-  }
-}
-async function readPrevious(filePath) {
-  let handle;
-  try {
-    handle = await fs.promises.open(filePath, "r");
-  } catch (error51) {
-    if (isMissing(error51)) return void 0;
-    throw error51;
-  }
-  try {
-    return { mode: permissionsOf(await handle.stat()), bytes: await handle.readFile() };
-  } finally {
-    await handle.close();
-  }
-}
-async function writeFileAtomic(filePath, data, options2 = {}) {
-  const directory = path.dirname(filePath);
-  await fs.promises.mkdir(directory, { recursive: true });
-  const bytes = toBuffer(data);
-  const backup = options2.backup;
-  if (backup === void 0) {
-    await publish(filePath, bytes, options2.mode ?? await existingMode(filePath));
-  } else {
-    const previous = await readPrevious(filePath);
-    if (previous !== void 0 && parsesWhole(previous.bytes, backup.parse)) {
-      await publish(backupPathOf(filePath), previous.bytes, narrowerMode(options2.mode, previous.mode));
-    }
-    await publish(filePath, bytes, options2.mode ?? previous?.mode);
-  }
-  await fsyncDirectory(directory);
-}
-async function readIfPresent(filePath) {
-  try {
-    return await fs.promises.readFile(filePath);
-  } catch (error51) {
-    if (isMissing(error51)) return void 0;
-    throw error51;
-  }
-}
-var quarantineName = (filePath, stats) => `${filePath}.corrupt-${stats ? Math.trunc(stats.mtimeMs).toString(36) : Date.now().toString(36)}`;
-var describeFailure = (error51) => error51 instanceof Error ? error51.message : String(error51);
-async function quarantine(filePath, bytes) {
-  try {
-    const stats = await fs.promises.stat(filePath).catch(() => void 0);
-    const target = quarantineName(filePath, stats);
-    const existing = await fs.promises.lstat(target).catch((error51) => {
-      if (isMissing(error51)) return void 0;
-      throw error51;
-    });
-    if (existing === void 0) await publish(target, bytes, permissionsOf(stats));
-    return target;
-  } catch (error51) {
-    console.error(`Could not keep a copy of the unreadable ${filePath}: ${describeFailure(error51)}`);
-    return void 0;
-  }
-}
-function parseBytes(bytes, parse4) {
-  const defect = defectOf(bytes);
-  if (defect !== void 0) return { ok: false, reason: defect };
-  try {
-    return { ok: true, value: parse4(bytes) };
-  } catch (error51) {
-    return { ok: false, reason: describeFailure(error51) };
-  }
-}
-function recoverFromBackup(filePath, reason, quarantinedAt, backup, parse4) {
-  const restored = backup === void 0 ? void 0 : parseBytes(backup, parse4);
-  const kept = quarantinedAt ? ` (kept as ${quarantinedAt})` : "";
-  if (restored?.ok) {
-    console.error(`${filePath} was unreadable (${reason})${kept}; read from its backup.`);
-    return restored.value;
-  }
-  console.error(`${filePath} is unreadable (${reason})${kept} and has no readable backup.`);
-  throw new DurableFileUnreadableError(filePath, reason, quarantinedAt);
-}
-async function readDurableFile(filePath, parse4, options2 = {}) {
-  const bytes = await readIfPresent(filePath);
-  if (bytes === void 0) {
-    const backup = await readIfPresent(backupPathOf(filePath));
-    if (backup === void 0) return void 0;
-    return recoverFromBackup(filePath, "missing while its backup exists", void 0, backup, parse4);
-  }
-  const parsed = parseBytes(bytes, parse4);
-  if (parsed.ok) return parsed.value;
-  const quarantinedAt = options2.keepDamagedCopy === false ? void 0 : await quarantine(filePath, bytes);
-  return recoverFromBackup(filePath, parsed.reason, quarantinedAt, await readIfPresent(backupPathOf(filePath)), parse4);
-}
-async function removeDurableFile(filePath) {
-  const directory = path.dirname(filePath);
-  await fs.promises.rm(backupPathOf(filePath), { force: true });
-  await fsyncDirectory(directory);
-  await fs.promises.rm(filePath, { force: true });
-  await fsyncDirectory(directory);
-}
-async function removeSecretCopies(filePath) {
-  const directory = path.dirname(filePath);
-  const quarantinePrefix = `${path.basename(filePath)}.corrupt-`;
-  const entries = await fs.promises.readdir(directory).catch((error51) => {
-    if (isMissing(error51)) return [];
-    throw error51;
-  });
-  const copies = [backupPathOf(filePath), ...entries.filter((name) => name.startsWith(quarantinePrefix)).map((name) => path.join(directory, name))];
-  for (const copy of copies) await fs.promises.rm(copy, { force: true });
-}
-async function writeSecretFileAtomic(filePath, data, options2 = {}) {
-  await writeFileAtomic(filePath, data, { mode: options2.mode });
-  await removeSecretCopies(filePath);
-  await fsyncDirectory(path.dirname(filePath));
-}
-async function removeSecretFile(filePath) {
-  const directory = path.dirname(filePath);
-  await removeSecretCopies(filePath);
-  await fs.promises.rm(filePath, { force: true });
-  await fsyncDirectory(directory);
-}
-
-// ../src/thumbnail.ts
-var MAX_THUMB_BYTES = 150 * 1024;
-var MAX_THUMB_SOURCE_BYTES = 25 * 1024 * 1024;
-
-// ../src/library/thumbs.ts
-var EXTENSIONS = { "image/webp": "webp", "image/png": "png", "image/jpeg": "jpg" };
-var THUMB_CONTENT_TYPES = { webp: "image/webp", png: "image/png", jpg: "image/jpeg" };
-var THUMB_FILE_NAME = /^[A-Za-z0-9]{8,40}\.(webp|png|jpg)$/;
-function matchesMime(bytes, mime) {
-  if (mime === "image/png") return bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71;
-  if (mime === "image/jpeg") return bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
-  return Buffer.from(bytes.subarray(0, 4)).toString("latin1") === "RIFF" && Buffer.from(bytes.subarray(8, 12)).toString("latin1") === "WEBP";
-}
-async function writeThumb(directory, id2, bytes, mime) {
-  if (bytes.length === 0 || bytes.length > MAX_THUMB_BYTES) {
-    throw new LibraryError(`a thumbnail is 1 byte to ${MAX_THUMB_BYTES} bytes; this one is ${bytes.length}`);
-  }
-  if (!matchesMime(bytes, mime)) throw new LibraryError(`the thumbnail bytes are not ${mime}`);
-  const name = `${id2}.${EXTENSIONS[mime]}`;
-  await writeFileAtomic(join2(directory, name), bytes);
-  await removeThumbs(directory, id2, name);
-  return name;
-}
-async function removeThumbs(directory, id2, keep) {
-  let entries;
-  try {
-    entries = await readdir(directory);
-  } catch (error51) {
-    if (hasCode(error51, "ENOENT")) return;
-    throw error51;
-  }
-  const own = entries.filter((entry) => entry !== keep && entry.startsWith(`${id2}.`));
-  await Promise.all(own.map((entry) => rm(join2(directory, entry), { force: true })));
-}
-
-// ../src/library/workspace-root.ts
-import { existsSync, readFileSync as readFileSync2, statSync as statSync2 } from "node:fs";
-import { basename as basename3, dirname as dirname3, join as join3, relative, resolve as resolve2 } from "node:path";
-var SESSION_ORIGIN_FILE = "inso-session-origin";
-var MAX_HOPS = 4;
-var RELOAD_MIN_MS = 5e3;
-var ProjectsFile = external_exports.object({ projects: external_exports.array(external_exports.object({ path: external_exports.string().trim().min(1) }).loose()) }).loose();
-var OwnersFile = external_exports.object({
-  owners: external_exports.record(external_exports.string(), external_exports.object({ root: external_exports.string().min(1), origin: external_exports.string().min(1), mapsSubpaths: external_exports.boolean().optional() }).loose())
-}).loose();
-function createWorkspaceResolver(options2) {
-  const projectsFile = options2.projectsFile ?? join3(options2.home, "projects.json");
-  const ledgerFile = join3(options2.home, "worktree-owners.json");
-  const now = options2.now ?? Date.now;
-  const placed = /* @__PURE__ */ new Map();
-  let roots = [];
-  let owners = /* @__PURE__ */ new Map();
-  let stamps;
-  let checkedAt = Number.NEGATIVE_INFINITY;
-  function refresh() {
-    const moment = now();
-    if (moment - checkedAt < RELOAD_MIN_MS) return;
-    checkedAt = moment;
-    const next = `${fileStamp(projectsFile)}|${fileStamp(ledgerFile)}`;
-    if (next === stamps) return;
-    stamps = next;
-    roots = readRoots(projectsFile);
-    owners = readOwners(ledgerFile);
-    placed.clear();
-  }
-  return (cwd) => {
-    refresh();
-    const start = resolve2(cwd);
-    const known = placed.get(start);
-    if (known !== void 0) return known;
-    const chain = ownershipChain(start, owners);
-    let claimed;
-    for (const { at, worktree } of chain) {
-      claimed = roots.find(({ base }) => within(at, base) && (worktree === void 0 || within(base, worktree)))?.path;
-      if (claimed !== void 0) break;
-    }
-    const answer2 = claimed ?? chain[chain.length - 1]?.path ?? start;
-    placed.set(start, answer2);
-    return answer2;
-  };
-}
-function ownershipChain(start, owners) {
-  const chain = [];
-  let home = start;
-  for (let hops = MAX_HOPS; hops > 0; hops -= 1) {
-    const linked = linkedWorktreeOf(home);
-    if (linked === void 0) {
-      const gone = recordedOwnerOf(owners, home);
-      if (gone === void 0 || existsSync(gone.root)) break;
-      chain.push({ path: home, at: comparable2(home), worktree: comparable2(gone.root) });
-      home = gone.mapsSubpaths ? join3(gone.origin, relative(gone.root, home)) : resolve2(gone.origin);
-      continue;
-    }
-    chain.push({ path: home, at: comparable2(home), worktree: comparable2(linked.root) });
-    const origin = readText(join3(linked.gitDir, SESSION_ORIGIN_FILE))?.trim();
-    const mapsSubpaths = !origin || comparable2(origin) === comparable2(linked.mainCheckout);
-    home = mapsSubpaths ? join3(linked.mainCheckout, relative(linked.root, home)) : resolve2(origin);
-  }
-  chain.push({ path: home, at: comparable2(home) });
-  return chain;
-}
-function recordedOwnerOf(owners, cwd) {
-  let at = comparable2(cwd);
-  for (; ; ) {
-    const hit = owners.get(at);
-    if (hit !== void 0) return hit;
-    const cut = at.lastIndexOf("/");
-    if (cut <= 0 || /^[a-z]:$/i.test(at.slice(0, cut))) return void 0;
-    at = at.slice(0, cut);
-  }
-}
-function linkedWorktreeOf(cwd) {
-  let dir = cwd;
-  for (; ; ) {
-    const dotGit = join3(dir, ".git");
-    const entry = entryAt(dotGit);
-    if (entry === "directory") return void 0;
-    if (entry === "file") {
-      const linked = readLinkedWorktree(dir, dotGit);
-      if (linked !== "not-linked") return linked;
-    }
-    const parent = dirname3(dir);
-    if (parent === dir) return void 0;
-    dir = parent;
-  }
-}
-function readLinkedWorktree(root, dotGit) {
-  const gitDirRef = /^gitdir:\s*(.+)$/m.exec(readText(dotGit) ?? "")?.[1]?.trim();
-  if (!gitDirRef) return "not-linked";
-  const gitDir = resolve2(root, gitDirRef);
-  const commonRef = readText(join3(gitDir, "commondir"))?.trim();
-  if (!commonRef) return "not-linked";
-  const commonDir = resolve2(gitDir, commonRef);
-  const configured = coreWorktree(readText(join3(commonDir, "config")));
-  const mainCheckout = configured ? resolve2(commonDir, configured) : basename3(commonDir) === ".git" ? dirname3(commonDir) : void 0;
-  return mainCheckout ? { root, gitDir, mainCheckout } : void 0;
-}
-function coreWorktree(config2) {
-  if (!config2) return void 0;
-  let inCore = false;
-  for (const raw of config2.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (line.startsWith("[")) {
-      inCore = /^\[\s*core\s*\]/i.test(line);
-      continue;
-    }
-    if (!inCore) continue;
-    const value = /^worktree\s*=\s*(.*)$/i.exec(line)?.[1]?.trim();
-    if (value) return value.replace(/^"(.*)"$/, "$1");
-  }
-  return void 0;
-}
-function readRoots(file2) {
-  const parsed = ProjectsFile.safeParse(readJson(file2));
-  if (!parsed.success) return [];
-  return parsed.data.projects.map(({ path: path3 }) => ({ path: resolve2(path3), base: comparable2(path3) })).sort((left, right) => right.base.length - left.base.length);
-}
-function readOwners(file2) {
-  const parsed = OwnersFile.safeParse(readJson(file2));
-  if (!parsed.success) return /* @__PURE__ */ new Map();
-  return new Map(Object.entries(parsed.data.owners).map(([key, { root, origin, mapsSubpaths }]) => [key, { root, origin, mapsSubpaths: mapsSubpaths === true }]));
-}
-function comparable2(value) {
-  const flat = resolve2(value).replaceAll("\\", "/").replace(/\/+$/, "");
-  return process.platform === "win32" || process.platform === "darwin" ? flat.toLowerCase() : flat;
-}
-function within(inner, outer) {
-  return inner === outer || inner.startsWith(`${outer}/`);
-}
-function entryAt(path3) {
-  try {
-    const entry = statSync2(path3, { throwIfNoEntry: false });
-    return entry?.isDirectory() ? "directory" : entry ? "file" : void 0;
-  } catch {
-    return void 0;
-  }
-}
-function fileStamp(file2) {
-  try {
-    const stat5 = statSync2(file2);
-    return `${stat5.mtimeMs}:${stat5.size}`;
-  } catch {
-    return "";
-  }
-}
-function readJson(file2) {
-  try {
-    return JSON.parse(readFileSync2(file2, "utf8"));
-  } catch {
-    return void 0;
-  }
-}
-function readText(file2) {
-  try {
-    return readFileSync2(file2, "utf8");
-  } catch {
-    return void 0;
-  }
-}
-
-// ../src/library/library.ts
+// ../src/library/palace-library.ts
 var HEAD_BYTES = 512;
 var CHECK_BATCH = 32;
 var MAX_CHECK_IDS = 200;
-var STATEMENT_CACHE_LIMIT = 256;
 var MAX_TITLE_CHARS = 200;
 var MAX_NOTE_CHARS = 4e3;
-var MAX_FACET_WORKSPACES = 500;
-var CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 var READ_FLAGS = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0);
-var PRIVATE_DIRECTORY_MODE = 448;
-var MEMO_LIMIT = 128;
-var SHARE_COLUMNS = {
-  version: "version",
-  versionAt: "version_at",
-  audience: "audience",
-  expiresAt: "expires_at",
-  revokedAt: "revoked_at",
-  allowComments: "allow_comments",
-  commentsSeenAt: "comments_seen_at"
-};
-var UPSERT_ARTIFACT = `
-INSERT INTO artifacts(id, path, path_key, name, title, note, tags, kind, mime, size, mtime_ms, width, height,
-  workspace, session_id, source, created_at, presented_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, COALESCE(?7, '[]'), ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?17)
-ON CONFLICT(path_key) DO UPDATE SET
-  path = excluded.path, name = excluded.name,
-  title = COALESCE(?5, title), note = COALESCE(?6, note), tags = COALESCE(?7, tags),
-  kind = excluded.kind, mime = excluded.mime, size = excluded.size, mtime_ms = excluded.mtime_ms,
-  width = COALESCE(excluded.width, width), height = COALESCE(excluded.height, height),
-  workspace = COALESCE(?14, workspace), session_id = COALESCE(?15, session_id),
-  state = 'live', presented_at = ?17, discarded_at = NULL
-WHERE artifacts.state != 'discarded' OR ?16 = 'human' OR excluded.mtime_ms > artifacts.discarded_at
-`;
-var SUMMARY_SELECT = `SELECT s.id, s.artifact_id, s.host, s.remote_id, s.base_url, s.audience, s.version, s.version_at, s.allow_comments, s.expires_at, s.revoked_at,
-	(SELECT COUNT(*) FROM comments c WHERE c.share_id = s.id) AS comments,
-	(SELECT COUNT(*) FROM comments c WHERE c.share_id = s.id AND c.read_at IS NULL) AS unread
-FROM shares s`;
-var COMMENT_SELECT = `SELECT c.*, s.base_url AS share_base_url, s.remote_id AS share_remote_id
-FROM comments c JOIN shares s ON s.id = c.share_id`;
-function summaryFromRecord(record2) {
-  return {
-    id: record2.id,
-    host: record2.host,
-    url: shareUrl(record2.base_url, record2.remote_id),
-    audience: readAudience(record2.id, record2.audience),
-    version: record2.version,
-    versionAt: record2.version_at,
-    allowComments: record2.allow_comments === 1,
-    ...record2.expires_at === null ? {} : { expiresAt: record2.expires_at },
-    ...record2.revoked_at === null ? {} : { revokedAt: record2.revoked_at },
-    comments: record2.comments,
-    unread: record2.unread
-  };
-}
-function commentWithUrl(record2) {
-  return { ...commentFromRecord(record2), shareUrl: shareUrl(record2.share_base_url, record2.share_remote_id) };
-}
-function newId(now) {
-  let time3 = "";
-  let remaining = now;
-  for (let digit = 0; digit < 10; digit++) {
-    time3 = `${CROCKFORD.charAt(remaining % 32)}${time3}`;
-    remaining = Math.floor(remaining / 32);
-  }
-  const random = crypto.getRandomValues(new Uint8Array(10));
-  return time3 + Array.from(random, (byte) => CROCKFORD.charAt(byte % 32)).join("");
-}
+var LIBRARY_CAUSE = "library";
+var THUMB_EXTENSIONS = { "image/webp": "webp", "image/png": "png", "image/jpeg": "jpg" };
 function cleanText(field, value, max) {
   if (value === void 0 || value === null) return value;
   const trimmed = value.trim();
@@ -33754,167 +32600,256 @@ function cleanTags(tags) {
   if (clean.length > MAX_TAGS) throw new LibraryError(`an artifact takes at most ${MAX_TAGS} tags`);
   return clean;
 }
-async function createLibrary(options2) {
-  const now = options2.now ?? Date.now;
+function thumbMimeOf(bytes) {
+  if (bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71) return "image/png";
+  if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return "image/jpeg";
+  if (Buffer.from(bytes.subarray(0, 4)).toString("latin1") === "RIFF" && Buffer.from(bytes.subarray(8, 12)).toString("latin1") === "WEBP") return "image/webp";
+  return void 0;
+}
+function shareUrl(baseUrl, remoteId) {
+  return `${baseUrl.replace(/\/+$/, "")}/a/${encodeURIComponent(remoteId)}`;
+}
+function blobFile(home, sha256) {
+  return join(home, "palace", "personal", "blobs", "sha256", sha256.slice(0, 2), sha256.slice(2, 4), sha256);
+}
+function anchorOf(typed) {
+  if (typed === null) return void 0;
+  switch (typed.kind) {
+    case "text":
+      return { text: { quote: typed.anchor.quote, prefix: typed.anchor.prefix, suffix: typed.anchor.suffix } };
+    case "spatial":
+      return {
+        shape: typed.anchor.shape,
+        ...typed.anchor.page === void 0 ? {} : { page: typed.anchor.page },
+        ...typed.anchor.atMs === void 0 ? {} : { startMs: typed.anchor.atMs }
+      };
+    case "temporal":
+      return { startMs: typed.anchor.startMs, ...typed.anchor.endMs === void 0 ? {} : { endMs: typed.anchor.endMs } };
+    default:
+      return void 0;
+  }
+}
+function summaryOf(view) {
+  return {
+    id: view.shareId,
+    host: view.host,
+    url: shareUrl(view.baseUrl ?? "", view.remoteId ?? view.shareId),
+    audience: view.audience,
+    version: view.version,
+    versionAt: view.versionAt,
+    allowComments: view.allowComments,
+    ...view.expiresAt === null ? {} : { expiresAt: view.expiresAt },
+    ...view.revokedAt === null ? {} : { revokedAt: view.revokedAt },
+    comments: view.comments,
+    unread: view.unread
+  };
+}
+function rowOf(view) {
+  if (view.secret === null) throw new LibraryError(`this session cannot read the keys of share ${view.shareId}`);
+  return {
+    id: view.shareId,
+    artifactId: view.recordId,
+    host: view.host,
+    remoteId: view.remoteId ?? "",
+    baseUrl: view.baseUrl ?? "",
+    key: view.secret.contentKey,
+    ownerToken: view.secret.ownerToken,
+    audience: view.audience,
+    version: view.version,
+    versionAt: view.versionAt,
+    allowComments: view.allowComments,
+    createdAt: view.createdAt,
+    ...view.expiresAt === null ? {} : { expiresAt: view.expiresAt },
+    ...view.revokedAt === null ? {} : { revokedAt: view.revokedAt },
+    ...view.commentsSeenAt === null ? {} : { commentsSeenAt: view.commentsSeenAt }
+  };
+}
+function commentOf(view, shareUrls) {
+  const anchor = anchorOf(view.anchor);
+  return {
+    id: view.annotationId,
+    shareId: view.shareId ?? "",
+    ...view.remoteId === null ? {} : { remoteId: view.remoteId },
+    author: view.authorName,
+    body: view.body,
+    ...anchor === void 0 ? {} : { anchor },
+    createdAt: view.createdAt,
+    ...view.readAt === null ? {} : { readAt: view.readAt },
+    ...view.resolvedAt === null ? {} : { resolvedAt: view.resolvedAt },
+    shareUrl: shareUrls.get(view.shareId ?? "") ?? ""
+  };
+}
+function workspaceOfPlace(placePath, workspaces) {
+  return workspaces.find((workspace) => placePath.startsWith(workspace));
+}
+function createPalaceLibrary(options2) {
+  const { home, link } = options2;
   const platform = options2.platform ?? process.platform;
   const revokeRemote2 = options2.revokeRemote ?? revokeRemote;
   const trashFile = options2.trash ?? ((path3) => moveToTrash(path3, platform));
-  const directory = join4(options2.home, "artifacts");
-  const thumbsDirectory = join4(directory, "thumbs");
-  await mkdir(thumbsDirectory, { recursive: true, mode: PRIVATE_DIRECTORY_MODE });
-  if (process.platform !== "win32") await chmod2(directory, PRIVATE_DIRECTORY_MODE);
-  const databaseFile = join4(directory, "library.db");
-  const workspaceOf = createWorkspaceResolver({ home: options2.home, ...options2.projectsFile === void 0 ? {} : { projectsFile: options2.projectsFile } });
-  const db = await openDriver(databaseFile);
-  try {
-    prepareDatabase(db, now(), workspaceOf);
-    await restrictDatabaseFiles(databaseFile);
-  } catch (error51) {
-    db.close();
-    throw error51;
-  }
-  const statements = /* @__PURE__ */ new Map();
-  function releaseStatements() {
-    for (const statement of statements.values()) statement.finalize();
-    statements.clear();
-  }
-  function sql(text2) {
-    let statement = statements.get(text2);
-    if (statement === void 0) {
-      if (statements.size >= STATEMENT_CACHE_LIMIT) releaseStatements();
-      statement = db.prepare(text2);
-      statements.set(text2, statement);
+  const sessionWorkspaces = /* @__PURE__ */ new Map();
+  let knownWorkspaces;
+  const write = (ref, batch) => link.write(ref, batch, LIBRARY_CAUSE);
+  async function workspacePaths(ref) {
+    const revision2 = await link.query(ref, { q: "revision" });
+    if (knownWorkspaces?.revision !== revision2) {
+      const facets2 = await link.query(ref, { q: "fileFacets" });
+      knownWorkspaces = { revision: revision2, paths: facets2.workspaces.map((workspace) => workspace.value) };
     }
-    return statement;
+    return knownWorkspaces.paths;
   }
-  function rowOf(id2) {
-    return sql("SELECT * FROM artifacts WHERE id = ?").get(id2);
-  }
-  function requireRow(id2) {
-    const row = rowOf(id2);
-    if (row === void 0) throw new LibraryError(`no artifact ${id2} in the library`);
-    return row;
-  }
-  function summariesOf(ids) {
-    const byArtifact = /* @__PURE__ */ new Map();
-    if (ids.length === 0) return byArtifact;
-    const records = sql(`${SUMMARY_SELECT} WHERE s.artifact_id IN (${placeholders(ids.length)}) ORDER BY s.created_at, s.id`).all(...ids);
-    for (const record2 of records) {
-      const summary = summaryFromRecord(record2);
-      const list = byArtifact.get(record2.artifact_id);
-      if (list === void 0) byArtifact.set(record2.artifact_id, [summary]);
-      else list.push(summary);
-    }
-    return byArtifact;
-  }
-  function itemsOf(rows) {
-    const shares2 = summariesOf(rows.map((row) => row.id));
-    return rows.map((row) => ({
-      id: row.id,
-      path: row.path,
-      name: row.name,
-      ...row.title === null ? {} : { title: row.title },
-      ...row.note === null ? {} : { note: row.note },
-      tags: readTags(row.tags),
-      kind: row.kind,
-      mime: row.mime,
-      size: row.size,
-      mtimeMs: row.mtime_ms,
-      ...row.width === null ? {} : { width: row.width },
-      ...row.height === null ? {} : { height: row.height },
-      ...row.duration_ms === null ? {} : { durationMs: row.duration_ms },
-      ...row.workspace === null ? {} : { workspace: row.workspace },
-      ...row.session_id === null ? {} : { sessionId: row.session_id },
-      source: row.source,
-      starred: row.starred === 1,
-      state: row.state,
-      createdAt: row.created_at,
-      presentedAt: row.presented_at,
-      ...row.opened_at === null ? {} : { openedAt: row.opened_at },
-      ...row.discarded_at === null ? {} : { discardedAt: row.discarded_at },
-      hasThumb: row.thumb !== null,
-      shares: shares2.get(row.id) ?? []
-    }));
-  }
-  function itemOf(row) {
-    const [item] = itemsOf([row]);
-    if (item === void 0) throw new LibraryError(`artifact ${row.id} could not be read`);
-    return item;
-  }
-  const memo = /* @__PURE__ */ new Map();
-  let memoVersion = "";
-  function currentRevision() {
-    const own = sql("SELECT total_changes() AS n").get()?.n ?? 0;
-    const other = sql("PRAGMA data_version").get()?.data_version ?? 0;
-    return revisionMarker(own, other);
-  }
-  async function witnessed(write) {
-    const before = currentRevision();
-    const value = await write();
-    return { value, span: { before, after: currentRevision() } };
-  }
-  function remembered(key, compute) {
-    const version2 = currentRevision();
-    if (version2 !== memoVersion) {
-      memo.clear();
-      memoVersion = version2;
-    }
-    if (memo.has(key)) return memo.get(key);
-    const fresh = compute();
-    if (memo.size >= MEMO_LIMIT) memo.clear();
-    memo.set(key, fresh);
-    return fresh;
-  }
-  async function query(request) {
-    const plan = planList(request, now());
-    const rows = sql(plan.page.sql).all(...plan.page.params);
-    const more = rows.length > plan.limit;
-    const page = more ? rows.slice(0, plan.limit) : rows;
-    const last = page[page.length - 1];
-    const total = remembered(plan.total.key, () => sql(plan.total.sql).get(...plan.total.params)?.n ?? 0);
-    return {
-      items: itemsOf(page),
-      ...more && last !== void 0 ? { next: encodeCursor(plan.positionOf(last)) } : {},
-      total
-    };
-  }
-  async function facets(scope) {
-    const moment = now();
-    const bucket = Math.floor(moment / EXPIRY_RESOLUTION_MS);
-    return remembered(`facets ${JSON.stringify([scope.workspace ?? null, scope.state ?? "live", bucket])}`, () => {
-      const view = scope.state === "discarded" ? "a.state = 'discarded'" : "a.state != 'discarded'";
-      const inWorkspace = scope.workspace === void 0 ? "" : " AND a.workspace = ?";
-      const workspaceParams = scope.workspace === void 0 ? [] : [scope.workspace];
-      const kinds = {};
-      for (const row of sql(`SELECT a.kind AS kind, COUNT(*) AS n FROM artifacts a WHERE ${view}${inWorkspace} GROUP BY a.kind`).all(...workspaceParams)) {
-        kinds[row.kind] = row.n;
-      }
-      const workspaces = sql(
-        `SELECT a.workspace AS path, COUNT(*) AS count FROM artifacts a WHERE ${view} AND a.workspace IS NOT NULL GROUP BY a.workspace ORDER BY count DESC, a.workspace LIMIT ${MAX_FACET_WORKSPACES}`
-      ).all();
-      const tags = sql(
-        `SELECT MIN(j.value) AS tag, COUNT(*) AS count FROM artifacts a, json_each(a.tags) j WHERE ${view}${inWorkspace} AND ${HAS_TAGS} GROUP BY lower(j.value) ORDER BY count DESC, lower(j.value) LIMIT ${MAX_FACET_TAGS}`
-      ).all(...workspaceParams);
-      const count = (text2, ...params) => sql(text2).get(...params)?.n ?? 0;
+  async function itemsOf(ref, files) {
+    if (files.length === 0) return [];
+    const workspaces = await workspacePaths(ref);
+    return files.map((file2) => {
+      const workspace = workspaceOfPlace(file2.placePath, workspaces);
+      const { file: fields } = file2;
       return {
-        kinds,
-        workspaces,
-        tags,
-        starred: count(`SELECT COUNT(*) AS n FROM artifacts a WHERE a.starred = 1 AND a.state != 'discarded'${inWorkspace}`, ...workspaceParams),
-        shared: count(`SELECT COUNT(*) AS n FROM artifacts a WHERE a.state != 'discarded'${inWorkspace} AND a.id IN (${LIVE_SHARE_IDS})`, ...workspaceParams, moment),
-        discarded: count(`SELECT COUNT(*) AS n FROM artifacts a WHERE a.state = 'discarded'${inWorkspace}`, ...workspaceParams)
+        id: file2.recordId,
+        path: fields.originPath ?? "",
+        name: fields.name,
+        ...file2.title === fields.name ? {} : { title: file2.title },
+        ...fields.note === null ? {} : { note: fields.note },
+        tags: file2.tags,
+        kind: fields.fileKind,
+        mime: fields.mime,
+        size: fields.size,
+        mtimeMs: fields.mtimeMs ?? file2.updatedAt,
+        ...fields.width === null ? {} : { width: fields.width },
+        ...fields.height === null ? {} : { height: fields.height },
+        ...fields.durationMs === null ? {} : { durationMs: fields.durationMs },
+        ...workspace === void 0 ? {} : { workspace },
+        ...file2.madeIn === null ? {} : { sessionId: file2.madeIn },
+        source: fields.source,
+        starred: fields.starred,
+        state: fields.state,
+        createdAt: file2.createdAt,
+        presentedAt: file2.updatedAt,
+        ...fields.openedAt === null ? {} : { openedAt: fields.openedAt },
+        ...fields.discardedAt === null ? {} : { discardedAt: fields.discardedAt },
+        hasThumb: (fields.thumbSha256 ?? fields.posterSha256) !== null,
+        shares: file2.shares.map(summaryOf)
       };
     });
   }
-  async function get(id2) {
-    const row = rowOf(id2);
-    return row === void 0 ? void 0 : itemOf(row);
+  async function fileItem(ref, id2) {
+    return (await link.query(ref, { q: "fileItems", ids: [id2] }))[0];
   }
-  async function getByPath(realPath) {
-    const row = sql("SELECT * FROM artifacts WHERE path_key = ?").get(pathKey(realPath, platform));
-    return row === void 0 ? void 0 : itemOf(row);
+  async function get(ref, id2) {
+    const found = await fileItem(ref, id2);
+    return found === void 0 ? void 0 : (await itemsOf(ref, [found]))[0];
   }
-  async function stamp(input) {
+  async function requireItem(ref, id2) {
+    const item = await get(ref, id2);
+    if (item === void 0) throw new LibraryError(`no artifact ${id2} in the library`);
+    return item;
+  }
+  async function revision(ref) {
+    return await link.query(ref, { q: "revision" });
+  }
+  async function witnessed(ref, run2) {
+    const before = await revision(ref);
+    const value = await run2();
+    return { value, span: { before, after: await revision(ref) } };
+  }
+  async function workspaceOf(ref) {
+    const known = sessionWorkspaces.get(ref.sessionId);
+    if (known !== void 0) return known ?? void 0;
+    const receipt = await write(ref, [{ w: "place.stamp", target: { session: ref.sessionId } }]);
+    const placeId = receipt.ids[0];
+    const chain = placeId === void 0 ? [] : await link.query(ref, { q: "placeChain", placeId });
+    const workspace = chain.find((place) => place.rung === "workspace")?.path ?? null;
+    sessionWorkspaces.set(ref.sessionId, workspace);
+    return workspace ?? void 0;
+  }
+  async function query(ref, request) {
+    const page = await link.query(ref, {
+      q: "files",
+      ...request.q === void 0 || request.q.trim() === "" ? {} : { text: request.q },
+      ...request.kinds === void 0 ? {} : { kinds: request.kinds },
+      ...request.tags === void 0 ? {} : { tags: request.tags },
+      ...request.workspace === void 0 ? {} : { below: request.workspace },
+      ...request.state === void 0 ? {} : { state: request.state },
+      ...request.starred === void 0 ? {} : { starred: request.starred },
+      ...request.shared === void 0 ? {} : { shared: request.shared },
+      ...request.sort === void 0 ? {} : { sort: request.sort },
+      ...request.cursor === void 0 ? {} : { cursor: request.cursor },
+      ...request.limit === void 0 ? {} : { limit: request.limit }
+    });
+    return { items: await itemsOf(ref, page.items), ...page.cursor === null ? {} : { next: page.cursor }, total: page.total };
+  }
+  async function facets(ref, scope) {
+    const counted = await link.query(ref, {
+      q: "fileFacets",
+      ...scope.workspace === void 0 ? {} : { below: scope.workspace },
+      ...scope.state === void 0 ? {} : { state: scope.state }
+    });
+    return {
+      kinds: Object.fromEntries(counted.kinds.map((kind) => [kind.value, kind.n])),
+      workspaces: counted.workspaces.map((workspace) => ({ path: workspace.value, count: workspace.n })),
+      tags: counted.tags.map((tag) => ({ tag: tag.value, count: tag.n })),
+      starred: counted.starred,
+      shared: counted.shared,
+      discarded: counted.discarded
+    };
+  }
+  async function getByPath(ref, realPath) {
+    const found = await link.query(ref, { q: "fileByPath", path: realPath });
+    return found === null ? void 0 : (await itemsOf(ref, [found]))[0];
+  }
+  function patchWrites(current, patch) {
+    const writes = [];
+    const title = cleanText("title", patch.title, MAX_TITLE_CHARS);
+    if (title !== void 0) writes.push({ w: "record.retitle", recordId: current.recordId, title: title ?? current.file.name });
+    const note = cleanText("note", patch.note, MAX_NOTE_CHARS);
+    if (patch.durationMs !== void 0 && (!Number.isFinite(patch.durationMs) || patch.durationMs < 0)) {
+      throw new LibraryError("durationMs must be a number of milliseconds, zero or more");
+    }
+    if (note !== void 0 || patch.starred !== void 0 || patch.durationMs !== void 0) {
+      writes.push({
+        w: "file.mark",
+        recordId: current.recordId,
+        ...note === void 0 ? {} : { note },
+        ...patch.starred === void 0 ? {} : { starred: patch.starred },
+        ...patch.durationMs === void 0 ? {} : { durationMs: patch.durationMs }
+      });
+    }
+    const tags = cleanTags(patch.tags);
+    if (tags !== void 0) {
+      const wanted = new Set(tags.map((tag) => tag.toLowerCase()));
+      const held = new Set(current.tags.map((tag) => tag.toLowerCase()));
+      const add = tags.filter((tag) => !held.has(tag.toLowerCase()));
+      const remove = current.tags.filter((tag) => !wanted.has(tag.toLowerCase()));
+      if (add.length > 0 || remove.length > 0) writes.push({ w: "file.tag", recordId: current.recordId, add, remove });
+    }
+    return writes;
+  }
+  async function update(ref, id2, patch) {
+    const current = await fileItem(ref, id2);
+    if (current === void 0) throw new LibraryError(`no artifact ${id2} in the library`);
+    const writes = patchWrites(current, patch);
+    if (writes.length > 0) await write(ref, writes);
+    return await requireItem(ref, id2);
+  }
+  async function adoptedThumb(bytes, mime) {
+    if (bytes.length === 0 || bytes.length > MAX_THUMB_BYTES) {
+      throw new LibraryError(`a thumbnail is 1 byte to ${MAX_THUMB_BYTES} bytes; this one is ${bytes.length}`);
+    }
+    if (thumbMimeOf(bytes) !== mime) throw new LibraryError(`the thumbnail bytes are not ${mime}`);
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    const directory = join(home, "blobs");
+    const target = join(directory, `${sha}.${THUMB_EXTENSIONS[mime]}`);
+    await mkdir(directory, { recursive: true });
+    const staged = `${target}.${process.pid}.${Date.now()}.tmp`;
+    await writeFile(staged, bytes);
+    await rename(staged, target);
+    return target;
+  }
+  async function setThumb(ref, id2, bytes, mime) {
+    const adopt = await adoptedThumb(bytes, mime);
+    return (await witnessed(ref, () => write(ref, [{ w: "file.thumb", recordId: id2, adopt }]))).span;
+  }
+  async function stamp(ref, input) {
     const requested = input.path;
     const refuse2 = (reason) => new LibraryError(`cannot add to the library: ${reason}`);
     if (typeof requested !== "string" || requested.trim() === "") throw refuse2("the path is empty");
@@ -33922,193 +32857,82 @@ async function createLibrary(options2) {
     if (!isAbsolute(requested)) throw refuse2(`"${requested}" is not an absolute path`);
     const spelling = textRefusal(requested, platform, "presentable");
     if (spelling !== void 0) throw refuse2(spelling);
-    const early = denyReason(resolve3(requested));
+    const early = denyReason(resolve2(requested));
     if (early !== void 0) throw refuse2(early);
     let real;
     try {
-      real = await realpath(resolve3(requested));
+      real = await realpath(resolve2(requested));
     } catch (error51) {
       throw refuse2(hasCode(error51, "ENOENT", "ENOTDIR") ? `no such file: "${requested}"` : `"${requested}" cannot be resolved (${errorMessage(error51)})`);
     }
     if (denyReason(real) !== void 0) throw refuse2("it resolves to a protected location (credentials, keys or engine state)");
-    const before = await stat(real);
-    if (!before.isFile()) throw refuse2("it is not a regular file");
-    const handle = await open2(real, READ_FLAGS);
+    const handle = await open(real, READ_FLAGS);
     let facts;
     try {
       const opened = await handle.stat();
       if (!opened.isFile()) throw refuse2("it is not a regular file");
       const head = Buffer.allocUnsafe(Math.min(HEAD_BYTES, opened.size));
       const { bytesRead } = await handle.read(head, 0, head.length, 0);
-      const { kind, mime } = classifyFile(basename4(real), head.subarray(0, bytesRead));
+      const { kind, mime } = classifyFile(basename2(real), head.subarray(0, bytesRead));
       facts = { kind, mime, size: opened.size, mtimeMs: opened.mtimeMs };
     } finally {
       await handle.close();
     }
-    const title = cleanText("title", input.title, MAX_TITLE_CHARS) ?? null;
-    const note = cleanText("note", input.note, MAX_NOTE_CHARS) ?? null;
+    const title = cleanText("title", input.title, MAX_TITLE_CHARS) ?? void 0;
+    const note = cleanText("note", input.note, MAX_NOTE_CHARS) ?? void 0;
     const tags = cleanTags(input.tags);
-    const moment = now();
-    const key = pathKey(real, platform);
-    sql(UPSERT_ARTIFACT).run(
-      newId(moment),
-      real,
-      key,
-      basename4(real),
-      title,
-      note,
-      tags === void 0 ? null : JSON.stringify(tags),
-      facts.kind,
-      facts.mime,
-      facts.size,
-      facts.mtimeMs,
-      input.width ?? null,
-      input.height ?? null,
-      input.workspace ?? null,
-      input.sessionId ?? null,
-      input.source,
-      moment
-    );
-    const row = sql("SELECT * FROM artifacts WHERE path_key = ?").get(key);
-    if (row === void 0) throw new LibraryError(`"${requested}" could not be recorded`);
-    if (input.thumb !== void 0 && row.state !== "discarded") {
-      const name = await writeThumb(thumbsDirectory, row.id, input.thumb.bytes, input.thumb.mime);
-      sql("UPDATE artifacts SET thumb = ? WHERE id = ?").run(name, row.id);
-    }
-    return itemOf(requireRow(row.id));
-  }
-  async function update(id2, patch) {
-    requireRow(id2);
-    const sets = [];
-    const params = [];
-    const title = cleanText("title", patch.title, MAX_TITLE_CHARS);
-    if (title !== void 0) {
-      sets.push("title = ?");
-      params.push(title);
-    }
-    const note = cleanText("note", patch.note, MAX_NOTE_CHARS);
-    if (note !== void 0) {
-      sets.push("note = ?");
-      params.push(note);
-    }
-    const tags = cleanTags(patch.tags);
-    if (tags !== void 0) {
-      sets.push("tags = ?");
-      params.push(JSON.stringify(tags));
-    }
-    if (patch.starred !== void 0) {
-      sets.push("starred = ?");
-      params.push(patch.starred ? 1 : 0);
-    }
-    if (patch.durationMs !== void 0) {
-      if (!Number.isFinite(patch.durationMs) || patch.durationMs < 0) throw new LibraryError("durationMs must be a number of milliseconds, zero or more");
-      sets.push("duration_ms = ?");
-      params.push(Math.round(patch.durationMs));
-    }
-    if (sets.length > 0) sql(`UPDATE artifacts SET ${sets.join(", ")} WHERE id = ?`).run(...params, id2);
-    return itemOf(requireRow(id2));
-  }
-  function liveShares(artifactId2) {
-    return sql("SELECT * FROM shares WHERE artifact_id = ? AND revoked_at IS NULL ORDER BY created_at, id").all(artifactId2).map(shareFromRecord);
-  }
-  const shares = {
-    async insert(row) {
-      sql(
-        `INSERT INTO shares(id, artifact_id, host, remote_id, base_url, key, owner_token, audience, version, version_at, allow_comments,
-					created_at, expires_at, revoked_at, comments_seen_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(
-        row.id,
-        row.artifactId,
-        row.host,
-        row.remoteId,
-        row.baseUrl,
-        row.key,
-        row.ownerToken,
-        JSON.stringify(row.audience),
-        row.version,
-        row.versionAt,
-        row.allowComments ? 1 : 0,
-        row.createdAt,
-        row.expiresAt ?? null,
-        row.revokedAt ?? null,
-        row.commentsSeenAt ?? null
-      );
-    },
-    async update(id2, patch) {
-      const sets = [];
-      const params = [];
-      for (const field of Object.keys(SHARE_COLUMNS)) {
-        if (!(field in patch)) continue;
-        const value = patch[field];
-        sets.push(`${SHARE_COLUMNS[field]} = ?`);
-        if (field === "audience") params.push(JSON.stringify(value));
-        else if (field === "allowComments") params.push(value === true ? 1 : 0);
-        else params.push(typeof value === "number" ? value : null);
+    const receipt = await write(ref, [
+      {
+        w: "file.put",
+        input: {
+          place: { session: ref.sessionId },
+          madeIn: ref.sessionId,
+          kind: facts.kind,
+          fileKind: facts.kind,
+          name: basename2(real),
+          ...title === void 0 ? {} : { title },
+          ...note === void 0 ? {} : { note },
+          storage: "linked",
+          source: input.source,
+          version: {
+            size: facts.size,
+            mime: facts.mime,
+            mtimeMs: facts.mtimeMs,
+            ...input.width === void 0 ? {} : { width: input.width },
+            ...input.height === void 0 ? {} : { height: input.height }
+          },
+          local: { originPath: real, mtimeMs: facts.mtimeMs }
+        }
       }
-      if (sets.length > 0) sql(`UPDATE shares SET ${sets.join(", ")} WHERE id = ?`).run(...params, id2);
-    },
-    async get(id2) {
-      const record2 = sql("SELECT * FROM shares WHERE id = ?").get(id2);
-      return record2 === void 0 ? void 0 : shareFromRecord(record2);
-    },
-    async summary(id2) {
-      const record2 = sql(`${SUMMARY_SELECT} WHERE s.id = ?`).get(id2);
-      return record2 === void 0 ? void 0 : summaryFromRecord(record2);
-    },
-    async forArtifact(artifactId2) {
-      return sql("SELECT * FROM shares WHERE artifact_id = ? ORDER BY created_at, id").all(artifactId2).map(shareFromRecord);
-    },
-    async live() {
-      return sql("SELECT * FROM shares WHERE revoked_at IS NULL ORDER BY created_at, id").all().map(shareFromRecord);
-    }
-  };
-  const comments = {
-    async upsert(row) {
-      return sql(
-        `INSERT INTO comments(id, share_id, author, body, anchor, version, created_at, read_at, resolved_at)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`
-      ).run(
-        row.id,
-        row.shareId,
-        row.author,
-        row.body,
-        row.anchor === void 0 ? null : JSON.stringify(row.anchor),
-        row.version,
-        row.createdAt,
-        row.readAt ?? null,
-        row.resolvedAt ?? null
-      ).changes > 0;
-    },
-    async forArtifact(artifactId2, filter) {
-      const unread = filter?.unread === true ? " AND c.read_at IS NULL" : "";
-      return sql(`${COMMENT_SELECT} WHERE s.artifact_id = ?${unread} ORDER BY c.created_at, c.id`).all(artifactId2).map(commentWithUrl);
-    },
-    async get(id2) {
-      const record2 = sql(`${COMMENT_SELECT} WHERE c.id = ?`).get(id2);
-      return record2 === void 0 ? void 0 : commentWithUrl(record2);
-    },
-    async latestId(shareId2) {
-      return sql("SELECT MAX(id) AS id FROM comments WHERE share_id = ?").get(shareId2)?.id ?? void 0;
-    },
-    async markRead(ids, at) {
-      for (let start = 0; start < ids.length; start += 500) {
-        const batch = ids.slice(start, start + 500);
-        sql(`UPDATE comments SET read_at = ? WHERE read_at IS NULL AND id IN (${placeholders(batch.length)})`).run(at, ...batch);
-      }
-    }
-  };
-  async function verifiedFile(row) {
-    const real = await realpath(row.path);
-    const unchanged = pathKey(real, platform) === row.path_key && denyReason(real) === void 0 && (await stat(real)).isFile();
+    ]);
+    const id2 = receipt.ids[0];
+    if (id2 === void 0) throw new LibraryError(`"${requested}" could not be recorded`);
+    const current = await fileItem(ref, id2);
+    if (current === void 0) throw new LibraryError(`"${requested}" could not be recorded`);
+    const later = patchWrites(current, {
+      ...title === void 0 || title === current.title ? {} : { title },
+      ...note === void 0 || note === current.file.note ? {} : { note },
+      ...tags === void 0 ? {} : { tags: [.../* @__PURE__ */ new Set([...current.tags, ...tags])] }
+    });
+    if (later.length > 0) await write(ref, later);
+    if (input.thumb !== void 0 && current.file.state !== "discarded") await setThumb(ref, id2, input.thumb.bytes, input.thumb.mime);
+    return await requireItem(ref, id2);
+  }
+  async function verifiedFile(item) {
+    const real = await realpath(item.path);
+    const unchanged = pathKey(real, platform) === pathKey(item.path, platform) && denyReason(real) === void 0 && (await stat(real)).isFile();
     if (!unchanged) throw new LibraryError("the path no longer leads to the file that was added, so it was left in place");
     return real;
   }
-  async function discard(id2, request) {
-    const row = requireRow(id2);
+  async function liveShareRows(ref, id2) {
+    return (await link.query(ref, { q: "shares", recordId: id2 })).filter((view) => view.revokedAt === null).map(rowOf);
+  }
+  async function discard(ref, id2, request) {
+    const before = await requireItem(ref, id2);
     let revoked = 0;
     const unrevoked = [];
-    for (const share of liveShares(id2)) {
+    const revokes = [];
+    for (const share of await liveShareRows(ref, id2)) {
       try {
         await revokeRemote2(share);
       } catch (error51) {
@@ -34117,90 +32941,182 @@ async function createLibrary(options2) {
           continue;
         }
       }
-      await shares.update(share.id, { revokedAt: now() });
+      revokes.push({ w: "share.revoke", shareId: share.id });
       revoked++;
     }
-    if (row.state !== "discarded") {
-      sql("UPDATE artifacts SET state = 'discarded', discarded_at = ?, thumb = NULL WHERE id = ?").run(now(), id2);
-    }
-    try {
-      await removeThumbs(thumbsDirectory, id2);
-    } catch (error51) {
-      console.error(`library: thumbnail of ${id2} was not removed: ${errorMessage(error51)}`);
-    }
+    await write(ref, [...revokes, { w: "file.mark", recordId: id2, state: "discarded" }]);
     let trashed = false;
     let trashError;
     if (request.trash) {
       try {
-        await trashFile(await verifiedFile(row));
+        await trashFile(await verifiedFile(before));
         trashed = true;
       } catch (error51) {
         trashError = hasCode(error51, "ENOENT") ? "the file no longer exists" : errorMessage(error51);
       }
     }
-    return { item: itemOf(requireRow(id2)), trashed, ...trashError === void 0 ? {} : { trashError }, revoked, unrevoked };
+    return { item: await requireItem(ref, id2), trashed, ...trashError === void 0 ? {} : { trashError }, revoked, unrevoked };
   }
-  async function restore(id2) {
-    const row = requireRow(id2);
-    if (row.state !== "discarded") return itemOf(row);
-    const present = statSync3(row.path, { throwIfNoEntry: false })?.isFile() === true;
-    sql("UPDATE artifacts SET state = ?, discarded_at = NULL WHERE id = ?").run(present ? "live" : "missing", id2);
-    return itemOf(requireRow(id2));
-  }
-  async function check2(ids) {
+  async function check2(ref, ids) {
     const wanted = [...new Set(ids)].slice(0, MAX_CHECK_IDS);
     if (wanted.length === 0) return [];
-    const rows = sql(`SELECT id, path, state, size, mtime_ms FROM artifacts WHERE id IN (${placeholders(wanted.length)})`).all(...wanted);
+    const files = await link.query(ref, { q: "fileItems", ids: wanted });
     const answers = /* @__PURE__ */ new Map();
-    const changed = [];
-    for (let start = 0; start < rows.length; start += CHECK_BATCH) {
+    const changes = [];
+    for (let start = 0; start < files.length; start += CHECK_BATCH) {
       await Promise.all(
-        rows.slice(start, start + CHECK_BATCH).map(async (row) => {
-          const known = { id: row.id, state: row.state, size: row.size, mtimeMs: row.mtime_ms };
-          if (row.state === "discarded") {
-            answers.set(row.id, known);
+        files.slice(start, start + CHECK_BATCH).map(async (file2) => {
+          const known = { id: file2.recordId, state: file2.file.state, size: file2.file.size, mtimeMs: file2.file.mtimeMs ?? file2.updatedAt };
+          if (known.state === "discarded" || file2.file.originPath === null) {
+            answers.set(file2.recordId, known);
             return;
           }
           let next = known;
           try {
-            const info = await stat(row.path);
-            next = info.isFile() ? { id: row.id, state: "live", size: info.size, mtimeMs: info.mtimeMs } : { ...known, state: "missing" };
+            const info = await stat(file2.file.originPath);
+            next = info.isFile() ? { id: file2.recordId, state: "live", size: info.size, mtimeMs: info.mtimeMs } : { ...known, state: "missing" };
           } catch (error51) {
             if (hasCode(error51, "ENOENT", "ENOTDIR")) next = { ...known, state: "missing" };
           }
-          answers.set(row.id, next);
+          answers.set(file2.recordId, next);
           if (next.state !== known.state || next.size !== known.size || next.mtimeMs !== known.mtimeMs) {
-            changed.push({ id: row.id, state: next.state === "missing" ? "missing" : "live", size: next.size, mtimeMs: next.mtimeMs });
+            changes.push(
+              next.state === "missing" ? { w: "file.check", recordId: file2.recordId, state: "missing" } : { w: "file.check", recordId: file2.recordId, state: "live", size: next.size, mtimeMs: next.mtimeMs }
+            );
           }
         })
       );
     }
-    if (changed.length > 0) {
-      db.exec("BEGIN IMMEDIATE");
-      try {
-        for (const change of changed) {
-          sql("UPDATE artifacts SET state = ?, size = ?, mtime_ms = ? WHERE id = ? AND state != 'discarded'").run(change.state, change.size, change.mtimeMs, change.id);
-        }
-        db.exec("COMMIT");
-      } catch (error51) {
-        db.exec("ROLLBACK");
-        throw error51;
-      }
-    }
+    if (changes.length > 0) await write(ref, changes);
     return wanted.flatMap((id2) => answers.get(id2) ?? []);
   }
-  async function setThumb(id2, bytes, mime) {
-    const row = requireRow(id2);
-    if (row.state === "discarded") throw new LibraryError("a discarded artifact keeps no thumbnail");
-    const name = await writeThumb(thumbsDirectory, id2, bytes, mime);
-    return (await witnessed(async () => sql("UPDATE artifacts SET thumb = ? WHERE id = ?").run(name, id2))).span;
+  async function restore(ref, id2) {
+    const item = await requireItem(ref, id2);
+    if (item.state !== "discarded") return item;
+    await write(ref, [{ w: "file.mark", recordId: id2, state: "live" }]);
+    await check2(ref, [id2]);
+    return await requireItem(ref, id2);
   }
-  let closed = false;
+  async function shareUrlsOf(ref, recordId) {
+    const views = await link.query(ref, { q: "shares", recordId });
+    return new Map(views.map((view) => [view.shareId, summaryOf(view).url]));
+  }
+  const shares = {
+    async insert(ref, row) {
+      const batch = [
+        {
+          w: "share.create",
+          input: {
+            shareId: row.id,
+            recordId: row.artifactId,
+            host: row.host,
+            ...row.remoteId === "" ? {} : { remoteId: row.remoteId },
+            ...row.baseUrl === "" ? {} : { baseUrl: row.baseUrl },
+            audience: row.audience,
+            version: row.version,
+            allowComments: row.allowComments,
+            ...row.expiresAt === void 0 ? {} : { expiresAt: row.expiresAt },
+            contentKey: row.key,
+            ownerToken: row.ownerToken
+          }
+        },
+        {
+          w: "share.update",
+          shareId: row.id,
+          versionAt: row.versionAt,
+          ...row.commentsSeenAt === void 0 ? {} : { commentsSeenAt: row.commentsSeenAt }
+        }
+      ];
+      if (row.revokedAt !== void 0) batch.push({ w: "share.revoke", shareId: row.id });
+      await write(ref, batch);
+    },
+    async update(ref, id2, patch) {
+      const batch = [];
+      const fields = {
+        ...patch.version === void 0 ? {} : { version: patch.version },
+        ...patch.versionAt === void 0 ? {} : { versionAt: patch.versionAt },
+        ...patch.audience === void 0 ? {} : { audience: patch.audience },
+        ..."expiresAt" in patch ? { expiresAt: patch.expiresAt ?? null } : {},
+        ...patch.allowComments === void 0 ? {} : { allowComments: patch.allowComments },
+        ..."commentsSeenAt" in patch ? { commentsSeenAt: patch.commentsSeenAt ?? null } : {}
+      };
+      if (Object.keys(fields).length > 0) batch.push({ w: "share.update", shareId: id2, ...fields });
+      if (patch.revokedAt !== void 0) batch.push({ w: "share.revoke", shareId: id2 });
+      if (batch.length > 0) await write(ref, batch);
+    },
+    async get(ref, id2) {
+      const [view] = await link.query(ref, { q: "shares", shareId: id2 });
+      return view === void 0 ? void 0 : rowOf(view);
+    },
+    async summary(ref, id2) {
+      const [view] = await link.query(ref, { q: "shares", shareId: id2 });
+      return view === void 0 ? void 0 : summaryOf(view);
+    },
+    async forArtifact(ref, artifactId2) {
+      return (await link.query(ref, { q: "shares", recordId: artifactId2 })).map(rowOf);
+    },
+    async live(ref) {
+      return (await link.query(ref, { q: "shares", live: true })).map(rowOf);
+    }
+  };
+  const comments = {
+    async upsert(ref, row) {
+      const [share] = await link.query(ref, { q: "shares", shareId: row.shareId });
+      if (share === void 0) throw new LibraryError(`no share ${row.shareId}`);
+      const remoteId = row.remoteId ?? row.id;
+      const known = await link.query(ref, { q: "comments", shareId: row.shareId });
+      if (known.some((comment) => comment.remoteId === remoteId)) return false;
+      const receipt = await write(ref, [
+        {
+          w: "annotation.add",
+          input: {
+            recordId: share.recordId,
+            body: row.body,
+            anchor: commentMark(row.anchor).typed,
+            authorName: row.author,
+            shareId: row.shareId,
+            remoteId,
+            createdAt: row.createdAt
+          }
+        }
+      ]);
+      const annotationId = receipt.ids[0];
+      if (row.readAt !== void 0 && annotationId !== void 0) await write(ref, [{ w: "annotation.read", annotationIds: [annotationId] }]);
+      return true;
+    },
+    async forArtifact(ref, artifactId2, filter) {
+      const found = await link.query(ref, { q: "comments", recordId: artifactId2, ...filter?.unread === true ? { unread: true } : {} });
+      const urls = await shareUrlsOf(ref, artifactId2);
+      return found.filter((comment) => comment.shareId !== null).map((comment) => commentOf(comment, urls));
+    },
+    async get(ref, id2) {
+      const [found] = await link.query(ref, { q: "comments", annotationId: id2 });
+      if (found === void 0) return void 0;
+      return commentOf(found, await shareUrlsOf(ref, found.recordId));
+    },
+    async byRemoteId(ref, shareId2, remoteId) {
+      const found = (await link.query(ref, { q: "comments", shareId: shareId2 })).find((comment) => comment.remoteId === remoteId);
+      if (found === void 0) return void 0;
+      return commentOf(found, await shareUrlsOf(ref, found.recordId));
+    },
+    async latestRemoteId(ref, shareId2) {
+      let latest;
+      for (const comment of await link.query(ref, { q: "comments", shareId: shareId2 })) {
+        if (comment.remoteId !== null && (latest === void 0 || comment.remoteId > latest)) latest = comment.remoteId;
+      }
+      return latest;
+    },
+    async markRead(ref, ids) {
+      for (let start = 0; start < ids.length; start += 500) {
+        await write(ref, [{ w: "annotation.read", annotationIds: ids.slice(start, start + 500) }]);
+      }
+    }
+  };
   return {
-    home: options2.home,
-    workspaceOf: async (cwd) => workspaceOf(cwd),
+    home,
+    workspaceOf,
     query,
-    revision: async () => currentRevision(),
+    revision,
     witnessed,
     facets,
     get,
@@ -34210,31 +33126,27 @@ async function createLibrary(options2) {
     discard,
     restore,
     check: check2,
-    async markOpened(id2) {
-      sql("UPDATE artifacts SET opened_at = ? WHERE id = ?").run(now(), id2);
+    async markOpened(ref, id2) {
+      await write(ref, [{ w: "file.mark", recordId: id2, opened: true }]);
     },
     setThumb,
-    async thumbPath(id2) {
-      const name = sql("SELECT thumb FROM artifacts WHERE id = ? AND state != 'discarded'").get(id2)?.thumb;
-      return name !== null && name !== void 0 && THUMB_FILE_NAME.test(name) ? join4(thumbsDirectory, name) : void 0;
+    async thumbPath(ref, id2) {
+      const found = await fileItem(ref, id2);
+      const sha = found === void 0 || found.file.state === "discarded" ? null : found.file.thumbSha256 ?? found.file.posterSha256;
+      return sha === null ? void 0 : blobFile(home, sha);
     },
-    async isLent(realPath) {
-      return sql("SELECT 1 AS lent FROM artifacts WHERE path_key = ? AND state != 'discarded'").get(pathKey(realPath, platform)) !== void 0;
+    async isLent(ref, realPath) {
+      const found = await link.query(ref, { q: "fileByPath", path: realPath });
+      return found !== null && found.file.state !== "discarded";
     },
     shares,
-    comments,
-    async close() {
-      if (closed) return;
-      closed = true;
-      releaseStatements();
-      db.close();
-    }
+    comments
   };
 }
 
 // src/chunk.ts
 import { constants as constants2 } from "node:fs";
-import { open as open3, stat as stat2 } from "node:fs/promises";
+import { open as open2, stat as stat2 } from "node:fs/promises";
 
 // src/contract.ts
 var VIEWER_VIEW_URI = "ui://viewer/index.html";
@@ -34272,7 +33184,7 @@ var pageBaseSchema = external_exports.object({
 var renewedMediaSchema = external_exports.object({ alive: external_exports.boolean() });
 
 // src/chunk.ts
-var nativeFs = { stat: stat2, open: open3 };
+var nativeFs = { stat: stat2, open: open2 };
 var OPEN_FLAGS = constants2.O_RDONLY | (constants2.O_NONBLOCK ?? 0);
 async function readRange(path3, offset, length, fs2 = nativeFs) {
   if (!Number.isSafeInteger(offset) || offset < 0) throw new RangeError(`offset must be a non-negative integer, got ${offset}`);
@@ -34308,8 +33220,51 @@ async function readChunk(path3, offset, length) {
   };
 }
 
+// ../../../../packages/palace-store/src/ports.ts
+var PERSONAL_ORG = "personal";
+
+// src/palace-link.ts
+var ANSWER = external_exports.object({ ok: external_exports.literal(true), value: external_exports.unknown() });
+var HOST_CONTEXT_REF = external_exports.object({ sessionId: external_exports.string().min(1), token: external_exports.string().min(1) });
+var PACK_REF = external_exports.object({ principal: external_exports.custom((value) => typeof value === "string" && value.startsWith("pack:")), token: external_exports.string().min(1) });
+function refFromMeta(meta3) {
+  if (typeof meta3 !== "object" || meta3 === null) return void 0;
+  const parsed = HOST_CONTEXT_REF.safeParse(meta3[ARTIFACTORY_HOST_CONTEXT_META_KEY]);
+  return parsed.success ? parsed.data : void 0;
+}
+function callerRef(meta3) {
+  const ref = refFromMeta(meta3);
+  if (ref === void 0) throw new LibraryError("this call carries no session ref from the host, so the library cannot act for it");
+  return ref;
+}
+function viewerPalaceLink(server2) {
+  return {
+    async query(ref, q) {
+      const answer2 = await server2.server.request(
+        { method: ARTIFACTORY_PALACE_QUERY_METHOD, params: { ...ref, org: PERSONAL_ORG, q } },
+        ANSWER
+      );
+      return answer2.value;
+    },
+    async write(ref, batch, cause) {
+      const answer2 = await server2.server.request(
+        { method: ARTIFACTORY_PALACE_WRITE_METHOD, params: { ...ref, org: PERSONAL_ORG, batch, ...cause === void 0 ? {} : { cause } } },
+        ANSWER
+      );
+      return answer2.value;
+    }
+  };
+}
+function viewerPackRef(server2) {
+  let issued;
+  return async () => {
+    issued ??= await server2.server.request({ method: ARTIFACTORY_PALACE_PRINCIPAL_METHOD, params: {} }, PACK_REF);
+    return issued;
+  };
+}
+
 // src/tool-support.ts
-import { basename as basename5 } from "node:path";
+import { basename as basename3 } from "node:path";
 
 // src/kind.ts
 var KIND_HEAD_BYTES = 8192;
@@ -34477,7 +33432,7 @@ async function openViewedFile(fence, request, meta3) {
   if (!verdict.ok) return failure(verdict.reason);
   try {
     const head = await readRange(verdict.real, 0, KIND_HEAD_BYTES);
-    const shown = request.filename ?? basename5(verdict.real);
+    const shown = request.filename ?? basename3(verdict.real);
     const file2 = {
       path: verdict.real,
       filename: shown,
@@ -34503,7 +33458,7 @@ var WRITES = { readOnlyHint: false, destructiveHint: false, idempotentHint: true
 var DESTROYS = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true };
 var THUMB_BASE64_LIMIT = Math.ceil(MAX_THUMB_BYTES * 4 / 3) + 8;
 var id = external_exports.string().min(1).max(64);
-var path2 = external_exports.string().min(1).max(4096);
+var path = external_exports.string().min(1).max(4096);
 async function answer(run2) {
   try {
     const { text: text2, data } = await run2();
@@ -34512,7 +33467,7 @@ async function answer(run2) {
     return failure(describeError(error51));
   }
 }
-function registerLibraryTools(server2, { library, fence, media }) {
+function registerLibraryTools(server2, { library, fence, media, wakeSharing }) {
   K3(
     server2,
     "open_library",
@@ -34520,7 +33475,7 @@ function registerLibraryTools(server2, { library, fence, media }) {
       title: "Library",
       description: "Open the artifact library beside the conversation: every file shown or made, searchable, with shares and comments.",
       inputSchema: {
-        workspace: path2.optional().describe("Show only this workspace's artifacts"),
+        workspace: path.optional().describe("Show only this workspace's artifacts: its place path as the Library lists it, such as /code/inso-1a2b3c4d/"),
         query: external_exports.string().max(200).optional().describe("Start with this search")
       },
       annotations: READ_ONLY,
@@ -34542,7 +33497,7 @@ function registerLibraryTools(server2, { library, fence, media }) {
         q: external_exports.string().max(200).optional(),
         kinds: external_exports.array(external_exports.enum(PRESENTED_KINDS)).max(PRESENTED_KINDS.length).optional(),
         tags: external_exports.array(external_exports.string().max(100)).max(MAX_TAGS).optional(),
-        workspace: path2.optional(),
+        workspace: path.optional(),
         state: external_exports.enum(["live", "discarded"]).optional(),
         starred: external_exports.boolean().optional(),
         shared: external_exports.boolean().optional(),
@@ -34553,8 +33508,9 @@ function registerLibraryTools(server2, { library, fence, media }) {
       annotations: READ_ONLY,
       _meta: APP_ONLY
     },
-    (args) => answer(async () => {
-      const page = await library.query(args);
+    (args, extra) => answer(async () => {
+      wakeSharing?.();
+      const page = await library.query(callerRef(extra._meta), args);
       return { text: `${page.items.length} of ${page.total} artifacts.`, data: { ...page } };
     })
   );
@@ -34564,11 +33520,11 @@ function registerLibraryTools(server2, { library, fence, media }) {
     {
       title: "Library facets",
       description: "Counts for the Library's filter column.",
-      inputSchema: { workspace: path2.optional(), state: external_exports.enum(["live", "discarded"]).optional() },
+      inputSchema: { workspace: path.optional(), state: external_exports.enum(["live", "discarded"]).optional() },
       annotations: READ_ONLY,
       _meta: APP_ONLY
     },
-    (args) => answer(async () => ({ text: "Facets.", data: { ...await library.facets(args) } }))
+    (args, extra) => answer(async () => ({ text: "Facets.", data: { ...await library.facets(callerRef(extra._meta), args) } }))
   );
   K3(
     server2,
@@ -34580,7 +33536,7 @@ function registerLibraryTools(server2, { library, fence, media }) {
       annotations: READ_ONLY,
       _meta: APP_ONLY
     },
-    () => answer(async () => ({ text: "Revision.", data: { revision: await library.revision() } }))
+    (_args, extra) => answer(async () => ({ text: "Revision.", data: { revision: await library.revision(callerRef(extra._meta)) } }))
   );
   K3(
     server2,
@@ -34592,7 +33548,7 @@ function registerLibraryTools(server2, { library, fence, media }) {
       annotations: WRITES,
       _meta: APP_ONLY
     },
-    ({ ids }) => answer(async () => ({ text: "Checked.", data: { items: await library.check(ids) } }))
+    ({ ids }, extra) => answer(async () => ({ text: "Checked.", data: { items: await library.check(callerRef(extra._meta), ids) } }))
   );
   K3(
     server2,
@@ -34611,8 +33567,9 @@ function registerLibraryTools(server2, { library, fence, media }) {
       annotations: WRITES,
       _meta: APP_ONLY
     },
-    ({ id: artifactId2, ...patch }) => answer(async () => {
-      const { value: item, span } = await library.witnessed(() => library.update(artifactId2, patch));
+    ({ id: artifactId2, ...patch }, extra) => answer(async () => {
+      const ref = callerRef(extra._meta);
+      const { value: item, span } = await library.witnessed(ref, () => library.update(ref, artifactId2, patch));
       return { text: "Updated.", data: { item, revision: span } };
     })
   );
@@ -34622,11 +33579,11 @@ function registerLibraryTools(server2, { library, fence, media }) {
     {
       title: "Add a file to the library",
       description: "A person adds one file by path. Secrets are refused.",
-      inputSchema: { path: path2 },
+      inputSchema: { path },
       annotations: WRITES,
       _meta: APP_ONLY
     },
-    (args) => answer(async () => ({ text: "Added.", data: { item: await library.stamp({ path: args.path, source: "human" }) } }))
+    (args, extra) => answer(async () => ({ text: "Added.", data: { item: await library.stamp(callerRef(extra._meta), { path: args.path, source: "human" }) } }))
   );
   K3(
     server2,
@@ -34638,7 +33595,7 @@ function registerLibraryTools(server2, { library, fence, media }) {
       annotations: DESTROYS,
       _meta: APP_ONLY
     },
-    ({ id: artifactId2, trash }) => answer(async () => ({ text: "Discarded.", data: { ...await library.discard(artifactId2, { trash }) } }))
+    ({ id: artifactId2, trash }, extra) => answer(async () => ({ text: "Discarded.", data: { ...await library.discard(callerRef(extra._meta), artifactId2, { trash }) } }))
   );
   K3(
     server2,
@@ -34650,8 +33607,8 @@ function registerLibraryTools(server2, { library, fence, media }) {
       annotations: READ_ONLY,
       _meta: APP_ONLY
     },
-    ({ id: artifactId2 }) => answer(async () => {
-      const item = await library.get(artifactId2);
+    ({ id: artifactId2 }, extra) => answer(async () => {
+      const item = await library.get(callerRef(extra._meta), artifactId2);
       if (item === void 0) throw new LibraryError(`no artifact ${artifactId2} in the library`);
       return { text: "Default.", data: { trash: await defaultTrash(item.path) } };
     })
@@ -34666,7 +33623,7 @@ function registerLibraryTools(server2, { library, fence, media }) {
       annotations: WRITES,
       _meta: APP_ONLY
     },
-    ({ id: artifactId2 }) => answer(async () => ({ text: "Restored.", data: { item: await library.restore(artifactId2) } }))
+    ({ id: artifactId2 }, extra) => answer(async () => ({ text: "Restored.", data: { item: await library.restore(callerRef(extra._meta), artifactId2) } }))
   );
   K3(
     server2,
@@ -34674,16 +33631,17 @@ function registerLibraryTools(server2, { library, fence, media }) {
     {
       title: "The artifact at a path",
       description: "The library's live artifact for a file the View has open, with its links, so a document tab wears the same Share and Comments as the library's page; `item` is null for a file the library does not hold.",
-      inputSchema: { path: path2 },
+      inputSchema: { path },
       annotations: READ_ONLY,
       _meta: APP_ONLY
     },
-    ({ path: requested }) => answer(async () => {
-      const verdict = await fence.check(requested);
-      const found = verdict.ok ? await library.getByPath(verdict.real) : void 0;
+    ({ path: requested }, extra) => answer(async () => {
+      const ref = callerRef(extra._meta);
+      const verdict = await fence.check(requested, extra._meta);
+      const found = verdict.ok ? await library.getByPath(ref, verdict.real) : void 0;
       if (found === void 0 || found.state === "discarded") return { text: "Not in the library.", data: { item: null } };
-      await library.check([found.id]);
-      return { text: "Looked up.", data: { item: await library.get(found.id) ?? null } };
+      await library.check(ref, [found.id]);
+      return { text: "Looked up.", data: { item: await library.get(ref, found.id) ?? null } };
     })
   );
   K3(
@@ -34697,11 +33655,12 @@ function registerLibraryTools(server2, { library, fence, media }) {
       _meta: APP_ONLY
     },
     async ({ id: artifactId2 }, extra) => {
-      const item = await library.get(artifactId2);
+      const ref = callerRef(extra._meta);
+      const item = await library.get(ref, artifactId2);
       if (item === void 0 || item.state === "discarded") return failure(`no artifact ${artifactId2} in the library`);
       const opened = await openViewedFile(fence, { path: item.path }, extra._meta);
       if (opened.isError === true) return opened;
-      const { span } = await library.witnessed(() => library.markOpened(item.id));
+      const { span } = await library.witnessed(ref, () => library.markOpened(ref, item.id));
       return { ...opened, structuredContent: { ...opened.structuredContent, revision: span } };
     }
   );
@@ -34715,7 +33674,7 @@ function registerLibraryTools(server2, { library, fence, media }) {
       annotations: READ_ONLY,
       _meta: APP_ONLY
     },
-    () => answer(() => ({ text: "Thumbnail origin.", data: { base: media.thumbBase } }))
+    (_args, extra) => answer(() => ({ text: "Thumbnail origin.", data: { base: media.thumbBase(callerRef(extra._meta)) } }))
   );
   K3(
     server2,
@@ -34727,19 +33686,19 @@ function registerLibraryTools(server2, { library, fence, media }) {
       annotations: WRITES,
       _meta: APP_ONLY
     },
-    ({ id: artifactId2, data, mime }) => answer(async () => {
-      const revision = await library.setThumb(artifactId2, Buffer.from(data, "base64"), mime);
+    ({ id: artifactId2, data, mime }, extra) => answer(async () => {
+      const revision = await library.setThumb(callerRef(extra._meta), artifactId2, Buffer.from(data, "base64"), mime);
       return { text: "Saved.", data: { ok: true, revision } };
     })
   );
 }
 
 // src/media-server.ts
-import { createHash, randomBytes as randomBytes3 } from "node:crypto";
+import { createHash as createHash2, createHmac, randomBytes } from "node:crypto";
 import { constants as constants3 } from "node:fs";
-import { open as open4, readFile, realpath as realpath2 } from "node:fs/promises";
+import { open as open3, readFile, realpath as realpath2 } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname as dirname4, extname as extname2, isAbsolute as isAbsolute2, join as join5, parse as parse3, relative as relative2 } from "node:path";
+import { dirname as dirname2, isAbsolute as isAbsolute2, join as join2, parse as parse3, relative } from "node:path";
 import { createServer } from "node:http";
 import { pipeline } from "node:stream/promises";
 
@@ -34823,6 +33782,7 @@ var THUMB_ROUTE = /^\/thumbs\/([a-f0-9]{48})\/([A-Za-z0-9]{8,40})(?:\?.*)?$/;
 var MEDIA_ROUTE = /^\/media\/([a-f0-9]{48})$/;
 var PAGE_ROUTE = /^\/page\/([a-f0-9]{48})\/([^?#]*)(?:\?.*)?$/;
 var UNLENT_HOME_FOLDERS = ["Downloads", "Desktop"];
+var MAX_THUMB_CALLERS = 64;
 function matchesRevision(info, size, mtimeMs) {
   return info.size === size && info.mtimeMs === mtimeMs;
 }
@@ -34836,12 +33796,12 @@ async function admitRecording(fence, path3, size, mtimeMs, meta3) {
   return { kind: "recording", path: verdict.real, size, mtimeMs, mime: media.mime, meta: meta3, responses: /* @__PURE__ */ new Set(), lastSeen: 0 };
 }
 async function digest(path3, size) {
-  const file2 = await open4(path3, OPEN_FLAGS2).catch(() => void 0);
+  const file2 = await open3(path3, OPEN_FLAGS2).catch(() => void 0);
   if (file2 === void 0) return void 0;
   try {
     const stats = await file2.stat();
     if (!stats.isFile() || stats.size !== size) return void 0;
-    const hash2 = createHash("sha256");
+    const hash2 = createHash2("sha256");
     for await (const chunk of file2.createReadStream({ highWaterMark: STREAM_BUFFER_BYTES, autoClose: false })) hash2.update(chunk);
     return hash2.digest("hex");
   } finally {
@@ -34862,7 +33822,7 @@ async function presentedFrom(copy, size, origin) {
 }
 function lendsFolder(folder, home) {
   if (parse3(folder).root === folder || insideRoot(home, folder, process.platform)) return false;
-  return UNLENT_HOME_FOLDERS.every((name) => relative2(join5(home, name), folder) !== "");
+  return UNLENT_HOME_FOLDERS.every((name) => relative(join2(home, name), folder) !== "");
 }
 async function admitPage(fence, path3, meta3, origin, home) {
   const verdict = await fence.check(path3, meta3);
@@ -34871,7 +33831,7 @@ async function admitPage(fence, path3, meta3, origin, home) {
   if (detectKind(verdict.real, page.bytes.subarray(0, KIND_HEAD_BYTES), page.size) !== "html") throw new Error("This file is not a page.");
   const recordings = pageRecordings(page.bytes.toString("utf8"));
   if (recordings.size === 0) return void 0;
-  const folder = dirname4(origin === void 0 ? verdict.real : await presentedFrom(verdict.real, page.size, origin));
+  const folder = dirname2(origin === void 0 ? verdict.real : await presentedFrom(verdict.real, page.size, origin));
   if (!lendsFolder(folder, home)) throw new Error("A page in a home, Downloads or Desktop folder, or at a drive's root, does not lend its recordings.");
   return { kind: "page", path: verdict.real, folder, recordings, meta: meta3, responses: /* @__PURE__ */ new Set(), lastSeen: 0 };
 }
@@ -34930,7 +33890,7 @@ async function sendFile(req, res, file2, size, mime) {
   else await pipeline(file2.createReadStream({ start: head.range.start, end: head.range.end, highWaterMark: STREAM_BUFFER_BYTES, autoClose: false }), res);
 }
 async function streamRecording(req, res, lease) {
-  const file2 = await open4(lease.path, OPEN_FLAGS2);
+  const file2 = await open3(lease.path, OPEN_FLAGS2);
   try {
     const stats = await file2.stat();
     if (res.destroyed) return true;
@@ -34947,9 +33907,9 @@ async function streamRecording(req, res, lease) {
 async function streamPageRecording(req, res, page, route) {
   const segments = routeSegments(route);
   if (segments === void 0 || !page.recordings.has(segments.join("/"))) return false;
-  const real = await realpath2(join5(page.folder, ...segments)).catch(() => void 0);
+  const real = await realpath2(join2(page.folder, ...segments)).catch(() => void 0);
   if (real === void 0 || !insideRoot(real, page.folder, process.platform) || denyReason(real) !== void 0) return false;
-  const file2 = await open4(real, OPEN_FLAGS2).catch(() => void 0);
+  const file2 = await open3(real, OPEN_FLAGS2).catch(() => void 0);
   if (file2 === void 0) return false;
   try {
     const stats = await file2.stat();
@@ -34964,21 +33924,23 @@ async function streamPageRecording(req, res, page, route) {
     await file2.close();
   }
 }
-async function startMediaServer(fence, now = Date.now, thumbs, home = homedir()) {
-  const thumbCapability = randomBytes3(24).toString("hex");
+async function startMediaServer(fence, now = Date.now, thumbPath, home = homedir()) {
+  const thumbKey = randomBytes(32);
+  const thumbCallers = /* @__PURE__ */ new Map();
   const leases = /* @__PURE__ */ new Map();
   async function serveThumb(req, res, capability, id2) {
     if (req.method !== "GET" && req.method !== "HEAD") {
       res.writeHead(405, { Allow: "GET, HEAD" }).end();
       return;
     }
-    const path3 = capability === thumbCapability ? await thumbs?.thumbPath(id2) : void 0;
-    const type = path3 === void 0 ? void 0 : THUMB_CONTENT_TYPES[extname2(path3).slice(1)];
-    if (path3 === void 0 || type === void 0) {
+    const caller = thumbCallers.get(capability);
+    const path3 = caller === void 0 ? void 0 : await thumbPath?.(caller, id2);
+    const bytes = path3 === void 0 ? void 0 : await readFile(path3);
+    const type = bytes === void 0 ? void 0 : thumbMimeOf(bytes);
+    if (bytes === void 0 || type === void 0) {
       res.writeHead(404).end();
       return;
     }
-    const bytes = await readFile(path3);
     res.writeHead(200, {
       "Content-Type": type,
       "Content-Length": bytes.length,
@@ -35060,11 +34022,11 @@ async function startMediaServer(fence, now = Date.now, thumbs, home = homedir())
     const cutoff = now() - LEASE_TTL_MS;
     for (const [token, lease] of [...leases]) if (lease.responses.size === 0 && lease.lastSeen < cutoff) release(token);
   }
-  await new Promise((resolve4, reject) => {
+  await new Promise((resolve3, reject) => {
     server2.once("error", reject);
     server2.listen(0, "127.0.0.1", () => {
       server2.off("error", reject);
-      resolve4();
+      resolve3();
     });
   });
   const address = server2.address();
@@ -35094,7 +34056,16 @@ async function startMediaServer(fence, now = Date.now, thumbs, home = homedir())
   }
   return {
     origin,
-    thumbBase: `${origin}/thumbs/${thumbCapability}`,
+    thumbBase(ref) {
+      const capability = createHmac("sha256", thumbKey).update(ref.sessionId).update("\0").update(ref.token ?? "").digest("hex").slice(0, 48);
+      thumbCallers.delete(capability);
+      thumbCallers.set(capability, ref);
+      for (const [oldest] of thumbCallers) {
+        if (thumbCallers.size <= MAX_THUMB_CALLERS) break;
+        thumbCallers.delete(oldest);
+      }
+      return `${origin}/thumbs/${capability}`;
+    },
     async acquire(path3, size, mtimeMs, meta3, token) {
       const lease = await hold(token, () => admitRecording(fence, path3, size, mtimeMs, meta3));
       if (lease === void 0) throw new Error("Recording opening was cancelled.");
@@ -35114,16 +34085,421 @@ async function startMediaServer(fence, now = Date.now, thumbs, home = homedir())
       return pendingAdmissions.has(token);
     },
     close() {
-      closing ??= new Promise((resolve4, reject) => {
+      closing ??= new Promise((resolve3, reject) => {
         for (const lease of leases.values()) for (const response of lease.responses) response.destroy();
         leases.clear();
         for (const admission of pendingAdmissions.values()) admission.cancelled = true;
-        server2.close((error51) => error51 ? reject(error51) : resolve4());
+        server2.close((error51) => error51 ? reject(error51) : resolve3());
         server2.closeAllConnections();
       });
       return closing;
     }
   };
+}
+
+// ../../../../packages/sdk/src/artifact-share/index.ts
+var ASP_VERSION = 1;
+var ASP_CHUNK_BYTES = 1 << 20;
+var ASP_KEY_BYTES = 32;
+var ASP_PREFIX_BYTES = 4;
+var ASP_NONCE_BYTES = 12;
+var ASP_TAG_BYTES = 16;
+var ASP_MAX_POSTER_BYTES = 64 * 1024;
+var ASP_MAX_COMMENT_BODY = 8e3;
+var ASP_MAX_AUTHOR = 80;
+var MANIFEST_INDEX = 0xffffffffffffffffn;
+var MAX_NAME = 255;
+var MAX_TITLE = 500;
+var MAX_MIME = 255;
+var MAX_POSTER_CHARS = Math.ceil(ASP_MAX_POSTER_BYTES * 4 / 3) + 4;
+var encoder = new TextEncoder();
+var decoder = new TextDecoder("utf-8", { fatal: true });
+var SHARE_KINDS = [
+  "image",
+  "pdf",
+  "docx",
+  "pptx",
+  "xlsx",
+  "markdown",
+  "html",
+  "text",
+  "code",
+  "audio",
+  "video",
+  "archive",
+  "binary"
+];
+function isShareKind(value) {
+  return typeof value === "string" && SHARE_KINDS.includes(value);
+}
+var ASP_MAX_PEN_POINTS = 256;
+var ASP_MAX_QUOTE = 1e3;
+var ASP_MAX_QUOTE_CONTEXT = 200;
+var AspError = class extends Error {
+  name = "AspError";
+};
+function subtle() {
+  const api = globalThis.crypto?.subtle;
+  if (api === void 0) throw new AspError("WebCrypto is not available in this runtime");
+  return api;
+}
+function randomBytes2(length) {
+  return globalThis.crypto.getRandomValues(new Uint8Array(length));
+}
+function asBuffer(bytes) {
+  return bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength && bytes.buffer instanceof ArrayBuffer ? bytes.buffer : Uint8Array.prototype.slice.call(bytes).buffer;
+}
+function generateContentKey() {
+  return randomBytes2(ASP_KEY_BYTES);
+}
+function newVersionPrefix() {
+  return randomBytes2(ASP_PREFIX_BYTES);
+}
+function chunkCount(size, chunkBytes = ASP_CHUNK_BYTES) {
+  if (!Number.isSafeInteger(size) || size < 0) throw new AspError("size must be a non-negative integer");
+  if (!Number.isSafeInteger(chunkBytes) || chunkBytes <= 0)
+    throw new AspError("chunkBytes must be a positive integer");
+  return Math.max(1, Math.ceil(size / chunkBytes));
+}
+function sealedChunkSize(plainBytes) {
+  return plainBytes + ASP_TAG_BYTES;
+}
+function sealedSize(size, chunkBytes = ASP_CHUNK_BYTES) {
+  return size + chunkCount(size, chunkBytes) * ASP_TAG_BYTES;
+}
+function hasNativeEncoder(value) {
+  return "toBase64" in value && typeof value.toBase64 === "function";
+}
+function hasNativeDecoder(value) {
+  return "fromBase64" in value && typeof value.fromBase64 === "function";
+}
+var BASE64URL_TEXT = /^[A-Za-z0-9_-]*$/;
+var nativeToBase64 = hasNativeEncoder(Uint8Array.prototype) ? Uint8Array.prototype.toBase64 : void 0;
+var nativeFromBase64 = hasNativeDecoder(Uint8Array) ? Uint8Array.fromBase64 : void 0;
+function encodeBase64Url(bytes) {
+  if (nativeToBase64 !== void 0) return nativeToBase64.call(bytes, { alphabet: "base64url", omitPadding: true });
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+function decodeBase64Url(text2) {
+  if (!BASE64URL_TEXT.test(text2)) throw new AspError("not base64url");
+  try {
+    if (nativeFromBase64 !== void 0) return nativeFromBase64.call(Uint8Array, text2, { alphabet: "base64url" });
+    const padded = text2.replaceAll("-", "+").replaceAll("_", "/") + "=".repeat((4 - text2.length % 4) % 4);
+    const binary = atob(padded);
+    const out = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+    return out;
+  } catch {
+    throw new AspError("not base64url");
+  }
+}
+async function importContentKey(raw) {
+  if (raw.length !== ASP_KEY_BYTES) throw new AspError(`a content key is ${ASP_KEY_BYTES} bytes`);
+  return subtle().importKey("raw", asBuffer(raw), { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+}
+async function deriveCommentKey(raw) {
+  if (raw.length !== ASP_KEY_BYTES) throw new AspError(`a content key is ${ASP_KEY_BYTES} bytes`);
+  const base = await subtle().importKey("raw", asBuffer(raw), "HKDF", false, ["deriveKey"]);
+  return subtle().deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: encoder.encode("asp1 comments") },
+    base,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"]
+  );
+}
+function nonceFor(prefix, index) {
+  if (prefix.length !== ASP_PREFIX_BYTES) throw new AspError(`a version prefix is ${ASP_PREFIX_BYTES} bytes`);
+  const nonce = new Uint8Array(ASP_NONCE_BYTES);
+  nonce.set(prefix, 0);
+  new DataView(nonce.buffer).setBigUint64(ASP_PREFIX_BYTES, index, false);
+  return nonce;
+}
+function checkVersion(version2) {
+  if (!Number.isSafeInteger(version2) || version2 < 1) throw new AspError("version must be a positive integer");
+}
+function chunkParams(prefix, version2, index, isLast) {
+  checkVersion(version2);
+  if (!Number.isSafeInteger(index) || index < 0) throw new AspError("chunk index must be a non-negative integer");
+  return { nonce: nonceFor(prefix, BigInt(index)), aad: encoder.encode(`asp1|chunk|${version2}|${index}|${isLast ? 1 : 0}`) };
+}
+async function encrypt(key, nonce, aad, plain) {
+  const sealed = await subtle().encrypt(
+    { name: "AES-GCM", iv: asBuffer(nonce), additionalData: asBuffer(aad), tagLength: ASP_TAG_BYTES * 8 },
+    key,
+    asBuffer(plain)
+  );
+  return new Uint8Array(sealed);
+}
+async function decrypt(key, nonce, aad, sealed) {
+  try {
+    const plain = await subtle().decrypt(
+      { name: "AES-GCM", iv: asBuffer(nonce), additionalData: asBuffer(aad), tagLength: ASP_TAG_BYTES * 8 },
+      key,
+      asBuffer(sealed)
+    );
+    return new Uint8Array(plain);
+  } catch {
+    throw new AspError("the data does not open with this key (wrong link, or it was altered)");
+  }
+}
+function concatBytes(head, tail) {
+  const out = new Uint8Array(head.length + tail.length);
+  out.set(head, 0);
+  out.set(tail, head.length);
+  return out;
+}
+function parseSealedJson(plain, label2) {
+  try {
+    return JSON.parse(decoder.decode(plain));
+  } catch {
+    throw new AspError(`the ${label2} is not JSON`);
+  }
+}
+async function sealChunk(key, prefix, version2, index, isLast, plain) {
+  const { nonce, aad } = chunkParams(prefix, version2, index, isLast);
+  return encrypt(key, nonce, aad, plain);
+}
+async function sealManifest(key, prefix, manifest) {
+  const checked = parseManifest(manifest);
+  if (checked === void 0) throw new AspError("the manifest is malformed");
+  const sealed = await encrypt(
+    key,
+    nonceFor(prefix, MANIFEST_INDEX),
+    encoder.encode(`asp1|manifest|${checked.version}`),
+    encoder.encode(JSON.stringify(checked))
+  );
+  return concatBytes(prefix, sealed);
+}
+async function sealComment(commentKey, comment) {
+  const checked = parseComment(comment);
+  if (checked === void 0) throw new AspError("the comment is malformed");
+  const nonce = randomBytes2(ASP_NONCE_BYTES);
+  const sealed = await encrypt(
+    commentKey,
+    nonce,
+    encoder.encode("asp1|comment"),
+    encoder.encode(JSON.stringify(checked.anchor === void 0 ? checked : { ...checked, anchor: wireAnchor(checked.anchor) }))
+  );
+  return concatBytes(nonce, sealed);
+}
+async function openComment(commentKey, sealed) {
+  if (sealed.length <= ASP_NONCE_BYTES + ASP_TAG_BYTES) throw new AspError("the comment is truncated");
+  const plain = await decrypt(
+    commentKey,
+    sealed.subarray(0, ASP_NONCE_BYTES),
+    encoder.encode("asp1|comment"),
+    sealed.subarray(ASP_NONCE_BYTES)
+  );
+  const comment = parseComment(parseSealedJson(plain, "comment"));
+  if (comment === void 0) throw new AspError("the comment is malformed");
+  return comment;
+}
+function shareLink(link) {
+  const base = link.base.replace(/\/+$/, "");
+  const version2 = link.version === void 0 ? "" : `&v=${link.version}`;
+  return `${base}/a/${encodeURIComponent(link.id)}#k=${encodeBase64Url(link.key)}${version2}`;
+}
+function boundedString(value, max) {
+  return typeof value === "string" && value.length > 0 && value.length <= max ? value : void 0;
+}
+function positiveInt(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : void 0;
+}
+function nonNegativeInt2(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : void 0;
+}
+var INVALID3 = Symbol("invalid");
+function optionalField(raw, parse4) {
+  if (raw === void 0) return void 0;
+  return parse4(raw) ?? INVALID3;
+}
+function parseManifest(value) {
+  if (!isRecord2(value) || value.asp !== ASP_VERSION) return void 0;
+  const name = boundedString(value.name, MAX_NAME);
+  const mime = boundedString(value.mime, MAX_MIME);
+  const kind = isShareKind(value.kind) ? value.kind : void 0;
+  const size = nonNegativeInt2(value.size);
+  const chunkBytes = positiveInt(value.chunkBytes);
+  const chunks = positiveInt(value.chunks);
+  const version2 = positiveInt(value.version);
+  const createdAt = nonNegativeInt2(value.createdAt);
+  if (name === void 0 || mime === void 0 || kind === void 0 || size === void 0 || chunkBytes === void 0 || chunks === void 0 || version2 === void 0 || createdAt === void 0 || chunks !== chunkCount(size, chunkBytes))
+    return void 0;
+  const title = optionalField(value.title, (text2) => boundedString(text2, MAX_TITLE));
+  const width = optionalField(value.width, positiveInt);
+  const height = optionalField(value.height, positiveInt);
+  const durationMs = optionalField(value.durationMs, nonNegativeInt2);
+  const poster = optionalField(value.poster, (text2) => typeof text2 === "string" && text2.length <= MAX_POSTER_CHARS ? text2 : void 0);
+  if (title === INVALID3 || width === INVALID3 || height === INVALID3 || durationMs === INVALID3 || poster === INVALID3) return void 0;
+  return {
+    asp: 1,
+    name,
+    ...title === void 0 ? {} : { title },
+    kind,
+    mime,
+    size,
+    chunkBytes,
+    chunks,
+    version: version2,
+    createdAt,
+    ...width === void 0 ? {} : { width },
+    ...height === void 0 ? {} : { height },
+    ...durationMs === void 0 ? {} : { durationMs },
+    ...poster === void 0 ? {} : { poster }
+  };
+}
+function parsePoint(value) {
+  if (!isRecord2(value)) return void 0;
+  const unit3 = (n) => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 1;
+  return unit3(value.x) && unit3(value.y) ? { x: value.x, y: value.y } : void 0;
+}
+function parseShape(value) {
+  if (!isRecord2(value)) return void 0;
+  if (value.kind === "pin") {
+    const at = parsePoint(value.at);
+    return at === void 0 ? void 0 : { kind: "pin", at };
+  }
+  if (value.kind === "box" || value.kind === "ellipse" || value.kind === "arrow") {
+    const from = parsePoint(value.from);
+    const to = parsePoint(value.to);
+    return from === void 0 || to === void 0 ? void 0 : { kind: value.kind, from, to };
+  }
+  if (value.kind === "pen" && Array.isArray(value.points) && value.points.length >= 2 && value.points.length <= ASP_MAX_PEN_POINTS) {
+    const points = [];
+    for (const raw of value.points) {
+      const point3 = parsePoint(raw);
+      if (point3 === void 0) return void 0;
+      points.push(point3);
+    }
+    return { kind: "pen", points };
+  }
+  return void 0;
+}
+function parseQuote(value) {
+  if (!isRecord2(value)) return void 0;
+  const quote = boundedString(value.quote, ASP_MAX_QUOTE);
+  const fits = (text2) => typeof text2 === "string" && text2.length <= ASP_MAX_QUOTE_CONTEXT;
+  return quote !== void 0 && fits(value.prefix) && fits(value.suffix) ? { quote, prefix: value.prefix, suffix: value.suffix } : void 0;
+}
+function millis2(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER ? Math.round(value) : void 0;
+}
+function regionShape2(value) {
+  const unit3 = (n) => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 1;
+  if (!unit3(value.x) || !unit3(value.y) || !unit3(value.w) || !unit3(value.h)) return void 0;
+  return { kind: "box", from: { x: value.x, y: value.y }, to: { x: Math.min(1, value.x + value.w), y: Math.min(1, value.y + value.h) } };
+}
+function shapeExtent(shape3) {
+  const points = shape3.kind === "pin" ? [shape3.at] : shape3.kind === "pen" ? shape3.points : [shape3.from, shape3.to];
+  const xs = points.map((point3) => point3.x);
+  const ys = points.map((point3) => point3.y);
+  return { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
+}
+function shapeBounds(shape3) {
+  const { left, top, right, bottom } = shapeExtent(shape3);
+  return { x: left, y: top, w: right - left, h: bottom - top };
+}
+function wireAnchor(anchor) {
+  if (anchor.startMs !== void 0) return { kind: "time", ...anchor };
+  if (anchor.page !== void 0) return { kind: "page", ...anchor };
+  const region = anchor.shape === void 0 ? { x: 0, y: 0, w: 1, h: 1 } : shapeBounds(anchor.shape);
+  return { kind: "region", ...region, ...anchor };
+}
+function parseCommentAnchor(value) {
+  if (!isRecord2(value)) return void 0;
+  const startMs = optionalField(value.startMs, millis2);
+  const endMs = optionalField(value.endMs, millis2);
+  const page = optionalField(value.page, positiveInt);
+  const text2 = optionalField(value.text, parseQuote);
+  const drawn = optionalField(value.shape, parseShape);
+  const shape3 = drawn === void 0 && text2 === void 0 && value.kind === "region" ? regionShape2(value) ?? INVALID3 : drawn;
+  if (startMs === INVALID3 || endMs === INVALID3 || page === INVALID3 || shape3 === INVALID3 || text2 === INVALID3) return void 0;
+  if (endMs !== void 0 && (startMs === void 0 || endMs < startMs)) return void 0;
+  if (startMs === void 0 && page === void 0 && shape3 === void 0 && text2 === void 0) return void 0;
+  return {
+    ...startMs === void 0 ? {} : { startMs },
+    ...endMs === void 0 ? {} : { endMs },
+    ...page === void 0 ? {} : { page },
+    ...shape3 === void 0 ? {} : { shape: shape3 },
+    ...text2 === void 0 ? {} : { text: text2 }
+  };
+}
+function parseComment(value) {
+  if (!isRecord2(value)) return void 0;
+  const author = boundedString(typeof value.author === "string" ? value.author.trim() : value.author, ASP_MAX_AUTHOR);
+  const body = boundedString(typeof value.body === "string" ? value.body.trim() : value.body, ASP_MAX_COMMENT_BODY);
+  const version2 = positiveInt(value.version);
+  const at = nonNegativeInt2(value.at);
+  if (author === void 0 || body === void 0 || version2 === void 0 || at === void 0) return void 0;
+  if (value.anchor === void 0) return { author, body, version: version2, at };
+  const anchor = parseCommentAnchor(value.anchor);
+  return anchor === void 0 ? void 0 : { author, body, anchor, version: version2, at };
+}
+function stringList(value, max) {
+  if (!Array.isArray(value) || value.length > max) return void 0;
+  const out = [];
+  for (const entry of value) {
+    if (typeof entry !== "string" || entry.trim() === "" || entry.length > 320) return void 0;
+    out.push(entry.trim().toLowerCase());
+  }
+  return out;
+}
+function parseAudience(value) {
+  if (!isRecord2(value)) return void 0;
+  if (value.kind === "link") return { kind: "link" };
+  if (value.kind !== "signin") return void 0;
+  const emails = optionalField(value.emails, (list) => stringList(list, 500));
+  const domains = optionalField(value.domains, (list) => stringList(list, 50));
+  if (emails === INVALID3 || domains === INVALID3) return void 0;
+  return {
+    kind: "signin",
+    ...emails === void 0 || emails.length === 0 ? {} : { emails },
+    ...domains === void 0 || domains.length === 0 ? {} : { domains }
+  };
+}
+function parsePolicy(value) {
+  if (!isRecord2(value)) return void 0;
+  const maxBytes = positiveInt(value.maxBytes);
+  const maxDays = positiveInt(value.maxDays);
+  if (typeof value.publicLinks !== "boolean" || typeof value.signinRequired !== "boolean" || maxBytes === void 0 || maxDays === void 0)
+    return void 0;
+  const allowedDomains = optionalField(value.allowedDomains, (list) => stringList(list, 50));
+  if (allowedDomains === INVALID3) return void 0;
+  return {
+    publicLinks: value.publicLinks,
+    signinRequired: value.signinRequired,
+    maxBytes,
+    maxDays,
+    ...allowedDomains === void 0 ? {} : { allowedDomains }
+  };
+}
+function parseDiscovery(value) {
+  if (!isRecord2(value) || value.asp !== ASP_VERSION) return void 0;
+  const name = boundedString(value.name, 120);
+  const mode = value.mode === "host" || value.mode === "relay" ? value.mode : void 0;
+  const policy = parsePolicy(value.policy);
+  if (name === void 0 || mode === void 0 || policy === void 0 || !isRecord2(value.auth)) return void 0;
+  const oidc = value.auth.oidc;
+  if (oidc === void 0) return { asp: 1, name, mode, auth: {}, policy };
+  if (!isRecord2(oidc) || typeof oidc.issuer !== "string") return void 0;
+  return { asp: 1, name, mode, auth: { oidc: { issuer: oidc.issuer } }, policy };
+}
+function audienceAllowedBy(audience, policy) {
+  if (audience.kind === "link" && (!policy.publicLinks || policy.signinRequired))
+    return "this server only allows shares that require signing in";
+  if (audience.kind === "signin" && policy.allowedDomains !== void 0 && policy.allowedDomains.length > 0) {
+    const outside = [
+      ...(audience.emails ?? []).filter(
+        (email3) => !policy.allowedDomains?.includes(email3.slice(email3.lastIndexOf("@") + 1))
+      ),
+      ...(audience.domains ?? []).filter((domain2) => !policy.allowedDomains?.includes(domain2))
+    ];
+    if (outside.length > 0) return `this server only shares with ${policy.allowedDomains.join(", ")}`;
+  }
+  return void 0;
 }
 
 // src/share/retry.ts
@@ -35292,8 +34668,8 @@ var HostClient = class {
     const patched = await this.#json(patchedShareSchema, response, "update");
     return patched.expiresAt === null || patched.expiresAt === void 0 ? {} : { expiresAt: patched.expiresAt };
   }
-  async comments(ownerToken, shareId2, after2, signal) {
-    const query = after2 === void 0 ? "" : `?after=${encodeURIComponent(after2)}`;
+  async comments(ownerToken, shareId2, after, signal) {
+    const query = after === void 0 ? "" : `?after=${encodeURIComponent(after)}`;
     const response = await this.call("GET", `/api/v1/shares/${shareId2}/comments${query}`, {
       bearer: ownerToken,
       accept: "application/json",
@@ -35312,7 +34688,223 @@ var HostClient = class {
 };
 
 // src/share/hosts.ts
-import { join as join6 } from "node:path";
+import { join as join4 } from "node:path";
+
+// ../../../lib/durable-file.mjs
+import { randomBytes as randomBytes3 } from "node:crypto";
+import * as fs from "node:fs";
+import * as path2 from "node:path";
+var BACKUP_SUFFIX = ".bak";
+var RENAME_RETRY_CODES = { EPERM: true, EBUSY: true, EACCES: true };
+var RENAME_BACKOFF_MS = [1, 2, 4, 8, 16, 32, 64, 128, 256, 256, 256, 256, 256];
+var syncSleepCell = new Int32Array(new SharedArrayBuffer(4));
+var foldersHaveNoFsync = process.platform === "win32";
+var filesHaveNoModes = process.platform === "win32";
+var DurableFileUnreadableError = class extends Error {
+  constructor(filePath, reason, quarantinedAt) {
+    super(
+      `${filePath} could not be read (${reason}) and has no readable backup; it was left in place${quarantinedAt ? ` and copied to ${quarantinedAt}` : ""}. Restore it before writing.`
+    );
+    this.name = "DurableFileUnreadableError";
+    this.filePath = filePath;
+    this.reason = reason;
+    this.quarantinedAt = quarantinedAt;
+  }
+};
+function backupPathOf(filePath) {
+  return `${filePath}${BACKUP_SUFFIX}`;
+}
+function parseJsonBytes(bytes) {
+  return JSON.parse(bytes.toString("utf8"));
+}
+var codeOf = (error51) => typeof error51 === "object" && error51 !== null ? error51.code : void 0;
+var isMissing = (error51) => codeOf(error51) === "ENOENT";
+var isHeldByAnotherProcess = (error51) => Object.hasOwn(RENAME_RETRY_CODES, codeOf(error51));
+var stagingPathOf = (filePath) => `${filePath}.${process.pid}.${randomBytes3(4).toString("hex")}.tmp`;
+var toBuffer = (data) => typeof data === "string" ? Buffer.from(data, "utf8") : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+function defectOf(bytes) {
+  if (bytes.length === 0) return "zero-length";
+  for (let index = 0; index < bytes.length; index++) if (bytes[index] !== 0) return void 0;
+  return "NUL-filled";
+}
+function parsesWhole(bytes, parse4) {
+  if (defectOf(bytes) !== void 0) return false;
+  try {
+    parse4(bytes);
+    return true;
+  } catch {
+    return false;
+  }
+}
+var permissionsOf = (stats) => stats === void 0 || filesHaveNoModes ? void 0 : stats.mode & 511;
+async function existingMode(filePath) {
+  if (filesHaveNoModes) return void 0;
+  try {
+    return permissionsOf(await fs.promises.stat(filePath));
+  } catch (error51) {
+    if (isMissing(error51)) return void 0;
+    throw error51;
+  }
+}
+var narrowerMode = (left, right) => left === void 0 ? right : right === void 0 ? left : left & right;
+async function fsyncDirectory(directory) {
+  if (foldersHaveNoFsync) return;
+  let handle;
+  try {
+    handle = await fs.promises.open(directory, "r");
+    await handle.sync();
+  } catch {
+    return;
+  } finally {
+    await handle?.close();
+  }
+}
+async function stage(stagedPath, bytes, mode) {
+  const handle = await fs.promises.open(stagedPath, "wx", mode);
+  try {
+    if (mode !== void 0 && !filesHaveNoModes) await handle.chmod(mode);
+    await handle.writeFile(bytes);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+async function renameOverHeldTarget(from, to) {
+  for (const backoffMs of RENAME_BACKOFF_MS) {
+    try {
+      await fs.promises.rename(from, to);
+      return;
+    } catch (error51) {
+      if (!isHeldByAnotherProcess(error51)) throw error51;
+    }
+    await new Promise((resolve3) => setTimeout(resolve3, backoffMs));
+  }
+  await fs.promises.rename(from, to);
+}
+async function publish(targetPath, bytes, mode) {
+  const stagedPath = stagingPathOf(targetPath);
+  try {
+    await stage(stagedPath, bytes, mode);
+    await renameOverHeldTarget(stagedPath, targetPath);
+  } catch (error51) {
+    await fs.promises.rm(stagedPath, { force: true });
+    throw error51;
+  }
+}
+async function readPrevious(filePath) {
+  let handle;
+  try {
+    handle = await fs.promises.open(filePath, "r");
+  } catch (error51) {
+    if (isMissing(error51)) return void 0;
+    throw error51;
+  }
+  try {
+    return { mode: permissionsOf(await handle.stat()), bytes: await handle.readFile() };
+  } finally {
+    await handle.close();
+  }
+}
+async function writeFileAtomic(filePath, data, options2 = {}) {
+  const directory = path2.dirname(filePath);
+  await fs.promises.mkdir(directory, { recursive: true });
+  const bytes = toBuffer(data);
+  const backup = options2.backup;
+  if (backup === void 0) {
+    await publish(filePath, bytes, options2.mode ?? await existingMode(filePath));
+  } else {
+    const previous = await readPrevious(filePath);
+    if (previous !== void 0 && parsesWhole(previous.bytes, backup.parse)) {
+      await publish(backupPathOf(filePath), previous.bytes, narrowerMode(options2.mode, previous.mode));
+    }
+    await publish(filePath, bytes, options2.mode ?? previous?.mode);
+  }
+  await fsyncDirectory(directory);
+}
+async function readIfPresent(filePath) {
+  try {
+    return await fs.promises.readFile(filePath);
+  } catch (error51) {
+    if (isMissing(error51)) return void 0;
+    throw error51;
+  }
+}
+var quarantineName = (filePath, stats) => `${filePath}.corrupt-${stats ? Math.trunc(stats.mtimeMs).toString(36) : Date.now().toString(36)}`;
+var describeFailure = (error51) => error51 instanceof Error ? error51.message : String(error51);
+async function quarantine(filePath, bytes) {
+  try {
+    const stats = await fs.promises.stat(filePath).catch(() => void 0);
+    const target = quarantineName(filePath, stats);
+    const existing = await fs.promises.lstat(target).catch((error51) => {
+      if (isMissing(error51)) return void 0;
+      throw error51;
+    });
+    if (existing === void 0) await publish(target, bytes, permissionsOf(stats));
+    return target;
+  } catch (error51) {
+    console.error(`Could not keep a copy of the unreadable ${filePath}: ${describeFailure(error51)}`);
+    return void 0;
+  }
+}
+function parseBytes(bytes, parse4) {
+  const defect = defectOf(bytes);
+  if (defect !== void 0) return { ok: false, reason: defect };
+  try {
+    return { ok: true, value: parse4(bytes) };
+  } catch (error51) {
+    return { ok: false, reason: describeFailure(error51) };
+  }
+}
+function recoverFromBackup(filePath, reason, quarantinedAt, backup, parse4) {
+  const restored = backup === void 0 ? void 0 : parseBytes(backup, parse4);
+  const kept = quarantinedAt ? ` (kept as ${quarantinedAt})` : "";
+  if (restored?.ok) {
+    console.error(`${filePath} was unreadable (${reason})${kept}; read from its backup.`);
+    return restored.value;
+  }
+  console.error(`${filePath} is unreadable (${reason})${kept} and has no readable backup.`);
+  throw new DurableFileUnreadableError(filePath, reason, quarantinedAt);
+}
+async function readDurableFile(filePath, parse4, options2 = {}) {
+  const bytes = await readIfPresent(filePath);
+  if (bytes === void 0) {
+    const backup = await readIfPresent(backupPathOf(filePath));
+    if (backup === void 0) return void 0;
+    return recoverFromBackup(filePath, "missing while its backup exists", void 0, backup, parse4);
+  }
+  const parsed = parseBytes(bytes, parse4);
+  if (parsed.ok) return parsed.value;
+  const quarantinedAt = options2.keepDamagedCopy === false ? void 0 : await quarantine(filePath, bytes);
+  return recoverFromBackup(filePath, parsed.reason, quarantinedAt, await readIfPresent(backupPathOf(filePath)), parse4);
+}
+async function removeDurableFile(filePath) {
+  const directory = path2.dirname(filePath);
+  await fs.promises.rm(backupPathOf(filePath), { force: true });
+  await fsyncDirectory(directory);
+  await fs.promises.rm(filePath, { force: true });
+  await fsyncDirectory(directory);
+}
+async function removeSecretCopies(filePath) {
+  const directory = path2.dirname(filePath);
+  const quarantinePrefix = `${path2.basename(filePath)}.corrupt-`;
+  const entries = await fs.promises.readdir(directory).catch((error51) => {
+    if (isMissing(error51)) return [];
+    throw error51;
+  });
+  const copies = [backupPathOf(filePath), ...entries.filter((name) => name.startsWith(quarantinePrefix)).map((name) => path2.join(directory, name))];
+  for (const copy of copies) await fs.promises.rm(copy, { force: true });
+}
+async function writeSecretFileAtomic(filePath, data, options2 = {}) {
+  await writeFileAtomic(filePath, data, { mode: options2.mode });
+  await removeSecretCopies(filePath);
+  await fsyncDirectory(path2.dirname(filePath));
+}
+async function removeSecretFile(filePath) {
+  const directory = path2.dirname(filePath);
+  await removeSecretCopies(filePath);
+  await fs.promises.rm(filePath, { force: true });
+  await fsyncDirectory(directory);
+}
 
 // src/share/fs-json.ts
 var StoredFileError = class extends Error {
@@ -35421,7 +35013,7 @@ var HostStore = class {
   path;
   #queue = Promise.resolve();
   constructor(home) {
-    this.path = join6(home, "artifacts", "hosts.json");
+    this.path = join4(home, "artifacts", "hosts.json");
   }
   async read() {
     return await readJsonFile(this.path, hostsFileSchema, { holdsSecret: true }) ?? { hosts: [] };
@@ -35525,7 +35117,7 @@ var CommentSync = class {
   async #cursor(row) {
     const known = this.#cursors.get(row.id);
     if (known !== void 0) return known;
-    const latest = await this.#options.library.comments.latestId(row.id);
+    const latest = await this.#options.library.comments.latestRemoteId(await this.#options.ref(), row.id);
     if (latest !== void 0) this.#cursors.set(row.id, latest);
     return latest;
   }
@@ -35534,13 +35126,13 @@ var CommentSync = class {
     if (cursor === void 0 || sealed.id > cursor) this.#cursors.set(row.id, sealed.id);
     try {
       const comment = await openComment(await this.#commentKey(row), decodeBase64Url(sealed.sealed));
-      await this.#options.library.comments.upsert({
+      await this.#options.library.comments.upsert(await this.#options.ref(), {
         id: sealed.id,
+        remoteId: sealed.id,
         shareId: row.id,
         author: comment.author,
         body: comment.body,
         ...comment.anchor === void 0 ? {} : { anchor: comment.anchor },
-        version: comment.version,
         createdAt: sealed.at
       });
     } catch {
@@ -35549,8 +35141,9 @@ var CommentSync = class {
   }
   async #markEnded(row, reason) {
     const now = (this.#options.now ?? Date.now)();
-    if (reason === "revoked") await this.#options.library.shares.update(row.id, { revokedAt: now });
-    else if (row.expiresAt === void 0 || row.expiresAt > now) await this.#options.library.shares.update(row.id, { expiresAt: now });
+    const ref = await this.#options.ref();
+    if (reason === "revoked") await this.#options.library.shares.update(ref, row.id, { revokedAt: now });
+    else if (row.expiresAt === void 0 || row.expiresAt > now) await this.#options.library.shares.update(ref, row.id, { expiresAt: now });
     this.#options.onShareEnded?.();
   }
   async catchUp(rows, signal) {
@@ -35615,8 +35208,8 @@ var CommentSync = class {
       try {
         const shares = await Promise.all(
           group.map(async (row) => {
-            const after2 = await this.#cursor(row);
-            return { id: row.remoteId, ...relayed ? {} : { ownerToken: row.ownerToken }, ...after2 === void 0 ? {} : { after: after2 } };
+            const after = await this.#cursor(row);
+            return { id: row.remoteId, ...relayed ? {} : { ownerToken: row.ownerToken }, ...after === void 0 ? {} : { after } };
           })
         );
         const response = await fetcher(`${first.baseUrl.replace(/\/+$/, "")}/api/v1/events`, {
@@ -36099,7 +35692,7 @@ var ChunkCache = class {
 
 // src/share/chunk-source.ts
 import { constants as constants4 } from "node:fs";
-import { open as open5 } from "node:fs/promises";
+import { open as open4 } from "node:fs/promises";
 var FileChangedError = class extends Error {
   name = "FileChangedError";
   constructor() {
@@ -36111,7 +35704,7 @@ function plainChunkBytes(size, index) {
   return Math.max(0, Math.min(ASP_CHUNK_BYTES, size - index * ASP_CHUNK_BYTES));
 }
 async function openChunkSource(path3) {
-  const handle = await open5(path3, OPEN_FLAGS3);
+  const handle = await open4(path3, OPEN_FLAGS3);
   try {
     const first = await handle.stat();
     if (!first.isFile()) throw new Error("only a regular file can be shared");
@@ -36147,8 +35740,8 @@ async function openChunkSource(path3) {
 import { readFile as readFile2 } from "node:fs/promises";
 var MAX_NAME_CHARS = 255;
 var MAX_TITLE_CHARS2 = 500;
-async function posterOf(library, artifactId2) {
-  const path3 = await library.thumbPath(artifactId2);
+async function posterOf(library, ref, artifactId2) {
+  const path3 = await library.thumbPath(ref, artifactId2);
   if (path3 === void 0) return void 0;
   try {
     const bytes = await readFile2(path3);
@@ -36157,8 +35750,8 @@ async function posterOf(library, artifactId2) {
     return void 0;
   }
 }
-async function buildManifest(library, item, version2, size) {
-  const poster = await posterOf(library, item.id);
+async function buildManifest(library, ref, item, version2, size) {
+  const poster = await posterOf(library, ref, item.id);
   const title = item.title?.trim().slice(0, MAX_TITLE_CHARS2);
   return {
     asp: 1,
@@ -36224,6 +35817,7 @@ function bytesResponse(request, bytes) {
 }
 var P2pServer = class {
   #library;
+  #ref;
   #fence;
   #store;
   #now;
@@ -36235,6 +35829,7 @@ var P2pServer = class {
   #cache = new ChunkCache(CACHE_BYTES);
   constructor(options2) {
     this.#library = options2.library;
+    this.#ref = options2.ref;
     this.#fence = options2.fence;
     this.#store = options2.store;
     this.#now = options2.now ?? Date.now;
@@ -36263,14 +35858,14 @@ var P2pServer = class {
     return bytesResponse(request, await this.#sealed(row, file2, state, index));
   }
   async #live(shareId2) {
-    const row = await this.#library.shares.get(shareId2);
+    const row = await this.#library.shares.get(await this.#ref(), shareId2);
     if (row === void 0 || row.host !== "p2p") throw new P2pRefusal(404, "not_found", "This share does not exist.");
     if (row.revokedAt !== void 0) throw new P2pRefusal(410, "revoked", "The person who shared this has stopped sharing it.");
     if (row.expiresAt !== void 0 && row.expiresAt <= this.#now()) throw new P2pRefusal(410, "expired", "This link has expired.");
     return row;
   }
   async #file(row) {
-    const item = await this.#library.get(row.artifactId);
+    const item = await this.#library.get(await this.#ref(), row.artifactId);
     if (item === void 0 || item.state === "discarded") throw new P2pRefusal(410, "revoked", "The person who shared this has stopped sharing it.");
     const verdict = await this.#fence.check(item.path);
     const gone = new P2pRefusal(404, "not_found", "The file is no longer on the sharing computer.");
@@ -36325,7 +35920,8 @@ var P2pServer = class {
   async #seal(row, item, fingerprint, version2) {
     const key = await this.#key(row);
     const prefix = newVersionPrefix();
-    const manifest = await buildManifest(this.#library, item, version2, fingerprint.size);
+    const ref = await this.#ref();
+    const manifest = await buildManifest(this.#library, ref, item, version2, fingerprint.size);
     const sealedManifest = await sealManifest(key, prefix, manifest);
     await this.#store.writeShare(row.id, {
       version: version2,
@@ -36339,7 +35935,7 @@ var P2pServer = class {
     this.#states.set(row.id, state);
     this.#cache.dropWithPrefix(`${row.id}:`);
     if (row.version !== version2) {
-      await this.#library.shares.update(row.id, { version: version2, versionAt: this.#now() });
+      await this.#library.shares.update(ref, row.id, { version: version2, versionAt: this.#now() });
       this.#onVersionChange();
     }
     return state;
@@ -36458,8 +36054,8 @@ var TunnelClient = class {
   whenReady(signal) {
     if (this.#refusal !== void 0) return Promise.reject(new Error(this.#refusal));
     if (this.#session !== void 0 && this.#socket?.readyState === SOCKET_OPEN) return Promise.resolve(this.#session);
-    const { promise: promise2, resolve: resolve4, reject } = Promise.withResolvers();
-    const waiter = { resolve: resolve4, reject };
+    const { promise: promise2, resolve: resolve3, reject } = Promise.withResolvers();
+    const waiter = { resolve: resolve3, reject };
     this.#waiters.push(waiter);
     signal.addEventListener(
       "abort",
@@ -36517,7 +36113,7 @@ var TunnelClient = class {
     }
   }
   #connect(signal) {
-    return new Promise((resolve4) => {
+    return new Promise((resolve3) => {
       const socket = (this.#options.createSocket ?? ((url2) => new WebSocket(url2)))(tunnelUrl(this.#options.relayBase));
       socket.binaryType = "arraybuffer";
       this.#socket = socket;
@@ -36611,7 +36207,7 @@ var TunnelClient = class {
         clearTimeout(welcomeTimer);
         clearInterval(pingTimer);
         signal.removeEventListener("abort", onAbort);
-        resolve4({ registered, rateLimited, ...refusal === void 0 ? {} : { refusal } });
+        resolve3({ registered, rateLimited, ...refusal === void 0 ? {} : { refusal } });
       };
     });
   }
@@ -36660,7 +36256,7 @@ var TunnelClient = class {
   async #sendData(socket, id2, state, bytes) {
     let offset = 0;
     while (offset < bytes.length) {
-      while (state.allowance <= 0 && !state.cancelled) await new Promise((resolve4) => state.wake = resolve4);
+      while (state.allowance <= 0 && !state.cancelled) await new Promise((resolve3) => state.wake = resolve3);
       while (socket.bufferedAmount > SOCKET_HIGH_WATER_BYTES && socket.readyState === SOCKET_OPEN && !state.cancelled) await sleepFor(5);
       if (state.cancelled || socket.readyState !== SOCKET_OPEN) return false;
       const length = Math.min(bytes.length - offset, state.allowance, MAX_DATA_FRAME_BYTES);
@@ -36688,6 +36284,7 @@ var P2pRuntime = class {
     this.#now = options2.now ?? Date.now;
     this.server = new P2pServer({
       library: options2.library,
+      ref: options2.ref,
       fence: options2.fence,
       store: options2.store,
       now: this.#now,
@@ -36695,7 +36292,7 @@ var P2pRuntime = class {
     });
   }
   async liveRows() {
-    return (await this.#options.library.shares.live()).filter((row) => row.host === P2P_HOST_ID);
+    return (await this.#options.library.shares.live(await this.#options.ref())).filter((row) => row.host === P2P_HOST_ID);
   }
   async #announced() {
     const baseUrl = this.#credentials?.baseUrl;
@@ -36731,9 +36328,10 @@ var P2pRuntime = class {
     this.#credentials = void 0;
     await this.#options.store.clearTunnel();
     const now = this.#now();
+    const ref = await this.#options.ref();
     for (const row of await this.liveRows()) {
       if (row.baseUrl !== dead) continue;
-      await this.#options.library.shares.update(row.id, { revokedAt: now });
+      await this.#options.library.shares.update(ref, row.id, { revokedAt: now });
       await this.server.forget(row.id);
     }
   }
@@ -36794,8 +36392,8 @@ var P2pRuntime = class {
 };
 
 // src/share/p2p-store.ts
-import { readdir as readdir2 } from "node:fs/promises";
-import { join as join7 } from "node:path";
+import { readdir } from "node:fs/promises";
+import { join as join5 } from "node:path";
 var STATE_ID_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
 var shareStateSchema = external_exports.object({
   version: external_exports.number().int().positive(),
@@ -36815,12 +36413,12 @@ var P2pStore = class {
   #dir;
   #tunnelPath;
   constructor(home) {
-    this.#dir = join7(home, "artifacts", "p2p");
-    this.#tunnelPath = join7(home, "artifacts", "tunnel.json");
+    this.#dir = join5(home, "artifacts", "p2p");
+    this.#tunnelPath = join5(home, "artifacts", "tunnel.json");
   }
   #sharePath(id2) {
     if (!STATE_ID_PATTERN.test(id2)) throw new StoredFileError("a share id contains characters that cannot name a file");
-    return join7(this.#dir, `${id2}.json`);
+    return join5(this.#dir, `${id2}.json`);
   }
   async readShare(id2) {
     try {
@@ -36838,7 +36436,7 @@ var P2pStore = class {
   }
   async shareIds() {
     try {
-      return (await readdir2(this.#dir)).filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -".json".length));
+      return (await readdir(this.#dir)).filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -".json".length));
     } catch (error51) {
       if (hasCode(error51, "ENOENT")) return [];
       throw error51;
@@ -36984,32 +36582,32 @@ var ShareService = class {
       this.#progress.delete(oldest);
     }
   }
-  async summarize(shareId2) {
-    const summary = await this.#library.shares.summary(shareId2);
+  async summarize(ref, shareId2) {
+    const summary = await this.#library.shares.summary(ref, shareId2);
     if (summary === void 0) throw new ShareError("that share does not exist");
     return summary;
   }
-  async #liveItem(artifactId2) {
-    const item = await this.#library.get(artifactId2);
+  async #liveItem(ref, artifactId2) {
+    const item = await this.#library.get(ref, artifactId2);
     if (item === void 0) throw new ShareError("that file is not in your library");
     if (item.state === "discarded") throw new ShareError("that file was discarded, so it cannot be shared");
     if (item.state === "missing") throw new ShareError("that file is no longer on this computer");
     return item;
   }
-  async #realPath(item) {
+  async #realPath(ref, item) {
     const verdict = await this.#options.fence.check(item.path);
     if (!verdict.ok) throw new ShareError(`that file cannot be shared: ${verdict.reason}`);
-    if ((await this.#library.getByPath(verdict.real))?.id !== item.id) throw new ShareError("that file moved since it was added to your library; open the library to refresh it");
+    if ((await this.#library.getByPath(ref, verdict.real))?.id !== item.id) throw new ShareError("that file moved since it was added to your library; open the library to refresh it");
     return verdict.real;
   }
-  async #liveRow(shareId2) {
-    const row = await this.#library.shares.get(shareId2);
+  async #liveRow(ref, shareId2) {
+    const row = await this.#library.shares.get(ref, shareId2);
     if (row === void 0) throw new ShareError("that share does not exist");
     if (row.revokedAt !== void 0) throw new ShareError("that link has been revoked");
     return row;
   }
-  async linkOf(shareId2) {
-    const row = await this.#liveRow(shareId2);
+  async linkOf(ref, shareId2) {
+    const row = await this.#liveRow(ref, shareId2);
     return shareLink({ base: row.baseUrl, id: row.remoteId, key: decodeBase64Url(row.key) });
   }
   async #track(artifactId2, work) {
@@ -37027,32 +36625,32 @@ var ShareService = class {
       this.#running.delete(artifactId2);
     }
   }
-  async #finish(artifactId2, shareId2, outcome) {
+  async #finish(ref, artifactId2, shareId2, outcome) {
     const { total } = this.progress(artifactId2);
-    this.#report(artifactId2, { phase: "done", sent: total, total, shareId: shareId2, share: await this.summarize(shareId2), outcome });
+    this.#report(artifactId2, { phase: "done", sent: total, total, shareId: shareId2, share: await this.summarize(ref, shareId2), outcome });
   }
   /**
    * One file, one link per server and audience: sharing a file that already has that link publishes the current file
    * to it as a new version when the file changed since, so the people who have it and their comments carry over.
    */
-  async create(input) {
-    const item = await this.#liveItem(input.artifactId);
+  async create(ref, input) {
+    const item = await this.#liveItem(ref, input.artifactId);
     const existing = sameLink(item.shares, input.host, input.audience, this.#now());
     return this.#track(item.id, async () => {
-      const { id: id2, outcome } = existing !== void 0 ? { id: existing.id, outcome: await this.#reuse(item, existing.id, input) } : { id: (input.host === P2P_HOST_ID ? await this.#createP2p(input, item) : await this.#createHosted(input, item)).id, outcome: "created" };
-      await this.#finish(item.id, id2, outcome);
+      const { id: id2, outcome } = existing !== void 0 ? { id: existing.id, outcome: await this.#reuse(ref, item, existing.id, input) } : { id: (input.host === P2P_HOST_ID ? await this.#createP2p(ref, input, item) : await this.#createHosted(ref, input, item)).id, outcome: "created" };
+      await this.#finish(ref, item.id, id2, outcome);
       this.#options.onSharesChanged();
-      return { ...await this.summarize(id2), link: await this.linkOf(id2), outcome };
+      return { ...await this.summarize(ref, id2), link: await this.linkOf(ref, id2), outcome };
     });
   }
-  async #reuse(item, shareId2, input) {
-    const before = await this.#liveRow(shareId2);
+  async #reuse(ref, item, shareId2, input) {
+    const before = await this.#liveRow(ref, shareId2);
     if (before.allowComments !== input.allowComments || input.expiresInDays !== void 0) {
-      await this.update({ shareId: shareId2, allowComments: input.allowComments, ...input.expiresInDays === void 0 ? {} : { expiresInDays: input.expiresInDays } });
+      await this.update(ref, { shareId: shareId2, allowComments: input.allowComments, ...input.expiresInDays === void 0 ? {} : { expiresInDays: input.expiresInDays } });
     }
-    const row = await this.#liveRow(shareId2);
-    if (!fileChanged(row, (await stat4(await this.#realPath(item))).mtimeMs)) return "unchanged";
-    await this.#publishVersion(row);
+    const row = await this.#liveRow(ref, shareId2);
+    if (!fileChanged(row, (await stat4(await this.#realPath(ref, item))).mtimeMs)) return "unchanged";
+    await this.#publishVersion(ref, row);
     return "updated";
   }
   #checkPolicy(audience, expiresInDays2, policy, oidc, size) {
@@ -37062,14 +36660,14 @@ var ShareService = class {
     if (expiresInDays2 !== void 0 && expiresInDays2 > policy.maxDays) throw new ShareError(`this server keeps shares for at most ${policy.maxDays} days`);
     if (size !== void 0 && size > policy.maxBytes) throw new ShareError(`this server accepts files up to ${policy.maxBytes} bytes; this one is ${size}`);
   }
-  async #createP2p(input, item) {
+  async #createP2p(ref, input, item) {
     if (input.audience.kind !== "link") throw new ShareError(OPEN_LINK_ONLY);
     const live = (await this.#options.p2p.liveRows()).length;
     if (live >= TUNNEL_MAX_ANNOUNCED_SHARES) throw new ShareError(`this computer already shares ${live} links directly; stop one or use a share server`);
     const { discovery } = await this.#options.directory.resolveRelay();
     const refusal = audienceAllowedBy(input.audience, discovery.policy);
     if (refusal !== void 0) throw new ShareError(refusal);
-    const real = await this.#realPath(item);
+    const real = await this.#realPath(ref, item);
     const info = await stat4(real);
     if (!info.isFile()) throw new ShareError("only a regular file can be shared");
     const fingerprint = { size: info.size, mtimeMs: info.mtimeMs };
@@ -37093,7 +36691,7 @@ var ShareService = class {
       };
       await this.#options.p2p.server.create(row, item, fingerprint);
       try {
-        await this.#library.shares.insert(row);
+        await this.#library.shares.insert(ref, row);
       } catch (error51) {
         await this.#options.p2p.server.forget(id2);
         throw error51;
@@ -37102,9 +36700,9 @@ var ShareService = class {
       return row;
     });
   }
-  async #createHosted(input, item) {
+  async #createHosted(ref, input, item) {
     const { host, client, discovery } = await this.#options.directory.resolve(input.host);
-    const source = await openChunkSource(await this.#realPath(item));
+    const source = await openChunkSource(await this.#realPath(ref, item));
     try {
       this.#checkPolicy(input.audience, input.expiresInDays, discovery.policy, discovery.auth.oidc !== void 0, source.size);
       const sessionKey = `create|${item.id}|${host.id}`;
@@ -37131,7 +36729,7 @@ var ShareService = class {
         );
         const expiresAt = created.expiresAt ?? requestedExpiry;
         session = {
-          pending: await this.#pendingFor(item, key, created.id, created.ownerToken, created.version, source),
+          pending: await this.#pendingFor(ref, item, key, created.id, created.ownerToken, created.version, source),
           keyBytes,
           key,
           baseUrl: client.baseUrl,
@@ -37158,7 +36756,7 @@ var ShareService = class {
         ...session.expiresAt === void 0 ? {} : { expiresAt: session.expiresAt }
       };
       try {
-        await this.#library.shares.insert(row);
+        await this.#library.shares.insert(ref, row);
       } catch (error51) {
         this.#dropSession(sessionKey, session);
         throw error51;
@@ -37169,9 +36767,9 @@ var ShareService = class {
       await source.close();
     }
   }
-  async #pendingFor(item, key, remoteId, ownerToken, version2, source) {
+  async #pendingFor(ref, item, key, remoteId, ownerToken, version2, source) {
     const prefix = newVersionPrefix();
-    const manifest = await buildManifest(this.#library, item, version2, source.size);
+    const manifest = await buildManifest(this.#library, ref, item, version2, source.size);
     return {
       remoteId,
       ownerToken,
@@ -37211,23 +36809,23 @@ var ShareService = class {
       throw error51;
     }
   }
-  async newVersion(shareId2) {
-    const row = await this.#liveRow(shareId2);
+  async newVersion(ref, shareId2) {
+    const row = await this.#liveRow(ref, shareId2);
     return this.#track(row.artifactId, async () => {
-      await this.#publishVersion(row);
-      await this.#finish(row.artifactId, row.id, "updated");
-      return await this.summarize(row.id);
+      await this.#publishVersion(ref, row);
+      await this.#finish(ref, row.artifactId, row.id, "updated");
+      return await this.summarize(ref, row.id);
     });
   }
-  async #publishVersion(row) {
+  async #publishVersion(ref, row) {
     if (row.host === P2P_HOST_ID) await this.#options.p2p.server.newVersion(row);
-    else await this.#newHostedVersion(row);
+    else await this.#newHostedVersion(ref, row);
     this.#options.p2p.announce();
   }
-  async #newHostedVersion(row) {
-    const item = await this.#liveItem(row.artifactId);
+  async #newHostedVersion(ref, row) {
+    const item = await this.#liveItem(ref, row.artifactId);
     const { client, discovery } = await this.#options.directory.resolve(row.host, row.baseUrl);
-    const source = await openChunkSource(await this.#realPath(item));
+    const source = await openChunkSource(await this.#realPath(ref, item));
     try {
       this.#checkPolicy(row.audience, void 0, discovery.policy, discovery.auth.oidc !== void 0, source.size);
       const sessionKey = `version|${row.id}`;
@@ -37240,18 +36838,18 @@ var ShareService = class {
         const version2 = await client.createVersion(row.ownerToken, row.remoteId, { chunks: source.chunks, sealedBytes: sealedSize(source.size) }, this.#abort.signal);
         const keyBytes = decodeBase64Url(row.key);
         const key = await importContentKey(keyBytes);
-        session = { pending: await this.#pendingFor(item, key, row.remoteId, row.ownerToken, version2, source), keyBytes, key, baseUrl: client.baseUrl };
+        session = { pending: await this.#pendingFor(ref, item, key, row.remoteId, row.ownerToken, version2, source), keyBytes, key, baseUrl: client.baseUrl };
         this.#sessions.set(sessionKey, session);
       }
       await this.#upload(row.artifactId, sessionKey, session, client, source);
       this.#sessions.delete(sessionKey);
-      await this.#library.shares.update(row.id, { version: session.pending.version, versionAt: this.#now() });
+      await this.#library.shares.update(ref, row.id, { version: session.pending.version, versionAt: this.#now() });
     } finally {
       await source.close();
     }
   }
-  async update(input) {
-    const row = await this.#liveRow(input.shareId);
+  async update(ref, input) {
+    const row = await this.#liveRow(ref, input.shareId);
     const audience = input.audience ?? row.audience;
     const patch = {};
     if (input.expiresInDays !== void 0) patch.expiresAt = this.#now() + input.expiresInDays * DAY_MS;
@@ -37269,17 +36867,17 @@ var ShareService = class {
         throw new ShareError(failureMessage(error51));
       }
     }
-    await this.#library.shares.update(row.id, patch);
+    await this.#library.shares.update(ref, row.id, patch);
     this.#options.onSharesChanged();
-    return await this.summarize(row.id);
+    return await this.summarize(ref, row.id);
   }
-  async revoke(shareId2) {
-    const row = await this.#library.shares.get(shareId2);
+  async revoke(ref, shareId2) {
+    const row = await this.#library.shares.get(ref, shareId2);
     if (row === void 0) throw new ShareError("that share does not exist");
     if (row.revokedAt !== void 0) return { shareId: shareId2, revokedAt: row.revokedAt };
     const revokedAt = this.#now();
     if (row.host === P2P_HOST_ID) {
-      await this.#library.shares.update(row.id, { revokedAt });
+      await this.#library.shares.update(ref, row.id, { revokedAt });
       await this.#options.p2p.server.forget(row.id);
       let warning;
       try {
@@ -37295,20 +36893,20 @@ var ShareService = class {
     } catch (error51) {
       throw new ShareError(errorMessage(error51));
     }
-    await this.#library.shares.update(row.id, { revokedAt });
+    await this.#library.shares.update(ref, row.id, { revokedAt });
     this.#options.onSharesChanged();
     return { shareId: shareId2, revokedAt };
   }
-  async comments(artifactId2) {
-    const live = (await this.#library.shares.forArtifact(artifactId2)).filter((row) => row.revokedAt === void 0);
+  async comments(ref, artifactId2) {
+    const live = (await this.#library.shares.forArtifact(ref, artifactId2)).filter((row) => row.revokedAt === void 0);
     await this.#options.sync.catchUp(live, AbortSignal.timeout(COMMENT_CATCH_UP_MS));
-    return await this.#library.comments.forArtifact(artifactId2);
+    return await this.#library.comments.forArtifact(ref, artifactId2);
   }
-  async markRead(ids) {
-    return (await this.#library.witnessed(() => this.#library.comments.markRead(ids, this.#now()))).span;
+  async markRead(ref, ids) {
+    return (await this.#library.witnessed(ref, () => this.#library.comments.markRead(ref, ids))).span;
   }
-  async reply(shareId2, body, anchor) {
-    const row = await this.#liveRow(shareId2);
+  async reply(ref, shareId2, body, anchor) {
+    const row = await this.#liveRow(ref, shareId2);
     if (!row.allowComments) throw new ShareError("comments are turned off for this link");
     const author = (await this.#options.displayName?.() ?? userInfo().username).slice(0, MAX_AUTHOR_CHARS);
     const at = this.#now();
@@ -37325,19 +36923,19 @@ var ShareService = class {
     } catch (error51) {
       throw new ShareError(failureMessage(error51));
     }
-    await this.#library.comments.upsert({
+    await this.#library.comments.upsert(ref, {
       id: posted.id,
+      remoteId: posted.id,
       shareId: row.id,
       author,
       body: body.trim(),
       ...anchor === void 0 ? {} : { anchor },
-      version: row.version,
       createdAt: posted.at
     });
-    await this.#library.comments.markRead([posted.id], at);
-    const stored = await this.#library.comments.get(posted.id);
+    const stored = await this.#library.comments.byRemoteId(ref, row.id, posted.id);
     if (stored === void 0) throw new ShareError("the reply was posted but could not be read back");
-    return stored;
+    await this.#library.comments.markRead(ref, [stored.id]);
+    return await this.#library.comments.get(ref, stored.id) ?? stored;
   }
 };
 
@@ -37349,6 +36947,7 @@ function startShareRuntime(deps) {
   const directory = new HostDirectory(store, { ...deps.fetch === void 0 ? {} : { fetch: deps.fetch }, ...deps.retry === void 0 ? {} : { retry: deps.retry } });
   const p2p = new P2pRuntime({
     library: deps.library,
+    ref: deps.background,
     fence: deps.fence,
     store: new P2pStore(deps.home),
     relay: async () => {
@@ -37361,6 +36960,7 @@ function startShareRuntime(deps) {
   });
   const sync = new CommentSync({
     library: deps.library,
+    ref: deps.background,
     log,
     onShareEnded: () => reconcile(),
     ...deps.fetch === void 0 ? {} : { fetch: deps.fetch }
@@ -37376,7 +36976,7 @@ function startShareRuntime(deps) {
   });
   function reconcile() {
     const now = Date.now();
-    void deps.library.shares.live().then((rows) => sync.reconcile(rows.filter((row) => row.expiresAt === void 0 || row.expiresAt > now))).catch((error51) => log(`could not read the live shares: ${errorMessage(error51)}`));
+    void deps.background().then((ref) => deps.library.shares.live(ref)).then((rows) => sync.reconcile(rows.filter((row) => row.expiresAt === void 0 || row.expiresAt > now))).catch((error51) => log(`could not read the live shares: ${errorMessage(error51)}`));
     void p2p.reconcile();
   }
   const timer = setInterval(reconcile, deps.reconcileIntervalMs ?? RECONCILE_INTERVAL_MS);
@@ -37411,22 +37011,22 @@ var audienceSchema = external_exports.object({
   }
   return audience;
 });
-var unit = external_exports.number().min(0).max(1);
-var point = external_exports.object({ x: unit, y: unit });
+var unit2 = external_exports.number().min(0).max(1);
+var point2 = external_exports.object({ x: unit2, y: unit2 });
 var shapeSchema = external_exports.union([
-  external_exports.object({ kind: external_exports.literal("pin"), at: point }),
-  external_exports.object({ kind: external_exports.enum(["box", "ellipse", "arrow"]), from: point, to: point }),
-  external_exports.object({ kind: external_exports.literal("pen"), points: external_exports.array(point).min(2).max(ASP_MAX_PEN_POINTS) })
+  external_exports.object({ kind: external_exports.literal("pin"), at: point2 }),
+  external_exports.object({ kind: external_exports.enum(["box", "ellipse", "arrow"]), from: point2, to: point2 }),
+  external_exports.object({ kind: external_exports.literal("pen"), points: external_exports.array(point2).min(2).max(ASP_MAX_PEN_POINTS) })
 ]);
 var quoteSchema = external_exports.object({
   quote: external_exports.string().min(1).max(ASP_MAX_QUOTE),
   prefix: external_exports.string().max(ASP_MAX_QUOTE_CONTEXT),
   suffix: external_exports.string().max(ASP_MAX_QUOTE_CONTEXT)
 });
-var millis2 = external_exports.number().int().min(0);
+var millis3 = external_exports.number().int().min(0);
 var anchorSchema = external_exports.object({
-  startMs: millis2.optional(),
-  endMs: millis2.optional(),
+  startMs: millis3.optional(),
+  endMs: millis3.optional(),
   page: external_exports.number().int().min(1).optional(),
   shape: shapeSchema.optional(),
   text: quoteSchema.optional()
@@ -37460,12 +37060,11 @@ async function guarded(work) {
   }
 }
 function registerShareTools(server2, runtime) {
-  const { service, directory } = runtime;
   K3(
     server2,
     "share_hosts",
     { ...options("Share hosts", { readOnly: true }), inputSchema: {} },
-    () => guarded(async () => success2("Share hosts listed.", { ...await directory.list() }))
+    () => guarded(async () => success2("Share hosts listed.", { ...await runtime().directory.list() }))
   );
   K3(
     server2,
@@ -37481,10 +37080,11 @@ function registerShareTools(server2, runtime) {
     },
     ({ pairing, url: url2, token, kind }) => guarded(async () => {
       if (pairing === void 0 && url2 === void 0) throw new ShareError("paste the pairing link, or the server address and its token");
+      const { directory } = runtime();
       const host = await directory.add(
         pairing !== void 0 ? { pairing, kind: kind ?? "self" } : { url: url2, kind: kind ?? "self", ...token === void 0 || token.trim() === "" ? {} : { token } }
       );
-      runtime.reconcile();
+      runtime().reconcile();
       return success2(`Added ${host.name}.`, { host });
     })
   );
@@ -37493,7 +37093,7 @@ function registerShareTools(server2, runtime) {
     "share_host_remove",
     { ...options("Remove a share server", { destructive: true }), inputSchema: { id: external_exports.string().min(1).max(64) } },
     ({ id: id2 }) => guarded(async () => {
-      await directory.remove(id2);
+      await runtime().directory.remove(id2);
       return success2("Server removed.", {});
     })
   );
@@ -37510,8 +37110,8 @@ function registerShareTools(server2, runtime) {
         allowComments: external_exports.boolean()
       }
     },
-    (input) => guarded(async () => {
-      const share = await service.create({
+    (input, extra) => guarded(async () => {
+      const share = await runtime().service.create(callerRef(extra._meta), {
         artifactId: input.artifactId,
         host: input.host,
         audience: input.audience,
@@ -37526,7 +37126,7 @@ function registerShareTools(server2, runtime) {
     server2,
     "share_progress",
     { ...options("Share progress", { readOnly: true }), inputSchema: { artifactId } },
-    ({ artifactId: id2 }) => guarded(async () => success2("Progress read.", { ...service.progress(id2) }))
+    ({ artifactId: id2 }) => guarded(async () => success2("Progress read.", { ...runtime().service.progress(id2) }))
   );
   K3(
     server2,
@@ -37535,8 +37135,8 @@ function registerShareTools(server2, runtime) {
       ...options("Change a share"),
       inputSchema: { shareId, audience: audienceSchema.optional(), expiresInDays: expiresInDays.optional(), allowComments: external_exports.boolean().optional() }
     },
-    (input) => guarded(async () => {
-      const share = await service.update({
+    (input, extra) => guarded(async () => {
+      const share = await runtime().service.update(callerRef(extra._meta), {
         shareId: input.shareId,
         ...input.audience === void 0 ? {} : { audience: input.audience },
         ...input.expiresInDays === void 0 ? {} : { expiresInDays: input.expiresInDays },
@@ -37549,37 +37149,37 @@ function registerShareTools(server2, runtime) {
     server2,
     "share_new_version",
     { ...options("Publish a new version"), inputSchema: { shareId } },
-    ({ shareId: id2 }) => guarded(async () => success2("New version published.", { share: await service.newVersion(id2) }))
+    ({ shareId: id2 }, extra) => guarded(async () => success2("New version published.", { share: await runtime().service.newVersion(callerRef(extra._meta), id2) }))
   );
   K3(
     server2,
     "share_revoke",
     { ...options("Revoke a link", { destructive: true }), inputSchema: { shareId } },
-    ({ shareId: id2 }) => guarded(async () => success2("Link revoked.", { ...await service.revoke(id2) }))
+    ({ shareId: id2 }, extra) => guarded(async () => success2("Link revoked.", { ...await runtime().service.revoke(callerRef(extra._meta), id2) }))
   );
   K3(
     server2,
     "share_link",
     { ...options("Read a share link", { readOnly: true }), inputSchema: { shareId } },
-    ({ shareId: id2 }) => guarded(async () => success2("Link read.", { link: await service.linkOf(id2) }))
+    ({ shareId: id2 }, extra) => guarded(async () => success2("Link read.", { link: await runtime().service.linkOf(callerRef(extra._meta), id2) }))
   );
   K3(
     server2,
     "share_comments",
     { ...options("Share comments", { readOnly: true }), inputSchema: { artifactId } },
-    ({ artifactId: id2 }) => guarded(async () => success2("Comments read.", { comments: await service.comments(id2) }))
+    ({ artifactId: id2 }, extra) => guarded(async () => success2("Comments read.", { comments: await runtime().service.comments(callerRef(extra._meta), id2) }))
   );
   K3(
     server2,
     "share_reply",
     { ...options("Reply to comments"), inputSchema: { shareId, body: external_exports.string().min(1).max(8e3), anchor: anchorSchema.optional() } },
-    ({ shareId: id2, body, anchor }) => guarded(async () => success2("Reply posted.", { comment: await service.reply(id2, body, anchor) }))
+    ({ shareId: id2, body, anchor }, extra) => guarded(async () => success2("Reply posted.", { comment: await runtime().service.reply(callerRef(extra._meta), id2, body, anchor) }))
   );
   K3(
     server2,
     "share_mark_read",
     { ...options("Mark comments read"), inputSchema: { ids: external_exports.array(external_exports.string().min(1).max(128)).max(MAX_IDS) } },
-    ({ ids }) => guarded(async () => success2("Marked read.", { revision: await service.markRead(ids) }))
+    ({ ids }, extra) => guarded(async () => success2("Marked read.", { revision: await runtime().service.markRead(callerRef(extra._meta), ids) }))
   );
 }
 
@@ -37596,65 +37196,66 @@ var MIME = {
   ".wasm": "application/wasm"
 };
 var TEXT_MIME = { "text/javascript": true, "text/css": true, "application/json": true, "image/svg+xml": true };
-async function openOwnLibrary(home) {
-  try {
-    return await createLibrary({ home });
-  } catch (error51) {
-    console.error(`viewer library: the artifact library is unavailable (${describeError(error51)}); documents still open`);
-    return void 0;
-  }
-}
 async function createViewerServer(options2 = {}) {
   const env = options2.env ?? process.env;
   const userHome = options2.home ?? homedir2();
   const home = engineHome(env, userHome);
-  const ownedLibrary = options2.library === void 0 ? await openOwnLibrary(home) : void 0;
-  const library = options2.library ?? ownedLibrary;
+  const server2 = new McpServer({ name: "dimension-community-viewer", version: "0.1.0" });
+  const library = createPalaceLibrary({ home, link: options2.link ?? viewerPalaceLink(server2) });
+  const background = options2.packRef ?? viewerPackRef(server2);
   const fence = options2.fence ?? createFence({
     home: userHome,
     env,
-    ...library === void 0 ? {} : { indexed: library },
+    indexed: async (real, meta3) => {
+      try {
+        return await library.isLent(refFromMeta(meta3) ?? await background(), real);
+      } catch (error51) {
+        console.error(`viewer fence: the library could not be asked about ${JSON.stringify(real)}: ${describeError(error51)}`);
+        return false;
+      }
+    },
     log: (detail) => console.error(`viewer fence: ${detail}`)
   });
   const viewDir = options2.viewDir ?? fileURLToPath(new URL("./dist/", import.meta.url));
-  const server2 = new McpServer({ name: "dimension-community-viewer", version: "0.1.0" });
   let media;
   let share;
+  let closed = false;
+  const shareRuntime = () => {
+    if (closed) throw new Error("the viewer is shutting down");
+    share ??= startShareRuntime({ library, background, fence, home });
+    return share;
+  };
   async function release() {
-    try {
-      await Promise.all([media?.close(), share?.close()]);
-    } finally {
-      await ownedLibrary?.close();
-    }
+    closed = true;
+    await Promise.all([media?.close(), share?.close()]);
   }
   try {
-    const html = await readFile3(join8(viewDir, "index.html"), "utf8");
-    media = await startMediaServer(fence, Date.now, library);
-    share = library === void 0 ? void 0 : startShareRuntime({ library, fence, home });
+    const html = await readFile3(join6(viewDir, "index.html"), "utf8");
+    media = await startMediaServer(fence, Date.now, (ref, id2) => library.thumbPath(ref, id2));
     server2.server.onclose = () => {
       void release().catch((error51) => console.error(error51));
     };
-    await registerViewer(server2, { fence, html, viewDir, media, library });
-    if (share !== void 0) registerShareTools(server2, share);
+    await registerViewer(server2, { fence, html, viewDir, media, library, wakeSharing: () => void shareRuntime() });
+    registerShareTools(server2, shareRuntime);
   } catch (error51) {
     await release();
     throw error51;
   }
   return server2;
 }
-async function registerViewer(server2, { fence, html, viewDir, media, library }) {
+async function registerViewer(server2, { fence, html, viewDir, media, library, wakeSharing }) {
   const metadata = { ui: { prefersBorder: false, permissions: { clipboardWrite: {} }, csp: { resourceDomains: [media.origin] } } };
   N3(server2, "Viewer", VIEWER_VIEW_URI, { _meta: metadata }, async () => ({
     contents: [{ uri: VIEWER_VIEW_URI, mimeType: p, text: html, _meta: metadata }]
   }));
-  for (const entry of await readdir3(viewDir, { recursive: true, withFileTypes: true })) {
+  for (const entry of await readdir2(viewDir, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile() || entry.name === "index.html") continue;
-    const mimeType = MIME[extname3(entry.name)];
+    const mimeType = MIME[extname2(entry.name)];
     if (mimeType === void 0) throw new Error(`Unsupported viewer View asset: ${entry.name}`);
-    const path3 = join8(entry.parentPath, entry.name);
-    const relative3 = path3.slice(viewDir.replace(/[\\/]$/, "").length + 1).replaceAll("\\", "/");
-    const uri = `ui://viewer/${relative3}`;
-    server2.registerResource(relative3, uri, { mimeType }, async () => {
+    const path3 = join6(entry.parentPath, entry.name);
+    const relative2 = path3.slice(viewDir.replace(/[\\/]$/, "").length + 1).replaceAll("\\", "/");
+    const uri = `ui://viewer/${relative2}`;
+    server2.registerResource(relative2, uri, { mimeType }, async () => {
       const bytes = await readFile3(path3);
       return {
         contents: [TEXT_MIME[mimeType] ? { uri, mimeType, text: bytes.toString("utf8") } : { uri, mimeType, blob: bytes.toString("base64") }]
@@ -37747,7 +37348,7 @@ async function registerViewer(server2, { fence, html, viewDir, media, library })
     const alive = media.renew(token);
     return { content: [{ type: "text", text: alive ? "Recording still held." : "Recording no longer held." }], structuredContent: { alive } };
   });
-  if (library !== void 0) registerLibraryTools(server2, { library, fence, media });
+  registerLibraryTools(server2, { library, fence, media, wakeSharing });
 }
 
 // src/stdio.ts
