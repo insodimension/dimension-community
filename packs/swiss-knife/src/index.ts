@@ -3,7 +3,6 @@ import { type PalaceHostDoor, palaceHostDoor } from "@inso/palace-store/host-doo
 import type { AgentToolResult, ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { registerArtifactsTool } from "./artifacts";
 import { errorMessage } from "./library/errors";
-import { stampPresented } from "./library/present-stamp";
 import { filePresented } from "./library/present-file";
 import { sharedLibrary } from "./library/shared";
 import type { Library } from "./library/types";
@@ -17,7 +16,7 @@ function blobSnapshots(ctx: ExtensionContext): KeepSnapshot {
 }
 
 export interface SwissKnifeDeps {
-	readonly library: () => Promise<Library>;
+	readonly library: () => Library;
 	readonly palace?: () => PalaceHostDoor | null;
 }
 
@@ -37,16 +36,10 @@ export default function swissKnife(pi: ExtensionAPI, deps: SwissKnifeDeps = { li
 		}),
 		async execute(_toolCallId, params, signal, _onUpdate, ctx): Promise<AgentToolResult<PresentDetails>> {
 			const { text, details } = await presentPaths(params.path, { cwd: ctx.cwd, signal, snapshot: blobSnapshots(ctx) });
-			const sessionId = ctx.sessionManager.getSessionId();
-			try {
-				await stampPresented(await deps.library(), details, { cwd: ctx.cwd, sessionId });
-			} catch (error) {
-				console.error(`library: presented files were not indexed: ${errorMessage(error)}`);
-			}
 			const palace = (deps.palace ?? palaceHostDoor)();
 			if (palace !== null) {
 				try {
-					await filePresented(palace, details, sessionId);
+					await filePresented(palace, details, ctx.sessionManager.getSessionId());
 				} catch (error) {
 					console.error(`palace: presented files were not filed: ${errorMessage(error)}`);
 				}

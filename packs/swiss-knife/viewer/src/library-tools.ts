@@ -11,6 +11,7 @@ import { MAX_THUMB_BYTES } from "../../src/thumbnail";
 import { TAB_META_KEY, VIEWER_VIEW_URI } from "./contract";
 import type { Fence } from "./fence";
 import type { MediaServer } from "./media-server";
+import { callerRef } from "./palace-link";
 import { APP_ONLY, describeError, failure, openViewedFile } from "./tool-support";
 
 export const LIBRARY_TAB_KEY = "library";
@@ -51,7 +52,7 @@ export function registerLibraryTools(server: McpServer, { library, fence, media 
 			title: "Library",
 			description: "Open the artifact library beside the conversation: every file shown or made, searchable, with shares and comments.",
 			inputSchema: {
-				workspace: path.optional().describe("Show only this workspace's artifacts"),
+				workspace: path.optional().describe("Show only this workspace's artifacts: its place path as the Library lists it, such as /code/inso-1a2b3c4d/"),
 				query: z.string().max(200).optional().describe("Start with this search"),
 			},
 			annotations: READ_ONLY,
@@ -85,9 +86,9 @@ export function registerLibraryTools(server: McpServer, { library, fence, media 
 			annotations: READ_ONLY,
 			_meta: APP_ONLY,
 		},
-		args =>
+		(args, extra) =>
 			answer(async () => {
-				const page = await library.query(args);
+				const page = await library.query(callerRef(extra._meta), args);
 				return { text: `${page.items.length} of ${page.total} artifacts.`, data: { ...page } };
 			}),
 	);
@@ -102,7 +103,7 @@ export function registerLibraryTools(server: McpServer, { library, fence, media 
 			annotations: READ_ONLY,
 			_meta: APP_ONLY,
 		},
-		args => answer(async () => ({ text: "Facets.", data: { ...(await library.facets(args)) } })),
+		(args, extra) => answer(async () => ({ text: "Facets.", data: { ...(await library.facets(callerRef(extra._meta), args)) } })),
 	);
 
 	registerAppTool(
@@ -115,7 +116,7 @@ export function registerLibraryTools(server: McpServer, { library, fence, media 
 			annotations: READ_ONLY,
 			_meta: APP_ONLY,
 		},
-		() => answer(async () => ({ text: "Revision.", data: { revision: await library.revision() } })),
+		(_args, extra) => answer(async () => ({ text: "Revision.", data: { revision: await library.revision(callerRef(extra._meta)) } })),
 	);
 
 	registerAppTool(
@@ -128,7 +129,7 @@ export function registerLibraryTools(server: McpServer, { library, fence, media 
 			annotations: WRITES,
 			_meta: APP_ONLY,
 		},
-		({ ids }) => answer(async () => ({ text: "Checked.", data: { items: await library.check(ids) } })),
+		({ ids }, extra) => answer(async () => ({ text: "Checked.", data: { items: await library.check(callerRef(extra._meta), ids) } })),
 	);
 
 	registerAppTool(
@@ -148,9 +149,10 @@ export function registerLibraryTools(server: McpServer, { library, fence, media 
 			annotations: WRITES,
 			_meta: APP_ONLY,
 		},
-		({ id: artifactId, ...patch }) =>
+		({ id: artifactId, ...patch }, extra) =>
 			answer(async () => {
-				const { value: item, span } = await library.witnessed(() => library.update(artifactId, patch));
+				const ref = callerRef(extra._meta);
+				const { value: item, span } = await library.witnessed(ref, () => library.update(ref, artifactId, patch));
 				return { text: "Updated.", data: { item, revision: span } };
 			}),
 	);
@@ -165,7 +167,7 @@ export function registerLibraryTools(server: McpServer, { library, fence, media 
 			annotations: WRITES,
 			_meta: APP_ONLY,
 		},
-		args => answer(async () => ({ text: "Added.", data: { item: await library.stamp({ path: args.path, source: "human" }) } })),
+		(args, extra) => answer(async () => ({ text: "Added.", data: { item: await library.stamp(callerRef(extra._meta), { path: args.path, source: "human" }) } })),
 	);
 
 	registerAppTool(
@@ -178,7 +180,7 @@ export function registerLibraryTools(server: McpServer, { library, fence, media 
 			annotations: DESTROYS,
 			_meta: APP_ONLY,
 		},
-		({ id: artifactId, trash }) => answer(async () => ({ text: "Discarded.", data: { ...(await library.discard(artifactId, { trash })) } })),
+		({ id: artifactId, trash }, extra) => answer(async () => ({ text: "Discarded.", data: { ...(await library.discard(callerRef(extra._meta), artifactId, { trash })) } })),
 	);
 
 	registerAppTool(
@@ -191,9 +193,9 @@ export function registerLibraryTools(server: McpServer, { library, fence, media 
 			annotations: READ_ONLY,
 			_meta: APP_ONLY,
 		},
-		({ id: artifactId }) =>
+		({ id: artifactId }, extra) =>
 			answer(async () => {
-				const item = await library.get(artifactId);
+				const item = await library.get(callerRef(extra._meta), artifactId);
 				if (item === undefined) throw new LibraryError(`no artifact ${artifactId} in the library`);
 				return { text: "Default.", data: { trash: await defaultTrash(item.path) } };
 			}),
@@ -209,7 +211,7 @@ export function registerLibraryTools(server: McpServer, { library, fence, media 
 			annotations: WRITES,
 			_meta: APP_ONLY,
 		},
-		({ id: artifactId }) => answer(async () => ({ text: "Restored.", data: { item: await library.restore(artifactId) } })),
+		({ id: artifactId }, extra) => answer(async () => ({ text: "Restored.", data: { item: await library.restore(callerRef(extra._meta), artifactId) } })),
 	);
 
 	registerAppTool(
@@ -222,13 +224,14 @@ export function registerLibraryTools(server: McpServer, { library, fence, media 
 			annotations: READ_ONLY,
 			_meta: APP_ONLY,
 		},
-		({ path: requested }) =>
+		({ path: requested }, extra) =>
 			answer(async () => {
-				const verdict = await fence.check(requested);
-				const found = verdict.ok ? await library.getByPath(verdict.real) : undefined;
+				const ref = callerRef(extra._meta);
+				const verdict = await fence.check(requested, extra._meta);
+				const found = verdict.ok ? await library.getByPath(ref, verdict.real) : undefined;
 				if (found === undefined || found.state === "discarded") return { text: "Not in the library.", data: { item: null } };
-				await library.check([found.id]);
-				return { text: "Looked up.", data: { item: (await library.get(found.id)) ?? null } };
+				await library.check(ref, [found.id]);
+				return { text: "Looked up.", data: { item: (await library.get(ref, found.id)) ?? null } };
 			}),
 	);
 
@@ -243,11 +246,12 @@ export function registerLibraryTools(server: McpServer, { library, fence, media 
 			_meta: APP_ONLY,
 		},
 		async ({ id: artifactId }, extra) => {
-			const item = await library.get(artifactId);
+			const ref = callerRef(extra._meta);
+			const item = await library.get(ref, artifactId);
 			if (item === undefined || item.state === "discarded") return failure(`no artifact ${artifactId} in the library`);
 			const opened = await openViewedFile(fence, { path: item.path }, extra._meta);
 			if (opened.isError === true) return opened;
-			const { span } = await library.witnessed(() => library.markOpened(item.id));
+			const { span } = await library.witnessed(ref, () => library.markOpened(ref, item.id));
 			return { ...opened, structuredContent: { ...opened.structuredContent, revision: span } };
 		},
 	);
@@ -275,9 +279,9 @@ export function registerLibraryTools(server: McpServer, { library, fence, media 
 			annotations: WRITES,
 			_meta: APP_ONLY,
 		},
-		({ id: artifactId, data, mime }) =>
+		({ id: artifactId, data, mime }, extra) =>
 			answer(async () => {
-				const revision = await library.setThumb(artifactId, Buffer.from(data, "base64"), mime);
+				const revision = await library.setThumb(callerRef(extra._meta), artifactId, Buffer.from(data, "base64"), mime);
 				return { text: "Saved.", data: { ok: true, revision } };
 			}),
 	);
