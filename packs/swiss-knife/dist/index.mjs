@@ -1812,6 +1812,7 @@ async function filePresented(door, details, sessionId) {
 import { homedir } from "node:os";
 
 // src/library/palace-library.ts
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { constants as constants2 } from "node:fs";
 import { open as open2, realpath as realpath3, stat as stat2 } from "node:fs/promises";
@@ -2098,6 +2099,11 @@ async function deleteRemoteShare(share) {
 }
 var revokeRemote = deleteRemoteShare;
 
+// src/library/revision.ts
+function seqOf(revision) {
+  return Number(revision.slice(revision.lastIndexOf(":") + 1));
+}
+
 // src/library/tags.ts
 var MAX_TAGS = 24;
 var MAX_TAG_CHARS = 48;
@@ -2273,7 +2279,13 @@ function createPalaceLibrary(options) {
   const revokeRemote2 = options.revokeRemote ?? revokeRemote;
   const trashFile = options.trash ?? ((path2) => moveToTrash(path2, platform));
   const sessionWorkspaces = /* @__PURE__ */ new Map();
-  const write = (ref, batch) => link.write(ref, batch, LIBRARY_CAUSE);
+  const ownOps = new AsyncLocalStorage();
+  const write = async (ref, batch) => {
+    const receipt = await link.write(ref, batch, LIBRARY_CAUSE);
+    const own = ownOps.getStore();
+    if (own?.ref === ref) own.count += Math.max(0, receipt.lastSeq - receipt.firstSeq + 1);
+    return receipt;
+  };
   function itemsOf(files) {
     return files.map((file) => {
       const { file: fields } = file;
@@ -2324,8 +2336,11 @@ function createPalaceLibrary(options) {
   }
   async function witnessed(ref, run2) {
     const before = await revision(ref);
-    const value = await run2();
-    return { value, span: { before, after: await revision(ref) } };
+    const own = { ref, count: 0 };
+    const value = await ownOps.run(own, run2);
+    const after = await revision(ref);
+    const moved = seqOf(after) - seqOf(before);
+    return { value, span: moved === own.count ? { before, after } : { before, after, foreign: true } };
   }
   async function workspaceOf(ref) {
     const known = sessionWorkspaces.get(ref.sessionId);

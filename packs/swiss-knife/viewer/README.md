@@ -246,8 +246,9 @@ the shared cell with an artifact's kind, badges and shares):
   same key as any answer); one that fails keeps the rows on screen and is tried again on the next beat. The open
   Comments sheet refetches when the item's comment or unread count moves. The View's own writes do not reload the list:
   each answers with its `revision` span (`src/library/revision.ts`), and the poll takes the span's `after` as the marker
-  it holds only when `before` is the marker it last read and no other connection committed inside the span. A comment
-  ingested, or a commit from another process, before or during the write still moves the marker and still reloads.
+  it holds when `before` is the marker it last read. A write before the span still moves the marker and reloads. Every
+  writer moves the one `<replica>:<seq>` counter, so a write from another connection (an agent, the comment stream,
+  another window) that commits inside the span is absorbed with it and shows at the next marker move.
 - **Artifact page** (`library/artifact-page.tsx`). Clicking or Enter on a card opens the file on its own page, drawn by
   the same document renderer as a tab. One bar on top: back to the Library, the name (rename in place), star, and View,
   Comments (count and unread dot), Share and Details, each named by its text at every width (visually hidden below `sm`, with a tooltip). Comments, Share and Details open as sheets under the bar, never a

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
@@ -22,7 +23,7 @@ import { MAX_THUMB_BYTES } from "../thumbnail";
 import { errorMessage, hasCode, LibraryError } from "./errors";
 import { pathKey } from "./paths";
 import { revokeRemote as defaultRevokeRemote } from "./remote";
-import type { RevisionSpan } from "./revision";
+import { type RevisionSpan, seqOf } from "./revision";
 import { MAX_TAG_CHARS, MAX_TAGS } from "./tags";
 import { moveToTrash } from "./trash";
 import type {
@@ -185,7 +186,16 @@ export function createPalaceLibrary(options: PalaceLibraryOptions): Library {
 	const trashFile = options.trash ?? ((path: string) => moveToTrash(path, platform));
 	const sessionWorkspaces = new Map<string, string | null>();
 
-	const write = (ref: PalaceRef, batch: readonly PalaceWrite[]): Promise<WriteReceipt> => link.write(ref, batch, LIBRARY_CAUSE);
+	/** The ops this call's own writes committed (made with the span's own ref), counted per `witnessed`
+	 *  span; concurrent spans never mix. */
+	const ownOps = new AsyncLocalStorage<{ readonly ref: PalaceRef; count: number }>();
+
+	const write = async (ref: PalaceRef, batch: readonly PalaceWrite[]): Promise<WriteReceipt> => {
+		const receipt = await link.write(ref, batch, LIBRARY_CAUSE);
+		const own = ownOps.getStore();
+		if (own?.ref === ref) own.count += Math.max(0, receipt.lastSeq - receipt.firstSeq + 1);
+		return receipt;
+	};
 
 	function itemsOf(files: readonly FileItem[]): LibraryItem[] {
 		return files.map(file => {
@@ -240,10 +250,15 @@ export function createPalaceLibrary(options: PalaceLibraryOptions): Library {
 		return await link.query(ref, { q: "revision" });
 	}
 
+	/** A write's revision span. It is `foreign` when the marker moved by more than this call's own ops,
+	 *  i.e. another writer committed inside it, so the View reloads instead of adopting it. */
 	async function witnessed<T>(ref: PalaceRef, run: () => Promise<T>): Promise<{ readonly value: T; readonly span: RevisionSpan }> {
 		const before = await revision(ref);
-		const value = await run();
-		return { value, span: { before, after: await revision(ref) } };
+		const own = { ref, count: 0 };
+		const value = await ownOps.run(own, run);
+		const after = await revision(ref);
+		const moved = seqOf(after) - seqOf(before);
+		return { value, span: moved === own.count ? { before, after } : { before, after, foreign: true } };
 	}
 
 	async function workspaceOf(ref: SessionRef): Promise<string | undefined> {

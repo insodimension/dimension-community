@@ -117,6 +117,20 @@ describe("the Library over the palace", () => {
 		expect(isOwnWrite(next, own.after)).toBe(false);
 	});
 
+	test("another session's write inside the span marks it foreign, so the View reloads instead of adopting it", async () => {
+		const { library } = fixture;
+		const ref = fixture.session();
+		const item = await library.stamp(ref, { path: await made("inside.txt"), source: "present" });
+		const seen = await library.revision(ref);
+		const { span } = await library.witnessed(ref, async () => {
+			await library.update(fixture.session("s-2"), item.id, { note: "someone else" });
+			return await library.update(ref, item.id, { starred: true });
+		});
+		expect(span.before).toBe(seen);
+		expect(span.foreign).toBe(true);
+		expect(isOwnWrite(span, seen)).toBe(false);
+	});
+
 	test("check marks a vanished file missing and a changed one live with its new size; restore brings back a discard", async () => {
 		const { library } = fixture;
 		const ref = fixture.session();

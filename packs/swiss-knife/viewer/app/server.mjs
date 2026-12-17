@@ -31682,6 +31682,7 @@ function pathKey(path3, platform = process.platform) {
 }
 
 // ../src/library/palace-library.ts
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
@@ -32710,6 +32711,11 @@ async function deleteRemoteShare(share) {
 }
 var revokeRemote = deleteRemoteShare;
 
+// ../src/library/revision.ts
+function seqOf(revision) {
+  return Number(revision.slice(revision.lastIndexOf(":") + 1));
+}
+
 // ../src/library/tags.ts
 var MAX_TAGS = 24;
 var MAX_TAG_CHARS = 48;
@@ -32895,7 +32901,13 @@ function createPalaceLibrary(options2) {
   const revokeRemote2 = options2.revokeRemote ?? revokeRemote;
   const trashFile = options2.trash ?? ((path3) => moveToTrash(path3, platform));
   const sessionWorkspaces = /* @__PURE__ */ new Map();
-  const write = (ref, batch) => link.write(ref, batch, LIBRARY_CAUSE);
+  const ownOps = new AsyncLocalStorage();
+  const write = async (ref, batch) => {
+    const receipt = await link.write(ref, batch, LIBRARY_CAUSE);
+    const own = ownOps.getStore();
+    if (own?.ref === ref) own.count += Math.max(0, receipt.lastSeq - receipt.firstSeq + 1);
+    return receipt;
+  };
   function itemsOf(files) {
     return files.map((file2) => {
       const { file: fields } = file2;
@@ -32946,8 +32958,11 @@ function createPalaceLibrary(options2) {
   }
   async function witnessed(ref, run2) {
     const before = await revision(ref);
-    const value = await run2();
-    return { value, span: { before, after: await revision(ref) } };
+    const own = { ref, count: 0 };
+    const value = await ownOps.run(own, run2);
+    const after = await revision(ref);
+    const moved = seqOf(after) - seqOf(before);
+    return { value, span: moved === own.count ? { before, after } : { before, after, foreign: true } };
   }
   async function workspaceOf(ref) {
     const known = sessionWorkspaces.get(ref.sessionId);
