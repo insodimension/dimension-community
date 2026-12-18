@@ -58,7 +58,9 @@ a `present` card or an Open button, and the Viewer is not a tool the model calls
   as `.ssh`, `.aws`, `.git` and any folder named `locker`, `.env` files, private keys, token and cookie
   stores, the engine's own state; on Windows also network, device and alternate-data-stream paths), on
   the path as written and on its real path, naming a category and never content. The Viewer uses the
-  same table, `viewer/src/fence.ts`. Regular files only; paths past the first 12 are reported, not
+  same table, `viewer/src/fence.ts`. Regular files only; an empty file is refused, and so is an MP4, MOV or M4V video with no complete `moov` box (a
+  recording that was never finalised, which no player opens), found by reading its top-level box headers only (a handful of small reads, never the
+  whole file; WebM, Matroska and AVI are not checked); paths past the first 12 are reported, not
   presented; a file is read for its first block, an image whole up to 25 MiB and 25 megapixels, and any
   file that gets a copy whole up to 25 MiB.
 - **A card opens the file as it was presented.** Each file of at most 25 MiB (100 MiB per call) is copied

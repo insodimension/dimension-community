@@ -50,6 +50,15 @@ export const MAX_RESULT_SNAPSHOT_BYTES = 100 * 1024 * 1024;
 /** Code points of a requested path, or of a file name, quoted back in the result. */
 const MAX_ECHO = 200;
 const SVG = "image/svg+xml";
+const EMPTY_FILE = "it is empty (0 bytes)";
+const UNFINISHED_VIDEO = "it is a video that was never finalised (no complete moov box), so no player can open it";
+const BOX_HEADER_BYTES = 8;
+const LARGE_BOX_HEADER_BYTES = 16;
+const BOX_SIZE_TO_END_OF_FILE = 0;
+const BOX_SIZE_IN_LARGE_FIELD = 1;
+const MAX_BOX_HEADERS_READ = 64;
+const MOOV = "moov";
+const ISO_BMFF_FIRST_BOX_TYPES: Record<string, true> = { ftyp: true, moov: true, mdat: true, wide: true, free: true, skip: true };
 
 /** One entry of `details.images`: the pixel lane every image-producing tool uses. */
 export interface ThumbImage {
@@ -190,6 +199,37 @@ async function readWhole(handle: FileHandle, size: number): Promise<Buffer> {
 	return buffer.subarray(0, filled);
 }
 
+type MoovSearch = "found" | "absent" | "undecided";
+
+function declaredBoxSize(header: Buffer, remaining: number): number | undefined {
+	const declared = header.readUInt32BE(0);
+	if (declared === BOX_SIZE_TO_END_OF_FILE) return remaining;
+	if (declared !== BOX_SIZE_IN_LARGE_FIELD) return declared >= BOX_HEADER_BYTES ? declared : undefined;
+	if (header.length < LARGE_BOX_HEADER_BYTES) return Number.POSITIVE_INFINITY;
+	const large = Number(header.readBigUInt64BE(BOX_HEADER_BYTES));
+	return large >= LARGE_BOX_HEADER_BYTES ? large : undefined;
+}
+
+async function findMoov(handle: FileHandle, fileSize: number): Promise<MoovSearch> {
+	const header = Buffer.allocUnsafe(LARGE_BOX_HEADER_BYTES);
+	let offset = 0;
+	for (let headersRead = 0; headersRead < MAX_BOX_HEADERS_READ; headersRead++) {
+		const remaining = fileSize - offset;
+		const wanted = Math.min(LARGE_BOX_HEADER_BYTES, remaining);
+		if (wanted < BOX_HEADER_BYTES) return headersRead === 0 ? "undecided" : "absent";
+		const { bytesRead } = await handle.read(header, 0, wanted, offset);
+		if (bytesRead < wanted) return "undecided";
+		const type = header.toString("latin1", 4, 8);
+		if (headersRead === 0 && !Object.hasOwn(ISO_BMFF_FIRST_BOX_TYPES, type)) return "undecided";
+		const size = declaredBoxSize(header.subarray(0, bytesRead), remaining);
+		if (size === undefined) return "undecided";
+		if (type === MOOV) return size <= remaining ? "found" : "absent";
+		if (size >= remaining) return "absent";
+		offset += size;
+	}
+	return "undecided";
+}
+
 /**
  * One requested path, to a presented item or a stated refusal. `undefined` when
  * an earlier path already resolved to the same file.
@@ -240,10 +280,12 @@ async function presentOne(requested: unknown, run: Run, budget: Budget): Promise
 		const opened = await handle.stat();
 		const swapped = nonFileReason(opened);
 		if (swapped !== undefined) return { refused: swapped };
+		if (opened.size === 0) return { refused: EMPTY_FILE };
 		const head = Buffer.allocUnsafe(Math.min(HEAD_BYTES, opened.size));
 		const { bytesRead } = await handle.read(head, 0, head.length, 0);
 		const fileName = basename(real);
 		const { kind, mime } = classifyFile(fileName, head.subarray(0, bytesRead));
+		if (kind === "video" && (await findMoov(handle, opened.size)) === "absent") return { refused: UNFINISHED_VIDEO };
 		run.seen.add(real);
 
 		const name = oneLine(fileName, MAX_ECHO);
