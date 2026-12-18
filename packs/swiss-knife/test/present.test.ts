@@ -175,7 +175,6 @@ describe("present: what a presented file reports", () => {
 			{ file: "letter.txt", bytes: Buffer.from("%PDF-1.7\n%fake\n"), kind: "pdf", mime: "application/pdf", decoded: false }, // ...and a wrong one
 			{ file: "plain.dat", bytes: Buffer.from("just some words\n"), kind: "text", mime: "text/plain", decoded: false },
 			{ file: "blob.dat", bytes: Buffer.from([0, 1, 2, 3, 0xff, 0xfe]), kind: "binary", mime: "application/octet-stream", decoded: false },
-			{ file: "empty.dat", bytes: Buffer.alloc(0), kind: "binary", mime: "application/octet-stream", decoded: false },
 			// Bun can decode a BMP, but this file is a text file by its name: kind, not a decode attempt, decides.
 			{ file: "scan.txt", bytes: tinyBmp(), kind: "text", mime: "text/plain", decoded: false },
 		] as const;
@@ -804,6 +803,198 @@ describe("present: each path is judged alone", () => {
 	test("an aborted signal stops the call", async () => {
 		const call = presentPaths(join(base, "shot.png"), { cwd: base, signal: AbortSignal.abort() });
 		await expect(call).rejects.toMatchObject({ name: "AbortError" });
+	});
+});
+
+const EMPTY_FILE_REASON = "it is empty (0 bytes)";
+const UNFINISHED_VIDEO_REASON = "it is a video that was never finalised (no complete moov box), so no player can open it";
+
+function u32(value: number): Buffer {
+	const bytes = Buffer.alloc(4);
+	bytes.writeUInt32BE(value);
+	return bytes;
+}
+
+function largeBoxHeader(type: string, payloadLength: number): Buffer {
+	const size = Buffer.alloc(8);
+	size.writeBigUInt64BE(BigInt(16 + payloadLength));
+	return Buffer.concat([u32(1), Buffer.from(type, "latin1"), size]);
+}
+
+function isoBox(type: string, payload: Buffer = Buffer.alloc(0)): Buffer {
+	return Buffer.concat([u32(8 + payload.length), Buffer.from(type, "latin1"), payload]);
+}
+
+function largeIsoBox(type: string, payload: Buffer): Buffer {
+	return Buffer.concat([largeBoxHeader(type, payload.length), payload]);
+}
+
+const FTYP = isoBox("ftyp", Buffer.concat([Buffer.from("isom"), u32(512), Buffer.from("isomiso2avc1mp41")]));
+const MOOV_BOX = isoBox("moov", Buffer.alloc(100, 1));
+const MDAT = isoBox("mdat", Buffer.alloc(1000, 2));
+const MDAT_TO_END_OF_FILE = Buffer.concat([u32(0), Buffer.from("mdat"), Buffer.alloc(500, 3)]);
+
+function refusedLine(file: string, reason: string): string {
+	return `Could not present ${file}: ${reason}.`;
+}
+
+function readCountingOpen(bytesRead: number[]): OpenFile {
+	return async (path, flags) => {
+		const handle = await open(path, flags);
+		return new Proxy(handle, {
+			get: (target, property) => {
+				if (property === "read") {
+					return async (buffer: Buffer, offset: number, length: number, position: number) => {
+						const result = await target.read(buffer, offset, length, position);
+						bytesRead.push(result.bytesRead);
+						return result;
+					};
+				}
+				const value = Reflect.get(target, property);
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+		});
+	};
+}
+
+describe("present: a file the person cannot open is not a result", () => {
+	test("a zero-byte file is refused, whatever its kind", async () => {
+		await inFolder("empties", async folder => {
+			for (const name of ["empty.png", "empty.mp4", "empty.txt", "empty.pdf", "empty.dat"]) {
+				const file = join(folder, name);
+				await writeFile(file, Buffer.alloc(0));
+				expect(await refusal(file), name).toBe(refusedLine(file, EMPTY_FILE_REASON));
+			}
+		});
+	});
+
+	const finished: { name: string; parts: Buffer[] }[] = [
+		{ name: "ftyp, moov, mdat", parts: [FTYP, MOOV_BOX, MDAT] },
+		{ name: "ftyp, mdat, moov", parts: [FTYP, MDAT, MOOV_BOX] },
+		{ name: "ftyp, free, mdat, moov", parts: [FTYP, isoBox("free", Buffer.alloc(40)), MDAT, MOOV_BOX] },
+		{ name: "ftyp, large mdat (64-bit size), moov", parts: [FTYP, largeIsoBox("mdat", Buffer.alloc(1000, 2)), MOOV_BOX] },
+		{ name: "ftyp, moov sized to the end of the file", parts: [FTYP, MDAT, Buffer.concat([u32(0), Buffer.from("moov"), Buffer.alloc(100, 1)])] },
+		{ name: "fragmented: ftyp, moov, moof, mdat, cut off mid-fragment", parts: [FTYP, MOOV_BOX, isoBox("moof", Buffer.alloc(60)), MDAT.subarray(0, 300)] },
+		{ name: "a QuickTime file with no ftyp: wide, mdat, moov", parts: [isoBox("wide"), MDAT, MOOV_BOX] },
+	];
+	for (const row of finished) {
+		test(`a video with a complete moov box presents: ${row.name}`, async () => {
+			await inFolder("finished", async folder => {
+				const file = join(folder, "take.mp4");
+				const bytes = Buffer.concat(row.parts);
+				await writeFile(file, bytes);
+				const result = await presentPaths(file, { cwd: base });
+				expect(result.text).toBe(`Presented take.mp4 (${PRESENTED_KIND_LABELS.video}, ${formatByteSize(bytes.length)}).`);
+				expect(one(result)).toMatchObject({ name: "take.mp4", kind: "video", mime: "video/mp4", size: bytes.length });
+			});
+		});
+	}
+
+	const unfinished: { name: string; parts: Buffer[] }[] = [
+		{ name: "ftyp, mdat", parts: [FTYP, MDAT] },
+		{ name: "ftyp alone", parts: [FTYP] },
+		{ name: "ftyp, free, mdat sized to the end of the file: what ffmpeg leaves when it is killed", parts: [FTYP, isoBox("free"), MDAT_TO_END_OF_FILE] },
+		{ name: "ftyp, mdat cut off", parts: [FTYP, MDAT.subarray(0, 300)] },
+		{ name: "ftyp, large mdat cut off", parts: [FTYP, largeIsoBox("mdat", Buffer.alloc(1000, 2)).subarray(0, 400)] },
+		{ name: "ftyp, mdat, moov cut off", parts: [FTYP, MDAT, MOOV_BOX.subarray(0, 60)] },
+		{ name: "ftyp, mdat, a few stray bytes", parts: [FTYP, MDAT, Buffer.from([1, 2, 3])] },
+		{ name: "ftyp, mdat, a 64-bit header cut off", parts: [FTYP, MDAT, largeBoxHeader("moov", 100).subarray(0, 12)] },
+		{ name: "a QuickTime file with no ftyp: wide, mdat", parts: [isoBox("wide"), MDAT] },
+	];
+	for (const extension of ["mp4", "mov", "m4v"]) {
+		for (const row of unfinished) {
+			test(`a ${extension} with no complete moov box is refused: ${row.name}`, async () => {
+				await inFolder("unfinished", async folder => {
+					const file = join(folder, `take.${extension}`);
+					await writeFile(file, Buffer.concat(row.parts));
+					expect(await refusal(file)).toBe(refusedLine(file, UNFINISHED_VIDEO_REASON));
+				});
+			});
+		}
+	}
+
+	test("a video is read for box headers only, however large: a 32 MiB mdat with its moov after it costs a handful of small reads", async () => {
+		await inFolder("large-video", async folder => {
+			const mdatPayload = 32 * 1024 * KIB;
+			const front = Buffer.concat([FTYP, largeBoxHeader("mdat", mdatPayload)]);
+			const file = join(folder, "long.mp4");
+			const handle = await open(file, "w");
+			try {
+				await handle.write(front, 0, front.length, 0);
+				await handle.truncate(front.length + mdatPayload);
+				await handle.write(MOOV_BOX, 0, MOOV_BOX.length, front.length + mdatPayload);
+			} finally {
+				await handle.close();
+			}
+			const bytesRead: number[] = [];
+			const result = await presentPaths(file, { cwd: base, open: readCountingOpen(bytesRead) });
+			expect(one(result)).toMatchObject({ name: "long.mp4", kind: "video", size: front.length + mdatPayload + MOOV_BOX.length });
+			expect(bytesRead.length).toBeLessThanOrEqual(8);
+			expect(bytesRead.reduce((total, bytes) => total + bytes, 0)).toBeLessThan(KIB);
+			const cut = await open(file, "r+");
+			try {
+				await cut.truncate(front.length + mdatPayload);
+			} finally {
+				await cut.close();
+			}
+			const refusedReads: number[] = [];
+			expect(await refusal(file, { open: readCountingOpen(refusedReads) })).toBe(refusedLine(file, UNFINISHED_VIDEO_REASON));
+			expect(refusedReads.length).toBeLessThanOrEqual(8);
+			expect(refusedReads.reduce((total, bytes) => total + bytes, 0)).toBeLessThan(KIB);
+		});
+	});
+
+	const undecided: { name: string; file: string; bytes: Buffer; kind: PresentedItem["kind"] }[] = [
+		{ name: "a Matroska/WebM file", file: "take.webm", bytes: Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(200, 7)]), kind: "video" },
+		{ name: "an mp4 that is not a box structure at all", file: "take.mp4", bytes: Buffer.from("this is not a video, only some words\n"), kind: "video" },
+		{ name: "an mp4 whose first box declares an impossible size", file: "take.mp4", bytes: Buffer.concat([u32(4), Buffer.from("ftyp"), Buffer.alloc(40)]), kind: "video" },
+		{ name: "an mp4 of more top-level boxes than the walk reads, none of them moov", file: "take.mp4", bytes: Buffer.concat([FTYP, ...Array.from({ length: 70 }, () => isoBox("free", Buffer.alloc(8)))]), kind: "video" },
+		{ name: "a m4a audio file with no moov box", file: "voice.m4a", bytes: Buffer.concat([FTYP, MDAT]), kind: "audio" },
+		{ name: "a binary file that merely starts like a box structure", file: "blob.dat", bytes: Buffer.concat([FTYP, MDAT]), kind: "binary" },
+	];
+	for (const row of undecided) {
+		test(`${row.name} is presented as before`, async () => {
+			await inFolder("undecided", async folder => {
+				const file = join(folder, row.file);
+				await writeFile(file, row.bytes);
+				const result = await presentPaths(file, { cwd: base });
+				expect(result.text).toBe(`Presented ${row.file} (${PRESENTED_KIND_LABELS[row.kind]}, ${formatByteSize(row.bytes.length)}).`);
+				expect(one(result).kind).toBe(row.kind);
+			});
+		});
+	}
+
+	test("a refusal is that item's line only: the other items in the call still present", async () => {
+		await inFolder("mixed", async folder => {
+			const unfinishedTake = join(folder, "unfinished.mp4");
+			const empty = join(folder, "empty.png");
+			const finishedTake = join(folder, "finished.mp4");
+			const finishedBytes = Buffer.concat([FTYP, MDAT, MOOV_BOX]);
+			await writeFile(unfinishedTake, Buffer.concat([FTYP, MDAT]));
+			await writeFile(empty, Buffer.alloc(0));
+			await writeFile(finishedTake, finishedBytes);
+			const result = await presentPaths([unfinishedTake, empty, finishedTake, join(base, "shot.png")], { cwd: base });
+			expect(result.text.split("\n")).toEqual([
+				refusedLine(unfinishedTake, UNFINISHED_VIDEO_REASON),
+				refusedLine(empty, EMPTY_FILE_REASON),
+				`Presented finished.mp4 (${PRESENTED_KIND_LABELS.video}, ${formatByteSize(finishedBytes.length)}).`,
+				`Presented shot.png (${PRESENTED_KIND_LABELS.image}, ${formatByteSize((await stat(join(base, "shot.png"))).size)}).`,
+			]);
+			expect(result.details.presentation.items.map(item => item.name)).toEqual(["finished.mp4", "shot.png"]);
+		});
+	});
+
+	test("when every item is refused the call fails, naming each", async () => {
+		await inFolder("all-refused", async folder => {
+			const unfinishedTake = join(folder, "unfinished.mp4");
+			const empty = join(folder, "empty.png");
+			await writeFile(unfinishedTake, Buffer.concat([FTYP, MDAT]));
+			await writeFile(empty, Buffer.alloc(0));
+			expect((await refusal([unfinishedTake, empty])).split("\n")).toEqual([
+				refusedLine(unfinishedTake, UNFINISHED_VIDEO_REASON),
+				refusedLine(empty, EMPTY_FILE_REASON),
+			]);
+		});
 	});
 });
 

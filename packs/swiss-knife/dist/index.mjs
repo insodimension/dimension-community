@@ -1436,6 +1436,15 @@ var MAX_SNAPSHOT_BYTES = 25 * 1024 * 1024;
 var MAX_RESULT_SNAPSHOT_BYTES = 100 * 1024 * 1024;
 var MAX_ECHO = 200;
 var SVG = "image/svg+xml";
+var EMPTY_FILE = "it is empty (0 bytes)";
+var UNFINISHED_VIDEO = "it is a video that was never finalised (no complete moov box), so no player can open it";
+var BOX_HEADER_BYTES = 8;
+var LARGE_BOX_HEADER_BYTES = 16;
+var BOX_SIZE_TO_END_OF_FILE = 0;
+var BOX_SIZE_IN_LARGE_FIELD = 1;
+var MAX_BOX_HEADERS_READ = 64;
+var MOOV = "moov";
+var ISO_BMFF_FIRST_BOX_TYPES = { ftyp: true, moov: true, mdat: true, wide: true, free: true, skip: true };
 function textRefusal2(requested, platform) {
   if (requested.trim() === "") return "the path is empty";
   if (requested.includes("\0")) return "the path contains a NUL byte";
@@ -1485,6 +1494,33 @@ async function readWhole(handle, size) {
   }
   return buffer.subarray(0, filled);
 }
+function declaredBoxSize(header, remaining) {
+  const declared = header.readUInt32BE(0);
+  if (declared === BOX_SIZE_TO_END_OF_FILE) return remaining;
+  if (declared !== BOX_SIZE_IN_LARGE_FIELD) return declared >= BOX_HEADER_BYTES ? declared : void 0;
+  if (header.length < LARGE_BOX_HEADER_BYTES) return Number.POSITIVE_INFINITY;
+  const large = Number(header.readBigUInt64BE(BOX_HEADER_BYTES));
+  return large >= LARGE_BOX_HEADER_BYTES ? large : void 0;
+}
+async function findMoov(handle, fileSize) {
+  const header = Buffer.allocUnsafe(LARGE_BOX_HEADER_BYTES);
+  let offset = 0;
+  for (let headersRead = 0; headersRead < MAX_BOX_HEADERS_READ; headersRead++) {
+    const remaining = fileSize - offset;
+    const wanted = Math.min(LARGE_BOX_HEADER_BYTES, remaining);
+    if (wanted < BOX_HEADER_BYTES) return headersRead === 0 ? "undecided" : "absent";
+    const { bytesRead } = await handle.read(header, 0, wanted, offset);
+    if (bytesRead < wanted) return "undecided";
+    const type = header.toString("latin1", 4, 8);
+    if (headersRead === 0 && !Object.hasOwn(ISO_BMFF_FIRST_BOX_TYPES, type)) return "undecided";
+    const size = declaredBoxSize(header.subarray(0, bytesRead), remaining);
+    if (size === void 0) return "undecided";
+    if (type === MOOV) return size <= remaining ? "found" : "absent";
+    if (size >= remaining) return "absent";
+    offset += size;
+  }
+  return "undecided";
+}
 async function presentOne(requested, run2, budget) {
   if (typeof requested !== "string") return { refused: "it is not a path" };
   const textual = textRefusal2(requested, run2.platform);
@@ -1519,10 +1555,12 @@ async function presentOne(requested, run2, budget) {
     const opened = await handle.stat();
     const swapped = nonFileReason(opened);
     if (swapped !== void 0) return { refused: swapped };
+    if (opened.size === 0) return { refused: EMPTY_FILE };
     const head = Buffer.allocUnsafe(Math.min(HEAD_BYTES, opened.size));
     const { bytesRead } = await handle.read(head, 0, head.length, 0);
     const fileName = basename(real);
     const { kind, mime } = classifyFile(fileName, head.subarray(0, bytesRead));
+    if (kind === "video" && await findMoov(handle, opened.size) === "absent") return { refused: UNFINISHED_VIDEO };
     run2.seen.add(real);
     const name = oneLine(fileName, MAX_ECHO);
     const base = { path: real, name, kind, mime, size: opened.size, mtimeMs: opened.mtimeMs };
