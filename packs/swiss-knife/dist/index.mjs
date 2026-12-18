@@ -202,6 +202,9 @@ var INSO_METHODS = {
   palaceQuery: wireMethod("palace/query"),
   /** `{ sessionId, org, batch, cause? }` → `{ ok: true, value: { ids, firstSeq, lastSeq, hlc } }` (`hlc` decimal text) or `{ ok: false, code, message }`. `batch` is 1..500 writes from the store's closed verb set, else -32602; a write naming a ladder, `place.ensure` or another session is refused. `cause` is stored after the verified session. */
   palaceWrite: wireMethod("palace/write"),
+  /** CLIENT→HOST, answered by the host for a client window as the person (`SessionHost.#servePalaceRead`), never sent to a runtime and never one of `PALACE_METHODS`: `{ org, q }` → `{ ok: true, value }` or `{ ok: false, code, message }`, `q` a `PalaceQuery`. */
+  palaceRead: wireMethod("palace/read"),
+  palaceChanged: wireMethod("palace/changed"),
   // --- Rooms, the HUMAN's side (doc 80 §5, R5) — CLIENT→HOST, answered in the
   // host (`SessionHost.#serveRoomsClient`) for both transports and never sent to
   // a runtime. `rooms/*`, plural, so a client frame can never be mistaken for a
