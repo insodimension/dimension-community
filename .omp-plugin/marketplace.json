@@ -1919,15 +1919,15 @@
 			"source": "./packs/swiss-knife",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/swiss-knife-v0.8.2/swiss-knife-0.8.2.tgz",
-				"sha256": "ce3b2240510bf4c024c05bcb83f66badc793798504e484a91cc3fda5b1fbc13a",
-				"size": 2202366
+				"url": "https://github.com/insodimension/dimension-community/releases/download/swiss-knife-v0.8.3/swiss-knife-0.8.3.tgz",
+				"sha256": "8896f4d5d61fccc6b81a7dfc53bf080e60bf650c8124f37e7745c8c6dcd85fec",
+				"size": 2202372
 			},
 			"pluginId": "swiss-knife",
 			"title": "Swiss Knife",
 			"icon": "packs/swiss-knife/assets/icon.webp",
 			"description": "A few small helpers in one switch: your agent can show you files as cards you can open and mark up, a library finds every file you have made, and it stops the agent adding code comments.",
-			"version": "0.8.2",
+			"version": "0.8.3",
 			"author": {
 				"name": "Dimension"
 			},

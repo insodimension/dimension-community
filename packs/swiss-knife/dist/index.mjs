@@ -204,6 +204,7 @@ var INSO_METHODS = {
   palaceWrite: wireMethod("palace/write"),
   /** CLIENT→HOST, answered by the host for a client window as the person (`SessionHost.#servePalaceRead`), never sent to a runtime and never one of `PALACE_METHODS`: `{ org, q }` → `{ ok: true, value }` or `{ ok: false, code, message }`, `q` a `PalaceQuery`. */
   palaceRead: wireMethod("palace/read"),
+  palaceThumb: wireMethod("palace/thumb"),
   palaceChanged: wireMethod("palace/changed"),
   // --- Rooms, the HUMAN's side (doc 80 §5, R5) — CLIENT→HOST, answered in the
   // host (`SessionHost.#serveRoomsClient`) for both transports and never sent to
