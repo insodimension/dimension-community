@@ -28,7 +28,7 @@ import {
 	useSlashCommands,
 	UsageLimitComposerSurface,
 } from "@fraym/ui";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useSyncExternalStore } from "react";
 
 /** The prop shape this composer uses, declared structurally — a marketplace
  *  author has no path into the host's internal contract modules, and none is
@@ -62,22 +62,28 @@ const NO_SESSION = { subscribe: () => () => {}, getSnapshot: () => null };
  *  still here. Module-level on purpose: it outlives the component, scoped by
  *  `workspaceId\0sessionId`, and never leaves the page. */
 const drafts = new Map<string, string>();
+const draftListeners = new Set<() => void>();
+
+/** The one write. Every mounted composer reads the map, so words given back after a refused
+ *  send show in whichever instance is on screen by then. */
+function writeDraft(key: string, text: string): void {
+	if (text) drafts.set(key, text);
+	else drafts.delete(key);
+	for (const listener of draftListeners) listener();
+}
+
+function subscribeDrafts(listener: () => void): () => void {
+	draftListeners.add(listener);
+	return () => {
+		draftListeners.delete(listener);
+	};
+}
 
 export default function IndependentComposer(props: ComposerSectionProps) {
 	const { sessionRef, placeholder, actions, session, disabled, opening, continuation, leftSlot, rightSlot } = props;
 	const draftKey = sessionRef ? `${sessionRef.workspaceId}\0${sessionRef.sessionId}` : "";
-	const [draft, setDraft] = useState(() => drafts.get(draftKey) ?? "");
-	// The host re-renders this same instance for another session, so the field follows the
-	// key: it shows the words left in THIS session, never the ones on screen before the switch.
-	const [boundKey, setBoundKey] = useState(draftKey);
-	if (boundKey !== draftKey) {
-		setBoundKey(draftKey);
-		setDraft(drafts.get(draftKey) ?? "");
-	}
-	// The session on screen now, readable when a send answers: that is when the TURN settles,
-	// by which point the user may have switched sessions.
-	const liveKeyRef = useRef(draftKey);
-	liveKeyRef.current = draftKey;
+	// Read by key on every render: the host re-renders this same instance for another session.
+	const draft = useSyncExternalStore(subscribeDrafts, () => drafts.get(draftKey) ?? "");
 	const facts = (useObservable(session ?? NO_SESSION) ?? null) as {
 		readonly isStreaming?: boolean;
 		readonly turnPhase?: "streaming" | "settled";
@@ -90,14 +96,6 @@ export default function IndependentComposer(props: ComposerSectionProps) {
 	// The View context staged for the session this seat was mounted for (the binding takes no
 	// session of its own): chips in the field, spent by the composer's own send.
 	const viewContext = useSectionViewContext();
-
-	const setDraftPersisted = (text: string) => {
-		setDraft(text);
-		if (draftKey) {
-			if (text) drafts.set(draftKey, text);
-			else drafts.delete(draftKey);
-		}
-	};
 
 	const blocked = disabled || !sessionRef || !actions || continuation.continued;
 	const running = Boolean(facts?.isStreaming) || facts?.turnPhase === "streaming";
@@ -151,7 +149,7 @@ export default function IndependentComposer(props: ComposerSectionProps) {
 	return (
 		<Composer
 			value={draft}
-			onChange={setDraftPersisted}
+			onChange={text => writeDraft(draftKey, text)}
 			onSubmit={async (text, attachments) => {
 				// Bound before the await: the answer acts on the session composed INTO.
 				const sentKey = draftKey;
@@ -159,15 +157,16 @@ export default function IndependentComposer(props: ComposerSectionProps) {
 				// when the whole TURN settles, so waiting for it left the sent words in the field
 				// for as long as the reply took. The send paints the message in the thread at once
 				// and the host's outbox holds it from there, a dead wire included.
-				setDraftPersisted("");
+				writeDraft(sentKey, "");
 				let delivered = false;
 				try {
 					delivered = await send(text, attachments, true);
 				} finally {
-					// Refused: the words come back, unless something newer was typed meanwhile.
-					if (!delivered && !drafts.has(sentKey)) {
-						drafts.set(sentKey, text);
-						if (liveKeyRef.current === sentKey) setDraft(text);
+					// Refused: the words come back, above anything typed since. The host has
+					// already dropped its copy, so this one is the last.
+					if (!delivered) {
+						const typedSince = drafts.get(sentKey);
+						writeDraft(sentKey, typedSince ? `${text}\n\n${typedSince}` : text);
 					}
 				}
 			}}

@@ -302,7 +302,7 @@ describe("a refused send gives the words back", () => {
 		expect(await reopen("legacy-host")).toBe(SENT);
 	});
 
-	test("a refusal that arrives after newer words were typed leaves the newer words alone", async () => {
+	test("a refusal that arrives after newer words were typed keeps both, the refused ones first", async () => {
 		const answer = deferred<boolean>();
 		await mount("refused-late", () => answer.promise);
 		await type(SENT);
@@ -312,7 +312,7 @@ describe("a refused send gives the words back", () => {
 		await act(async () => answer.settle(false));
 		await flush();
 
-		expect(value_()).toBe(NEWER);
+		expect(value_()).toBe(`${SENT}\n\n${NEWER}`);
 	});
 });
 
@@ -380,6 +380,20 @@ describe("a late acknowledgement cannot overwrite what came after it", () => {
 });
 
 describe("the field follows the session", () => {
+	test("a refusal that arrives after the composer was remounted shows in the new one", async () => {
+		const answer = deferred<boolean>();
+		const view = await mount("remounted", () => answer.promise);
+		await type(SENT);
+		await submit(SENT);
+		await view.unmount();
+		await mount("remounted", async () => true);
+
+		await act(async () => answer.settle(false));
+		await flush();
+
+		expect(value_()).toBe(SENT);
+	});
+
 	test("unsent words stay with their own session across a switch and back", async () => {
 		const view = await mount("switch-a", async () => true);
 		await type(SENT);
