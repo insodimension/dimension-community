@@ -67,29 +67,17 @@ export default function IndependentComposer(props: ComposerSectionProps) {
 	const { sessionRef, placeholder, actions, session, disabled, opening, continuation, leftSlot, rightSlot } = props;
 	const draftKey = sessionRef ? `${sessionRef.workspaceId}\0${sessionRef.sessionId}` : "";
 	const [draft, setDraft] = useState(() => drafts.get(draftKey) ?? "");
-	// The key and the text this component is CURRENTLY bound to, readable from an
-	// async acknowledgement. A send resolves when the turn settles, by which point
-	// the user may have switched sessions or typed something newer — the module
-	// `drafts` map is keyed so it is always the right session's copy, but local
-	// state must only be touched while this component still shows that session
-	// AND still holds the exact text that was sent.
+	// The host re-renders this same instance for another session, so the field follows the
+	// key: it shows the words left in THIS session, never the ones on screen before the switch.
+	const [boundKey, setBoundKey] = useState(draftKey);
+	if (boundKey !== draftKey) {
+		setBoundKey(draftKey);
+		setDraft(drafts.get(draftKey) ?? "");
+	}
+	// The session on screen now, readable when a send answers: that is when the TURN settles,
+	// by which point the user may have switched sessions.
 	const liveKeyRef = useRef(draftKey);
 	liveKeyRef.current = draftKey;
-	const draftRef = useRef(draft);
-	draftRef.current = draft;
-	// IN FLIGHT, because the text deliberately stays on screen. Keeping the words
-	// until they are known to have left (see `onSubmit`) is the right call — it is
-	// device-measured, board `mtrghytjnr2mrx` — but it removes the accident that
-	// used to make a second Enter harmless: an eagerly-cleared field submits
-	// nothing. Here the field still holds the text for as long as the send is
-	// unresolved, and `sendMessage` resolves only when the TURN settles
-	// (`composer-classic.tsx:133`), so that window is the whole answer. A user
-	// looking at words they believe did not send will press Enter again, and
-	// without this guard that posts the same message twice.
-	//
-	// Keyed by the draft key, not a bare boolean: two sessions can each have a
-	// send outstanding, and a switch back must not find the other one's flag.
-	const inFlight = useRef(new Set<string>());
 	const facts = (useObservable(session ?? NO_SESSION) ?? null) as {
 		readonly isStreaming?: boolean;
 		readonly turnPhase?: "streaming" | "settled";
@@ -164,46 +152,24 @@ export default function IndependentComposer(props: ComposerSectionProps) {
 		<Composer
 			value={draft}
 			onChange={setDraftPersisted}
-			onSubmit={(text, attachments) => {
-				// Bind the key BEFORE anything awaits: the acknowledgement below must
-				// act on the session that was being composed INTO, never whichever one
-				// is on screen when a late answer arrives.
+			onSubmit={async (text, attachments) => {
+				// Bound before the await: the answer acts on the session composed INTO.
 				const sentKey = draftKey;
-				// DO NOT clear the draft here. Until the host acknowledges delivery
-				// this IS the only copy of the user's words, and clear-then-restore
-				// cannot work: with the wire down `sendMessage` never resolves at all,
-				// so there is no verdict to restore on. Measured on a device
-				// (2026-09-07, board mtrghytjnr2mrx) — typed offline, submitted, and
-				// the text was gone in under a second with nothing ever coming back.
-				//
-				// Leaving it costs nothing visually: `Composer.submitValue` clears its
-				// attachment pills itself but deliberately leaves the TEXT to this
-				// controlled `value`, so the words simply stay on screen until they
-				// are known to have left. An unsent message you can still see is the
-				// honest state; an empty field is a lie about where your words went.
-				// REFUSE A SECOND SEND OF THE SAME TEXT while the first is unresolved.
-				// The guard is `(key, text)`, not the key alone: a user who edits and
-				// resubmits is sending something new and must not be blocked, while the
-				// stray Enter this exists to stop repeats the identical string.
-				const flightId = `${sentKey}\u0000${text}`;
-				if (inFlight.current.has(flightId)) return;
-				inFlight.current.add(flightId);
-				void (async () => {
-					try {
-						if (!(await send(text, attachments, true))) return;
-						// Delivered. Now it is safe to drop the copy — and only if the user
-						// has not typed something newer while it was in flight.
-						if (drafts.get(sentKey) === text) drafts.delete(sentKey);
-						if (liveKeyRef.current === sentKey && draftRef.current === text) setDraft("");
-					} finally {
-						// Released in `finally` so a throw or a rejected send cannot wedge
-						// the composer against ever sending that text again. A send that
-						// never resolves at all — the offline case above — holds its slot
-						// for as long as it is genuinely outstanding, which is correct:
-						// that message really is still in flight.
-						inFlight.current.delete(flightId);
+				// Cleared at the gesture, as the reference composer does. `sendMessage` resolves
+				// when the whole TURN settles, so waiting for it left the sent words in the field
+				// for as long as the reply took. The send paints the message in the thread at once
+				// and the host's outbox holds it from there, a dead wire included.
+				setDraftPersisted("");
+				let delivered = false;
+				try {
+					delivered = await send(text, attachments, true);
+				} finally {
+					// Refused: the words come back, unless something newer was typed meanwhile.
+					if (!delivered && !drafts.has(sentKey)) {
+						drafts.set(sentKey, text);
+						if (liveKeyRef.current === sentKey) setDraft(text);
 					}
-				})();
+				}
 			}}
 			onStashSend={(text, attachments) => void send(text, attachments)}
 			onStop={stop}

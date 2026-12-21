@@ -18,11 +18,13 @@ function IndependentComposer(props) {
 	const { sessionRef, placeholder, actions, session, disabled, opening, continuation, leftSlot, rightSlot } = props;
 	const draftKey = sessionRef ? `${sessionRef.workspaceId}\0${sessionRef.sessionId}` : "";
 	const [draft, setDraft] = useState(() => drafts.get(draftKey) ?? "");
+	const [boundKey, setBoundKey] = useState(draftKey);
+	if (boundKey !== draftKey) {
+		setBoundKey(draftKey);
+		setDraft(drafts.get(draftKey) ?? "");
+	}
 	const liveKeyRef = useRef(draftKey);
 	liveKeyRef.current = draftKey;
-	const draftRef = useRef(draft);
-	draftRef.current = draft;
-	const inFlight = useRef(/* @__PURE__ */ new Set());
 	const facts = useObservable(session ?? NO_SESSION) ?? null;
 	const slashCommands = useSlashCommands(draft);
 	const fileCompletionSource = useFileCompletions();
@@ -58,20 +60,18 @@ function IndependentComposer(props) {
 	return /* @__PURE__ */ jsx(Composer, {
 		value: draft,
 		onChange: setDraftPersisted,
-		onSubmit: (text, attachments) => {
+		onSubmit: async (text, attachments) => {
 			const sentKey = draftKey;
-			const flightId = `${sentKey}\u0000${text}`;
-			if (inFlight.current.has(flightId)) return;
-			inFlight.current.add(flightId);
-			(async () => {
-				try {
-					if (!await send(text, attachments, true)) return;
-					if (drafts.get(sentKey) === text) drafts.delete(sentKey);
-					if (liveKeyRef.current === sentKey && draftRef.current === text) setDraft("");
-				} finally {
-					inFlight.current.delete(flightId);
+			setDraftPersisted("");
+			let delivered = false;
+			try {
+				delivered = await send(text, attachments, true);
+			} finally {
+				if (!delivered && !drafts.has(sentKey)) {
+					drafts.set(sentKey, text);
+					if (liveKeyRef.current === sentKey) setDraft(text);
 				}
-			})();
+			}
 		},
 		onStashSend: (text, attachments) => void send(text, attachments),
 		onStop: stop,
