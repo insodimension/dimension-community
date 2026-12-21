@@ -1,7 +1,7 @@
 {
 	"name": "@dimension/independent-composer",
 	"author": "Dimension",
-	"version": "0.1.4",
+	"version": "0.1.5",
 	"description": "Independent composer — built from Fraym primitives and the store, not from the shipped composer.",
 	"type": "module",
 	"main": "./src/index.ts",
