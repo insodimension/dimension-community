@@ -1308,14 +1308,14 @@
 			"source": "./packs/independent-composer",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/independent-composer-v0.1.4/independent-composer-0.1.4.tgz",
-				"sha256": "b5c5a4409a8644200dce34f16992c70b589fe73a92c0f3986622004b621ba33e",
-				"size": 10959
+				"url": "https://github.com/insodimension/dimension-community/releases/download/independent-composer-v0.1.5/independent-composer-0.1.5.tgz",
+				"sha256": "a283895e135240356749ffa9da077d9e812e48d589e2a0b8b05695ec748bfc40",
+				"size": 11011
 			},
 			"pluginId": "independent-composer",
 			"title": "Independent Composer",
 			"description": "An example message box built only from the public UI parts, to show how to build your own.",
-			"version": "0.1.4",
+			"version": "0.1.5",
 			"author": {
 				"name": "Dimension"
 			},
