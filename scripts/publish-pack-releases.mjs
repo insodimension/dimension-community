@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildPackArchives } from "./pack-archive.mjs";
-import { packArchiveName, packDirectories, packReleaseTag, packReleaseUrl, SHELF_REPO } from "./shelf-release.mjs";
+import { listedBuilds, packArchiveName, packDirectories, packReleaseTag, packReleaseUrl, SHELF_REPO } from "./shelf-release.mjs";
 import { isShelfPackEntry } from "./space-showcase.mjs";
 
 const GITHUB_API_VERSION = "2022-11-28";
@@ -74,12 +74,15 @@ function shelfBuilds(root, catalog) {
 	const shelfPacks = new Set(packDirectories(root));
 	for (const entry of catalog.plugins ?? []) {
 		if (!isShelfPackEntry(shelfPacks, entry)) continue;
-		const { name, version, release } = entry;
-		if (release?.url !== packReleaseUrl(name, version)) {
-			failures.push(`${name}: the catalog points at ${release?.url}, not this shelf's release build ${packReleaseUrl(name, version)}`);
-			continue;
+		const { name } = entry;
+		const committed = JSON.parse(readFileSync(join(root, "packs", name, "package.json"), "utf8")).version;
+		for (const { version, release } of listedBuilds(entry)) {
+			if (release?.url !== packReleaseUrl(name, version)) {
+				failures.push(`${name}: the catalog points at ${release?.url}, not this shelf's release build ${packReleaseUrl(name, version)}`);
+				continue;
+			}
+			builds.push({ name, version, committed, sha256: release.sha256, size: release.size, tag: packReleaseTag(name, version), file: packArchiveName(name, version) });
 		}
-		builds.push({ name, version, sha256: release.sha256, size: release.size, tag: packReleaseTag(name, version), file: packArchiveName(name, version) });
 	}
 	return { builds, failures };
 }
@@ -119,7 +122,8 @@ export async function publishPackReleases({ root, catalog, api, token, commit, l
 		const release = await github.releaseByTag(build.tag);
 		const asset = release?.assets?.find(candidate => candidate.name === build.file);
 		if (!asset) {
-			missing.push({ ...build, release });
+			if (build.version === build.committed) missing.push({ ...build, release });
+			else failures.push(`${build.name}: the catalog lists ${build.version}, but release ${build.tag} holds no ${build.file} and packs/${build.name} is now ${build.committed}, so it cannot be built from this commit`);
 			continue;
 		}
 		const problem = await publishedAssetProblem(github, build, asset);

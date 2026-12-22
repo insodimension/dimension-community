@@ -18,6 +18,7 @@
 // Usage: bun scripts/check-version-bumps.mjs [baseRef]   (default: origin/main)
 
 import { execFileSync } from "node:child_process";
+import { listedBuilds } from "./shelf-release.mjs";
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", windowsHide: true }).trim();
 const base = process.argv[2] ?? process.env.BASE_REF ?? "origin/main";
@@ -67,14 +68,18 @@ const releasesAt = ref => {
 	} catch {
 		return new Map();
 	}
-	return new Map((catalog.plugins ?? []).filter(entry => entry.release).map(entry => [entry.name, entry]));
+	return new Map(
+		(catalog.plugins ?? [])
+			.filter(entry => entry.release)
+			.flatMap(entry => listedBuilds(entry).map(({ version, release }) => [`${entry.name}@${version}`, { name: entry.name, version, release }])),
+	);
 };
 const publishedBefore = releasesAt(mergeBase);
-for (const [name, entry] of releasesAt("HEAD")) {
-	const before = publishedBefore.get(name);
-	if (!before || before.version !== entry.version || before.release.url !== entry.release.url) continue;
+for (const [build, entry] of releasesAt("HEAD")) {
+	const before = publishedBefore.get(build);
+	if (!before || before.release.url !== entry.release.url) continue;
 	if (before.release.sha256 !== entry.release.sha256 || before.release.size !== entry.release.size) {
-		failures.push(`${name}: the release build of ${entry.version} changed (sha256 ${before.release.sha256}, ${before.release.size} bytes → sha256 ${entry.release.sha256}, ${entry.release.size} bytes) but its version did not. A published build is never replaced: bump the pack's version.`);
+		failures.push(`${entry.name}: the release build of ${entry.version} changed (sha256 ${before.release.sha256}, ${before.release.size} bytes → sha256 ${entry.release.sha256}, ${entry.release.size} bytes) but its version did not. A published build is never replaced: bump the pack's version.`);
 	}
 }
 

@@ -35,13 +35,22 @@
 // BOTH files. Delete the copy (and this paragraph) when the `omp` read fallback
 // is dropped — CHANGELOG `[Unreleased]`.
 //
+// TWO RINGS, ONE ENTRY. Every client that predates `newer` reads an entry's top
+// level only, so the top level is the newest build a STABLE install can run:
+// not canary-only, and satisfied by the version in `scripts/stable-app.json`.
+// When the pack on disk is not that build, the top level is projected from the
+// newest release tag (`<name>-v<version>`) that is, and the later builds go in
+// `newer: [{ version, release, requires, channel }]`, newest first. A client
+// that knows the field takes the newest build its ring and version allow.
+//
 // `--check` regenerates in memory and fails on any difference: CI refuses drift
 // so the shelf a client fetches always describes the packs that are committed.
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildPackArchives } from "./pack-archive.mjs";
-import { packDirectories, packReleaseUrl, SHELF_REPOSITORY } from "./shelf-release.mjs";
+import { buildPackArchives, git } from "./pack-archive.mjs";
+import { listedBuilds, packDirectories, packReleaseTag, packReleaseUrl, readStableApp, SHELF_REPOSITORY } from "./shelf-release.mjs";
 import { projectCatalogProviders, readPackBlock, readPackManifest } from "./pack-manifest.mjs";
 import { releaseSourceProblems } from "./space-showcase.mjs";
 
@@ -241,9 +250,10 @@ function authorOf(pkg: Json): Json | undefined {
 	return url ? { name, url } : { name };
 }
 
-/** One catalog entry, in the field order the shelf publishes. */
-function entryFor(dir: string, prior: Json | undefined): Json {
-	const packRoot = join(packsDir, dir);
+/** One catalog entry, in the field order the shelf publishes. `packRoot` is the
+ *  pack as committed here or as a release tag holds it; asset paths are always
+ *  checked against THIS tree, because it is the one the shelf serves. */
+function entryFor(packRoot: string, dir: string, release: Json | undefined): Json {
 	const packDir = posix.join("packs", dir);
 	const pkg = readJson(join(packRoot, "package.json"));
 	if (!pkg) throw new Error(`packs/${dir}: package.json is missing or not parseable JSON`);
@@ -259,18 +269,10 @@ function entryFor(dir: string, prior: Json | undefined): Json {
 
 	const version = asString(pkg.version);
 	if (!version) throw new Error(`packs/${dir}: package.json version is required`);
-	const published = asObject(prior?.release);
-	const reuse =
-		published !== undefined &&
-		prior?.source === `./${packDir}` &&
-		prior.version === version &&
-		published.source === "release" &&
-		published.url === packReleaseUrl(dir, version) &&
-		releaseSourceProblems(dir, prior, "release").length === 0;
 	const entry: Json = {
 		name: dir,
 		source: `./${packDir}`,
-		release: reuse ? { source: "release", url: published.url, sha256: published.sha256, size: published.size } : undefined,
+		release,
 	};
 	const pluginId = asString(manifest.plugin);
 	if (pluginId) entry.pluginId = pluginId;
@@ -312,19 +314,119 @@ function entryFor(dir: string, prior: Json | undefined): Json {
 	return entry;
 }
 
+/** The release a listing pins for `version` of a pack, when it pins a usable one. */
+function pinnedRelease(dir: string, version: unknown, listing: Json | undefined): Json | undefined {
+	if (listing?.source !== `./packs/${dir}`) return undefined;
+	const build = listedBuilds(listing).find((candidate: Json) => candidate.version === version);
+	const release = asObject(build?.release);
+	if (release?.source !== "release" || release.url !== packReleaseUrl(dir, version)) return undefined;
+	if (releaseSourceProblems(dir, build, "release").length > 0) return undefined;
+	return { source: "release", url: release.url, sha256: release.sha256, size: release.size };
+}
+
+const onStableRing = (build: Json): boolean => build.channel !== "canary";
+const dimensionRange = (build: Json): string | undefined => asString(asObject(build.requires)?.dimension);
+
+/** What `newer[]` carries of a build: the fields that decide who gets it, and its bytes. */
+function newerBuild({ version, release, requires, channel }: Json): Json {
+	return { version, release, ...(requires ? { requires } : {}), ...(channel ? { channel } : {}) };
+}
+
+/** The versions of a pack that have a release tag and are older than `version`, newest first. */
+function taggedVersions(dir: string, version: string): string[] {
+	const prefix = packReleaseTag(dir, "");
+	return git(root, ["tag", "--list", `${prefix}*`])
+		.toString("utf8")
+		.split("\n")
+		.map((tag: string) => tag.slice(prefix.length))
+		.filter((tagged: string) => /^\d+\.\d+\.\d+/.test(tagged) && Bun.semver.order(tagged, version) < 0)
+		.sort((a: string, b: string) => Bun.semver.order(b, a));
+}
+
+/** A pack's entry as its release tag describes it: the manifest from the tagged
+ *  tree, the archive's hash and size from the catalog committed at that tag. */
+function taggedEntry(dir: string, version: string): Json {
+	const tag = packReleaseTag(dir, version);
+	const catalog = JSON.parse(git(root, ["show", `${tag}:.dimension-plugin/marketplace.json`]).toString("utf8")) as { plugins: Json[] };
+	const release = pinnedRelease(dir, version, catalog.plugins.find(entry => entry.name === dir));
+	if (!release) throw new Error(`packs/${dir}: the catalog at tag ${tag} pins no release build of ${version}`);
+	const work = mkdtempSync(join(tmpdir(), "tagged-pack-"));
+	try {
+		const env = { GIT_INDEX_FILE: join(work, "index") };
+		const packRoot = join(work, "pack");
+		git(root, ["read-tree", `${tag}:packs/${dir}`], { env });
+		git(root, ["checkout-index", "--all", `--prefix=${packRoot.replaceAll("\\", "/")}/`], { env });
+		return entryFor(packRoot, dir, release);
+	} finally {
+		rmSync(work, { recursive: true, force: true });
+	}
+}
+
+/** `builds` (newest first) without the ones no client would ever pick: a later
+ *  build with the same Dimension range reaches every ring this one reaches. */
+function reachableBuilds(builds: readonly Json[]): Json[] {
+	const kept: Json[] = [];
+	for (const build of builds) {
+		const shadowed = kept.some(
+			later => dimensionRange(later) === dimensionRange(build) && (onStableRing(later) || !onStableRing(build)),
+		);
+		if (!shadowed) kept.push(build);
+	}
+	return kept;
+}
+
+/** A pack's entry: the newest build stable can run at the top, later ones in `newer`.
+ *  With no such build the top level is the newest stable-ring one, and for a pack
+ *  that never left canary it is the pack on disk. `disk` is the committed pack's
+ *  own build, whose release the caller still has to pin when it is new. */
+function shelfEntry(dir: string, prior: Json | undefined, stableApp: string): { entry: Json; disk: Json } {
+	const packRoot = join(packsDir, dir);
+	const onDisk = entryFor(packRoot, dir, pinnedRelease(dir, readJson(join(packRoot, "package.json"))?.version, prior));
+	const reachesStable = (build: Json): boolean => {
+		const range = dimensionRange(build);
+		return onStableRing(build) && (range === undefined || Bun.semver.satisfies(stableApp, range));
+	};
+	if (reachesStable(onDisk)) return { entry: onDisk, disk: onDisk };
+
+	const version = onDisk.version as string;
+	const tagged = taggedVersions(dir, version);
+	if (prior && onStableRing(prior) && prior.version !== version && !tagged.includes(prior.version as string)) {
+		throw new Error(
+			`packs/${dir}: the catalog lists ${prior.version} for stable, but this checkout has no tag ${packReleaseTag(dir, prior.version)}. Run \`git fetch --tags\`; if that build was never published, publish it first`,
+		);
+	}
+	const builds = [onDisk];
+	for (const older of tagged) {
+		const build = taggedEntry(dir, older);
+		builds.push(build);
+		if (reachesStable(build)) break;
+	}
+	const last = builds.length - 1;
+	const top = Math.max(0, reachesStable(builds[last]) ? last : builds.findIndex(onStableRing));
+	if (top === 0) return { entry: onDisk, disk: onDisk };
+	const newer = reachableBuilds(builds.slice(0, top)).map(newerBuild);
+	return { entry: { ...builds[top], newer }, disk: newer[0] };
+}
+
 /** The index as it SHOULD be, given the packs on disk. `seed` carries the
  *  shelf's own identity (`name`, `owner`, `metadata`) — the only hand-authored
  *  part of this file — and every other top-level key it happens to hold. */
 export function buildIndex(seed: Json, listed: readonly Json[] = []): Json {
 	const packs = packDirectories(root);
 	const priorByName = new Map(listed.map(entry => [entry.name, entry]));
-	const entries = packs.map(dir => entryFor(dir, priorByName.get(dir)));
-	const unpublished = entries.filter(entry => entry.release === undefined);
-	if (unpublished.length > 0) {
-		const archives = buildPackArchives(root, unpublished.map(entry => entry.name)) as Map<string, { sha256: string; size: number }>;
-		for (const entry of unpublished) {
-			const { sha256, size } = archives.get(entry.name as string) as { sha256: string; size: number };
-			entry.release = { source: "release", url: packReleaseUrl(entry.name, entry.version), sha256, size };
+	const stableApp = readStableApp(root);
+	const entries: Json[] = [];
+	const unpublished = new Map<string, Json>();
+	for (const dir of packs) {
+		const { entry, disk } = shelfEntry(dir, priorByName.get(dir), stableApp);
+		entries.push(entry);
+		if (disk.release === undefined) unpublished.set(dir, disk);
+	}
+	if (unpublished.size > 0) {
+		const archives = buildPackArchives(root, [...unpublished.keys()]) as Map<string, { sha256: string; size: number }>;
+		for (const [dir, disk] of unpublished) {
+			const { sha256, size } = archives.get(dir) as { sha256: string; size: number };
+			disk.release = { source: "release", url: packReleaseUrl(dir, disk.version), sha256, size };
 		}
 	}
 	const listedWithoutCode = listed.filter(entry => asObject(entry.source)?.source === "release");

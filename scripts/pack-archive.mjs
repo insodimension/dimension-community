@@ -15,7 +15,7 @@ const FILE_MODES = { "100644": 0o644, "100755": 0o755 };
 const GZIP_OPTIONS = { level: 9, mem: 12, mtime: 0 };
 const BLOB_HEADER_MAX = 160;
 
-function git(root, args, options = {}) {
+export function git(root, args, options = {}) {
 	const result = spawnSync("git", args, {
 		cwd: root,
 		input: options.input,
