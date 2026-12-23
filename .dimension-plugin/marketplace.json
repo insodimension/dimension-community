@@ -808,6 +808,50 @@
 			}
 		},
 		{
+			"name": "gen-elevenlabs",
+			"source": "./packs/gen-elevenlabs",
+			"release": {
+				"source": "release",
+				"url": "https://github.com/insodimension/dimension-community/releases/download/gen-elevenlabs-v0.1.2/gen-elevenlabs-0.1.2.tgz",
+				"sha256": "3516c92bd3c2ece9765fa459abc3c6f65280c454282f517d0dc2bcdf12203eab",
+				"size": 42056
+			},
+			"pluginId": "gen-elevenlabs",
+			"title": "ElevenLabs Music and SFX",
+			"icon": "packs/gen-elevenlabs/assets/icon.svg",
+			"description": "Make music and sound effects with Eleven Music v2.5 and Eleven SFX v2 and v3, through your ElevenLabs key, fal or WaveSpeed. You see the price before every job.",
+			"version": "0.1.2",
+			"author": {
+				"name": "Dimension"
+			},
+			"repository": "https://github.com/insodimension/dimension-community",
+			"license": "MIT",
+			"category": "connector",
+			"tags": [
+				"generation",
+				"music",
+				"sfx",
+				"sound-effects",
+				"elevenlabs",
+				"provider"
+			],
+			"requires": {
+				"dimension": ">=0.12.31"
+			},
+			"providers": {
+				"generation": [
+					{
+						"id": "elevenlabs",
+						"produces": [
+							"music",
+							"sfx"
+						],
+						"runtime": "api"
+					}
+				]
+			}
+		},
+		{
 			"name": "gen-fal",
 			"source": "./packs/gen-fal",
 			"release": {

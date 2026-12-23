@@ -1,0 +1,94 @@
+{
+	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+	"name": "gen-elevenlabs",
+	"version": "0.1.2",
+	"description": "Make music and sound effects with Eleven Music v2.5 and Eleven SFX v2 and v3, through your ElevenLabs key, fal or WaveSpeed. You see the price before every job.",
+	"author": {
+		"name": "Dimension"
+	},
+	"license": "MIT",
+	"keywords": [
+		"generation",
+		"music",
+		"sfx",
+		"sound-effects",
+		"elevenlabs",
+		"provider"
+	],
+	"extensions": {
+		"ai.insodimension.dimension": {
+			"contractVersion": 1,
+			"requires": {
+				"dimension": ">=0.12.31"
+			},
+			"title": "ElevenLabs Music and SFX",
+			"icon": "assets/icon.svg",
+			"category": "connector",
+			"defaultEnabled": false,
+			"entry": "src/index.js",
+			"providers": {
+				"generation": [
+					{
+						"id": "elevenlabs",
+						"produces": [
+							"music",
+							"sfx"
+						],
+						"runtime": "api",
+						"routes": [
+							"direct",
+							"gen-fal",
+							"gen-wavespeed"
+						],
+						"grants": [
+							"projects:read"
+						]
+					}
+				]
+			},
+			"settings": {
+				"group": "gen-elevenlabs",
+				"tab": "tools",
+				"title": "ElevenLabs Music and SFX",
+				"keys": {
+					"route": {
+						"type": "enum",
+						"values": [
+							"auto",
+							"direct",
+							"gen-fal",
+							"gen-wavespeed"
+						],
+						"default": "auto",
+						"label": "Route",
+						"description": "Which route runs this pack's jobs. Cheapest ready picks, for each request, the ready route with the lowest price: the route's live price where it publishes one, otherwise the price this pack recorded. Pin a route to always use it: Direct uses your ElevenLabs key, the one connected on the ElevenLabs speech pack; fal.ai uses your fal key; WaveSpeed uses your WaveSpeed key. A pinned route that is not connected stops the pack until you connect it or go back to Cheapest ready.",
+						"options": [
+							{
+								"value": "auto",
+								"label": "Cheapest ready"
+							},
+							{
+								"value": "direct",
+								"label": "Direct"
+							},
+							{
+								"value": "gen-fal",
+								"label": "fal.ai"
+							},
+							{
+								"value": "gen-wavespeed",
+								"label": "WaveSpeed"
+							}
+						]
+					},
+					"commercialUse": {
+						"type": "boolean",
+						"default": false,
+						"label": "My ElevenLabs plan allows commercial use",
+						"description": "ElevenLabs allows commercial use of music and sound effects on paid plans only (its music terms also exclude film, TV, radio and studio games below the Enterprise Music plan), and the Free plan is non-commercial. The pack cannot see your plan, so a job through your ElevenLabs key records commercial use as unknown, and a final render for publishing refuses it. Turn this on if your plan allows the use: jobs through your ElevenLabs key then record commercial use yes, with a note naming this setting. Jobs through fal or WaveSpeed keep their own licence."
+					}
+				}
+			}
+		}
+	}
+}
