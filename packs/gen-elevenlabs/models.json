@@ -1,0 +1,286 @@
+{
+	"readOn": "2026-11-25",
+	"models": [
+		{
+			"id": "music_v2_5",
+			"label": "Eleven Music v2.5",
+			"produces": [
+				"music"
+			],
+			"accepts": [
+				"text"
+			],
+			"options": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {
+					"durationSeconds": {
+						"type": "integer",
+						"minimum": 3,
+						"maximum": 600,
+						"default": 10,
+						"description": "Length of the track in seconds: 3 to 600 through the ElevenLabs key, 3 to 120 through fal or WaveSpeed. ElevenLabs prices by the length requested; fal and WaveSpeed bill each started minute."
+					},
+					"instrumental": {
+						"type": "boolean",
+						"default": true,
+						"description": "True guarantees no vocals, which is what a music bed under speech needs."
+					}
+				}
+			},
+			"features": [
+				"music",
+				"instrumental",
+				"duration"
+			],
+			"seconds": {
+				"min": 3,
+				"max": 600,
+				"default": 10
+			},
+			"routes": {
+				"direct": {
+					"model": "music_v2_5",
+					"price": {
+						"per": "minute",
+						"usd": 0.15,
+						"note": "ElevenAPI list price; on a subscription plan the job spends the account's credits instead (a prior test measured 1,642 credits a minute)",
+						"source": "https://elevenlabs.io/pricing/api",
+						"readOn": "2026-11-25"
+					},
+					"licence": {
+						"id": "elevenlabs-music-terms",
+						"commercialUse": "unknown",
+						"url": "https://elevenlabs.io/music-terms",
+						"note": "ElevenLabs Music terms (read 2026-10-30) allow commercial use on paid plans only and exclude film, TV, radio and studio games below the Enterprise Music plan. The plan belongs to the account, which this pack cannot see, so the route records unknown."
+					}
+				},
+				"gen-fal": {
+					"model": "elevenlabs/music/v2.5",
+					"seconds": {
+						"max": 120
+					},
+					"price": {
+						"per": "started-minute",
+						"usd": 0.6,
+						"live": "fal",
+						"note": "fal bills each started output minute, so the recorded rule rounds the length up to whole minutes",
+						"source": "https://fal.ai/models/elevenlabs/music/v2.5",
+						"readOn": "2026-11-25"
+					},
+					"licence": {
+						"id": "fal-hosted",
+						"commercialUse": "unknown",
+						"url": "https://fal.ai/models/elevenlabs/music/v2.5",
+						"note": "fal's catalogue lists the endpoint as license_type=commercial, which is fal's licence to host it; ElevenLabs' own terms for output made through fal were not reviewed. Recorded as unknown until they are."
+					}
+				},
+				"gen-wavespeed": {
+					"model": "elevenlabs/music-v2.5",
+					"seconds": {
+						"max": 120
+					},
+					"price": {
+						"per": "started-minute",
+						"usd": 0.75,
+						"live": "wavespeed",
+						"note": "WaveSpeed bills each started minute (30 s and 60 s are both $0.75, 90 s $1.50), so the recorded rule rounds the length up to whole minutes",
+						"source": "https://api.wavespeed.ai/api/v3/model/price",
+						"readOn": "2026-11-25"
+					},
+					"licence": {
+						"id": "wavespeed-terms-2026-09-28",
+						"commercialUse": "unknown",
+						"url": "https://wavespeed.ai/static/terms",
+						"note": "WaveSpeed's Terms of Service make a task's Outputs the customer's own (§1.5, §11.1) and leave third-party model terms to the customer (§6.1); ElevenLabs' own terms for output made through WaveSpeed were not reviewed. Recorded as unknown until they are."
+					}
+				}
+			}
+		},
+		{
+			"id": "eleven_text_to_sound_v2",
+			"label": "Eleven SFX v2",
+			"produces": [
+				"sfx"
+			],
+			"accepts": [
+				"text"
+			],
+			"options": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {
+					"durationSeconds": {
+						"type": "number",
+						"minimum": 0.5,
+						"maximum": 22,
+						"default": 5,
+						"description": "Length in seconds (0.5 to 22). The price is per second requested."
+					},
+					"promptInfluence": {
+						"type": "number",
+						"minimum": 0,
+						"maximum": 1,
+						"default": 0.3,
+						"description": "How closely the sound follows the prompt: higher is more literal, lower more varied."
+					},
+					"loop": {
+						"type": "boolean",
+						"default": false,
+						"description": "A sound that loops seamlessly."
+					}
+				}
+			},
+			"features": [
+				"sfx",
+				"duration",
+				"loop",
+				"deprecated-2027-03-01"
+			],
+			"seconds": {
+				"min": 0.5,
+				"max": 22,
+				"default": 5
+			},
+			"routes": {
+				"direct": {
+					"model": "eleven_text_to_sound_v2",
+					"price": {
+						"per": "minute",
+						"usd": 0.12,
+						"note": "ElevenAPI list price; on a subscription plan the job spends the account's credits instead",
+						"source": "https://elevenlabs.io/pricing/api",
+						"readOn": "2026-11-25"
+					},
+					"licence": {
+						"id": "elevenlabs-terms",
+						"commercialUse": "unknown",
+						"url": "https://elevenlabs.io/terms-of-use",
+						"note": "ElevenLabs allows commercial use of sound effects on paid plans (Starter and up); the Free plan is non-commercial. The plan belongs to the account, which this pack cannot see, so the route records unknown."
+					}
+				},
+				"gen-fal": {
+					"model": "fal-ai/elevenlabs/sound-effects/v2",
+					"price": {
+						"per": "second",
+						"usd": 0.002,
+						"live": "fal",
+						"source": "https://fal.ai/models/fal-ai/elevenlabs/sound-effects/v2",
+						"readOn": "2026-11-25"
+					},
+					"licence": {
+						"id": "fal-hosted",
+						"commercialUse": "unknown",
+						"url": "https://fal.ai/models/fal-ai/elevenlabs/sound-effects/v2",
+						"note": "fal's catalogue lists the endpoint as license_type=commercial, which is fal's licence to host it; ElevenLabs' own terms for output made through fal were not reviewed. Recorded as unknown until they are."
+					}
+				},
+				"gen-wavespeed": {
+					"model": "elevenlabs/sound-effects-v2",
+					"price": {
+						"per": "second",
+						"usd": 0.0022,
+						"live": "wavespeed",
+						"source": "https://api.wavespeed.ai/api/v3/model/price",
+						"readOn": "2026-11-25"
+					},
+					"licence": {
+						"id": "wavespeed-terms-2026-09-28",
+						"commercialUse": "unknown",
+						"url": "https://wavespeed.ai/static/terms",
+						"note": "WaveSpeed's Terms of Service make a task's Outputs the customer's own (§1.5, §11.1) and leave third-party model terms to the customer (§6.1); ElevenLabs' own terms for output made through WaveSpeed were not reviewed. Recorded as unknown until they are."
+					}
+				}
+			}
+		},
+		{
+			"id": "eleven_text_to_sound_v3",
+			"label": "Eleven SFX v3",
+			"produces": [
+				"sfx"
+			],
+			"accepts": [
+				"text"
+			],
+			"options": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {
+					"durationSeconds": {
+						"type": "number",
+						"minimum": 0.5,
+						"maximum": 30,
+						"default": 5,
+						"description": "Length in seconds (0.5 to 30). The price is per second requested."
+					},
+					"promptInfluence": {
+						"type": "number",
+						"minimum": 0,
+						"maximum": 1,
+						"default": 0.3,
+						"description": "How closely the sound follows the prompt: higher is more literal, lower more varied."
+					}
+				}
+			},
+			"features": [
+				"sfx",
+				"duration"
+			],
+			"seconds": {
+				"min": 0.5,
+				"max": 30,
+				"default": 5
+			},
+			"routes": {
+				"direct": {
+					"model": "eleven_text_to_sound_v3",
+					"price": {
+						"per": "minute",
+						"usd": 0.12,
+						"note": "ElevenAPI list price; on a subscription plan the job spends the account's credits instead",
+						"source": "https://elevenlabs.io/pricing/api",
+						"readOn": "2026-11-25"
+					},
+					"licence": {
+						"id": "elevenlabs-terms",
+						"commercialUse": "unknown",
+						"url": "https://elevenlabs.io/terms-of-use",
+						"note": "ElevenLabs allows commercial use of sound effects on paid plans (Starter and up); the Free plan is non-commercial. The plan belongs to the account, which this pack cannot see, so the route records unknown."
+					}
+				},
+				"gen-fal": {
+					"model": "elevenlabs/sound-effects/v3",
+					"price": {
+						"per": "second",
+						"usd": 0.002,
+						"live": "fal",
+						"source": "https://fal.ai/models/elevenlabs/sound-effects/v3",
+						"readOn": "2026-11-25"
+					},
+					"licence": {
+						"id": "fal-hosted",
+						"commercialUse": "unknown",
+						"url": "https://fal.ai/models/elevenlabs/sound-effects/v3",
+						"note": "fal's catalogue lists the endpoint as license_type=commercial, which is fal's licence to host it; ElevenLabs' own terms for output made through fal were not reviewed. Recorded as unknown until they are."
+					}
+				},
+				"gen-wavespeed": {
+					"model": "elevenlabs/sound-effects-v3",
+					"price": {
+						"per": "second",
+						"usd": 0.002,
+						"live": "wavespeed",
+						"source": "https://api.wavespeed.ai/api/v3/model/price",
+						"readOn": "2026-11-25"
+					},
+					"licence": {
+						"id": "wavespeed-terms-2026-09-28",
+						"commercialUse": "unknown",
+						"url": "https://wavespeed.ai/static/terms",
+						"note": "WaveSpeed's Terms of Service make a task's Outputs the customer's own (§1.5, §11.1) and leave third-party model terms to the customer (§6.1); ElevenLabs' own terms for output made through WaveSpeed were not reviewed. Recorded as unknown until they are."
+					}
+				}
+			}
+		}
+	]
+}
