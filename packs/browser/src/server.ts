@@ -11,7 +11,7 @@ import { type CodeHost, createRuntimeCodeHost } from "./code/host/code-host.js";
 import { registerCodeTool } from "./code/tool.js";
 import { buildConnectionReport, type ConnectionReportParams, PACK_CONNECTION_REPORT_METHOD } from "./connection.js";
 import type { ActionResult, ActManyResult, BrowserEngine, BrowserOpener, BrowserRuntimePort, BrowserState, EffectGuard, OpeningTool, TaskRun, ToolCaller } from "./contracts.js";
-import { BROWSER_ENGINES, CONTROL_MODES, CREDENTIAL_MODES, MAX_ANNOTATION_REGIONS, MAX_BATCH_STEPS, MAX_EVAL_EXPRESSION_CHARS, MAX_VIEWPORT, MAX_WAIT_MS, MIN_VIEWPORT, PUBLISH_MODES } from "./contracts.js";
+import { BROWSER_ENGINES, CONTROL_MODES, CREDENTIAL_MODES, MAX_ANNOTATION_REGIONS, MAX_BATCH_STEPS, MAX_EVAL_EXPRESSION_CHARS, MAX_INPUT_BATCH, MAX_VIEWPORT, MAX_WAIT_MS, MIN_VIEWPORT, PUBLISH_MODES } from "./contracts.js";
 import { MAX_DETAIL_BYTES } from "./annotation-file.js";
 import { BrowserRuntimeError } from "./store.js";
 import { MAX_FILE_PATH_CHARS, MAX_UPLOAD_PATHS } from "./files.js";
@@ -661,6 +661,29 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
     // The View asking for a stream is proof of which browser the human is looking at, even after a reload of the app.
     showing(extra, browserId);
     return granted;
+  }));
+  registerAppTool(server, "browser_stream_remote", {
+    description: "browser_stream for a View on another device, which cannot reach this machine's loopback: { token } for browser_stream_read and browser_stream_send. Opens no listener.",
+    inputSchema: { browserId: capability }, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }, _meta: APP_ONLY,
+  }, ({ browserId }, extra) => result(async () => {
+    const granted = await live.mintRemote(browserId, sessionOf(extra));
+    showing(extra, browserId);
+    return granted;
+  }));
+  registerAppTool(server, "browser_stream_read", {
+    description: "The newest live picture and state since the last read, as the stream's own bytes in base64: { data, ended }. Waits up to 10 seconds for something new and may answer empty. frames false: state only.",
+    inputSchema: { browserId: capability, token: capability, frames: z.boolean().default(true) }, annotations: READ_ONLY, _meta: APP_ONLY,
+  }, ({ browserId, token, frames }, extra) => result(async () => {
+    const { bytes, ended } = await live.readRemote(browserId, sessionOf(extra), token, frames);
+    return { data: Buffer.from(bytes).toString("base64"), ended };
+  }));
+  registerAppTool(server, "browser_stream_send", {
+    description: "One batch of the human's mouse, wheel and keys from a View on another device.",
+    inputSchema: { browserId: capability, token: capability, events: z.array(z.unknown()).min(1).max(MAX_INPUT_BATCH) },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }, _meta: APP_ONLY,
+  }, ({ browserId, token, events }, extra) => result(async () => {
+    await live.sendRemote(browserId, sessionOf(extra), token, events);
+    return { ok: true };
   }));
   registerAppTool(server, "browser_preview", {
     description: "Picture-only live preview of a headless browser owned by this host-stamped session.",

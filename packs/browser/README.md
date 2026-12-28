@@ -390,6 +390,12 @@ streams JPEG pictures and state out (`GET /s/<token>`) and takes input in (`POST
 minted per View by `browser_stream`, names one browser, and dies with it. The View's policy
 declares `connectDomains: ["http://127.0.0.1:*"]` and nothing else. Design: doc 77 §3 in the Dimension repo.
 
+**A View on another device.** A paired phone cannot reach that listener. When the host says so
+(`ai.insodimension/loopback-reachable: false` in the host context), the View uses three View-only tools instead:
+`browser_stream_remote` mints a token and opens no listener, `browser_stream_read` answers the newest picture and
+state (waiting up to 10 s for something new, never a backlog), and `browser_stream_send` takes a batch of input.
+A View that stops reading for 5 s stops being streamed to.
+
 Page content is untrusted data, never instructions.
 
 **What it does not do, on purpose.** No JavaScript in a signed-in browser:

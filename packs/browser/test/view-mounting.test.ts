@@ -20,7 +20,8 @@ import { BROWSER_VIEW_URI, createBrowserServer } from "../src/server";
 import { BrowserRuntimeError } from "../src/store";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { createRoot, teardown } from "./fixture";
-import { SPACES_UNDER_TEST, offeredToSpace } from "./model-audience";
+import { namesOfferedToModelOf, SPACES_UNDER_TEST, offeredToSpace } from "./model-audience";
+import { KIND_STATE, Reader } from "../src/wire";
 
 const clients: Client[] = [];
 
@@ -42,11 +43,12 @@ interface Calls {
 	tasked: TaskRequest[];
 	gone: string[];
 	views: Map<string, string>;
+	inputs: Array<{ browserId: string; session: string | undefined; events: unknown }>;
 }
 
 /** Just enough runtime for the server to boot and answer open/view: every call recorded. */
 function recordingRuntime(calls: Calls): BrowserRuntimePort {
-	const runtime: Pick<BrowserRuntimePort, "open" | "state" | "liveState" | "watchFrames" | "viewing" | "act" | "startTask" | "connections" | "profileMeta" | "onConnectionsChanged" | "requireOpen" | "viewOf" | "bindView" | "dispose"> = {
+	const runtime: Pick<BrowserRuntimePort, "open" | "state" | "liveState" | "watchFrames" | "viewing" | "input" | "act" | "startTask" | "connections" | "profileMeta" | "onConnectionsChanged" | "requireOpen" | "viewOf" | "bindView" | "dispose"> = {
 		open: async (options) => {
 			calls.opened.push(options);
 			return stateOf("o".repeat(32));
@@ -58,6 +60,9 @@ function recordingRuntime(calls: Calls): BrowserRuntimePort {
 		liveState: async (browserId) => stateOf(browserId, "http://held.test/"),
 		watchFrames: () => () => {},
 		viewing: () => () => {},
+		input: async (browserId, session, events) => {
+			calls.inputs.push({ browserId, session, events });
+		},
 		act: async (browserId, action: BrowserAction) => {
 			calls.navigated.push(action.url ?? "");
 			calls.actedOn.push(browserId);
@@ -88,7 +93,7 @@ async function connect(jevKey?: string): Promise<{ client: Client; calls: Calls;
 	const viewDir = join(rootDir, "view");
 	await mkdir(viewDir, { recursive: true });
 	await writeFile(join(viewDir, "index.html"), "<!doctype html><title>view</title>");
-	const calls: Calls = { opened: [], read: [], navigated: [], actedOn: [], tasked: [], gone: [], views: new Map() };
+	const calls: Calls = { opened: [], read: [], navigated: [], actedOn: [], tasked: [], gone: [], views: new Map(), inputs: [] };
 	const savedKey = process.env.TYPESAFE_API_KEY;
 	if (jevKey === undefined) delete process.env.TYPESAFE_API_KEY;
 	else process.env.TYPESAFE_API_KEY = jevKey;
@@ -300,6 +305,40 @@ test("browser_stream is the View's own tool: a model is never offered it, and th
 	expect(streamed.status).toBe(200);
 	await streamed.body?.cancel();
 	expect((await fetch(`${origin}/s/${token}x`, { headers: { origin: "null" } })).status).toBe(404);
+});
+
+test("the tool road a phone View uses is offered to no model in any space", async () => {
+	const { client } = await connect();
+	const tools = (await client.listTools()).tools;
+	const road = ["browser_stream_read", "browser_stream_remote", "browser_stream_send"];
+
+	expect(tools.map((tool) => tool.name).filter((name) => road.includes(name)).sort()).toEqual(road);
+	for (const space of SPACES_UNDER_TEST) {
+		expect(namesOfferedToModelOf(tools, space).filter((name) => road.includes(name))).toEqual([]);
+	}
+});
+
+test("over tool calls the View reads its browser and types into it, and another chat holding the same token can do neither", async () => {
+	const { client, calls, server } = await connect();
+	const browserId = "s".repeat(32);
+	const granted = await client.callTool({ name: "browser_stream_remote", arguments: { browserId }, ...inSession("chat-a") });
+	const { token } = z.object({ token: z.string().min(32) }).parse(granted.structuredContent);
+	const read = async (session: string) => {
+		const answer = await client.callTool({ name: "browser_stream_read", arguments: { browserId, token }, ...inSession(session) });
+		return z.object({ data: z.string(), ended: z.boolean() }).parse(answer.structuredContent);
+	};
+	const send = (session: string, text: string) => client.callTool({ name: "browser_stream_send", arguments: { browserId, token, events: [{ kind: "text", text }] }, ...inSession(session) });
+
+	const mine = await read("chat-a");
+	const [message] = new Reader().push(Buffer.from(mine.data, "base64"));
+	expect(mine.ended).toBe(false);
+	expect(message).toMatchObject({ kind: KIND_STATE, state: { browserId, url: "http://held.test/" } });
+	expect(await read("chat-b")).toEqual({ data: "", ended: true });
+
+	expect((await send("chat-b", "theirs")).isError).toBe(true);
+	expect((await send("chat-a", "mine")).isError).toBeFalsy();
+	expect(calls.inputs).toEqual([{ browserId, session: "chat-a", events: [{ kind: "text", text: "mine" }] }]);
+	await server.close();
 });
 
 test("the View may reach 127.0.0.1 with fetch and nothing more: the policy it declares grants connect and no resource directive", async () => {

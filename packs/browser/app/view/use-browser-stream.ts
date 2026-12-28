@@ -32,6 +32,7 @@ export const CONNECT_TIMEOUT_MS = 5000;
 export const INPUT_TIMEOUT_MS = 8000;
 /** How long an open stream may carry nothing at all (no picture, no state, no ping) before it counts as dead. A pack that pings (every View it pings is written to at least every HEARTBEAT_MS, 2 s, in src/stream.ts) is never this silent while it lives: a stream this quiet has stalled, it is not a still page. The watch starts at the pack's first ping, so a pack that does not ping is never judged by it. */
 export const STREAM_SILENCE_MS = 6000;
+const REMOTE_SILENCE_MS = 25_000;
 /** A timer that fires this much later than set was held up by this View's own thread, not by the pack going quiet (see `arm`). */
 const TIMER_STALL_MS = 1000;
 /** A stream the pack ended (its browser closed, or its token was dropped): ask for a new one at once, but not in a spin. */
@@ -136,6 +137,22 @@ function streamQuery(frozen: boolean): string {
 	const query = new URLSearchParams({ [PING_QUERY]: "1" });
 	if (frozen) query.set("frames", "0");
 	return query.toString();
+}
+
+interface ChunkSource {
+	read(): Promise<{ readonly done: boolean; readonly value?: Uint8Array }>;
+}
+
+function remoteSource(client: BrowserClient, browserId: string, token: string, frozen: boolean, signal: AbortSignal): ChunkSource {
+	let ended = false;
+	return {
+		async read() {
+			if (ended) return { done: true };
+			const chunk = await client.readRemote(browserId, token, !frozen, signal);
+			ended = chunk.ended;
+			return { done: false, value: chunk.bytes };
+		},
+	};
 }
 
 export function useBrowserStream(client: BrowserClient, browserId: string | null, frozen: boolean): BrowserStream {
@@ -253,38 +270,45 @@ export function useBrowserStream(client: BrowserClient, browserId: string | null
 					if (!alive) return;
 					if (open.signal.aborted) continue;
 					grantRef.current = grant;
-					deadline = arm(open, CONNECT_TIMEOUT_MS);
-					let response: Response;
-					try {
-						response = await fetch(`${grant.origin}/s/${grant.token}?${streamQuery(frozen)}`, { signal: open.signal, cache: "no-store" });
-					} catch (cause) {
-						if (open.signal.aborted && !deadline.expired) throw cause;
-						throw new Error(`The live picture could not be reached (${deadline.expired ? silence(CONNECT_TIMEOUT_MS) : failureText(cause)}). A host that blocks http://127.0.0.1 does this.`);
-					} finally {
-						deadline.clear();
+					let reader: ChunkSource;
+					if (grant.road === "tools") {
+						reader = remoteSource(client, browserId, grant.token, frozen, open.signal);
+					} else {
+						deadline = arm(open, CONNECT_TIMEOUT_MS);
+						let response: Response;
+						try {
+							response = await fetch(`${grant.origin}/s/${grant.token}?${streamQuery(frozen)}`, { signal: open.signal, cache: "no-store" });
+						} catch (cause) {
+							if (open.signal.aborted && !deadline.expired) throw cause;
+							throw new Error(`The live picture could not be reached (${deadline.expired ? silence(CONNECT_TIMEOUT_MS) : failureText(cause)}). A host that blocks http://127.0.0.1 does this.`);
+						} finally {
+							deadline.clear();
+						}
+						if (!response.ok || response.body === null) throw new Error(`The live picture answered ${response.status}.`);
+						reader = response.body.getReader();
 					}
-					if (!response.ok || response.body === null) throw new Error(`The live picture answered ${response.status}.`);
 					setError(null);
 					setConnection("live");
 					backoff = BACKOFF_START_MS;
-					const reader = response.body.getReader();
 					const messages = new Reader();
 					/** The open stream's silence watch. Set up by the pack's first ping, which is the first thing it sends a View that asked for them: a pack that sends none (older than this View) is trusted as it always was, never read as stalled. */
 					let watch: Deadline | undefined;
+					const silenceMs = grant.road === "tools" ? REMOTE_SILENCE_MS : STREAM_SILENCE_MS;
+					if (grant.road === "tools") watch = deadline = arm(open, silenceMs);
 					try {
 						for (;;) {
 							const step = await reader.read();
-							if (step.done) break;
+							if (step.done || step.value === undefined) break;
 							// Any bytes at all prove the pack is alive, whatever frame they carry: nothing is read to know that.
 							watch?.restart();
 							for (const message of messages.push(step.value)) {
-								if (message.kind === KIND_PING && watch === undefined) watch = deadline = arm(open, STREAM_SILENCE_MS);
+								if (message.kind === KIND_PING && watch === undefined) watch = deadline = arm(open, silenceMs);
 								else handle(message);
 							}
 						}
 					} catch (cause) {
 						if (watch?.expired !== true) throw cause;
-						throw new Error(`The live picture went quiet (nothing arrived for ${Math.round(STREAM_SILENCE_MS / 1000)} s).`);
+						throw new Error(`The live picture went quiet (nothing arrived for ${Math.round(silenceMs / 1000)} s).`);
 					} finally {
 						watch?.clear();
 					}
@@ -347,6 +371,14 @@ export function useBrowserStream(client: BrowserClient, browserId: string | null
 		posting.add(request);
 		const deadline = arm(request, INPUT_TIMEOUT_MS);
 		try {
+			if (grant.road === "tools") {
+				const bound = currentRef.current;
+				if (bound === null) return;
+				await client.sendRemote(bound, grant.token, events, request.signal).catch((cause: unknown) => {
+					throw deadline.expired ? new Error(`Input could not be sent (${silence(INPUT_TIMEOUT_MS)}).`) : cause;
+				});
+				return;
+			}
 			let response: Response;
 			try {
 				response = await fetch(`${grant.origin}/i/${grant.token}`, { method: "POST", headers: { "content-type": "text/plain;charset=UTF-8" }, body: JSON.stringify(events), signal: request.signal });
@@ -364,7 +396,7 @@ export function useBrowserStream(client: BrowserClient, browserId: string | null
 			deadline.clear();
 			posting.delete(request);
 		}
-	}, [posting]);
+	}, [client, posting]);
 
 	const push = useCallback((next: BrowserState) => {
 		if (currentRef.current !== next.browserId) return;

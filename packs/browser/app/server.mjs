@@ -17467,6 +17467,8 @@ function encode2(kind, head, body = new Uint8Array(0)) {
 var TOKEN_IDLE_MS = 6e4;
 var STATE_INTERVAL_MS = 250;
 var HEARTBEAT_MS = 2e3;
+var REMOTE_READ_WAIT_MS = 1e4;
+var REMOTE_READER_IDLE_MS = 5e3;
 var MAX_TOKENS_PER_BROWSER = 16;
 var MAX_CARD_TOKENS = 4;
 var CARD_FRAME_MS = 250;
@@ -17477,6 +17479,52 @@ var MAX_DRAIN_BYTES = 8 * 1024 * 1024;
 var GONE_CODES = /* @__PURE__ */ new Set(["unknown_browser", "browser_closed"]);
 var STATUS_BY_CODE = { task_running: 409, publish_pending: 409, picker_closed: 409, bad_input: 400, bad_json: 400, unknown_browser: 410, browser_closed: 410, no_seat: 410 };
 var CORS = { "access-control-allow-origin": "*" };
+var RemoteReader = class {
+  constructor(wantsPictures) {
+    this.wantsPictures = wantsPictures;
+  }
+  wantsPing = false;
+  lastWrite = 0;
+  #state;
+  #picture;
+  #ended = false;
+  #wake;
+  #answeredAt = performance.now();
+  offerState(message) {
+    this.#state = message;
+    this.#wake?.();
+  }
+  offerPicture(message) {
+    this.#picture = message;
+    this.#wake?.();
+  }
+  offerPing() {
+  }
+  end() {
+    this.#ended = true;
+    this.#wake?.();
+  }
+  idleMs(now) {
+    return this.#answeredAt === void 0 ? 0 : now - this.#answeredAt;
+  }
+  async read(waitMs) {
+    this.#wake?.();
+    this.#answeredAt = void 0;
+    if (this.#state === void 0 && this.#picture === void 0 && !this.#ended) {
+      const { promise, resolve: resolve9 } = Promise.withResolvers();
+      const timer = setTimeout(resolve9, waitMs);
+      this.#wake = resolve9;
+      await promise;
+      clearTimeout(timer);
+      if (this.#wake === resolve9) this.#wake = void 0;
+    }
+    const parts = [this.#state, this.#picture].flatMap((message) => message ?? []);
+    this.#state = void 0;
+    this.#picture = void 0;
+    this.#answeredAt = performance.now();
+    return { bytes: Buffer.concat(parts), ended: this.#ended };
+  }
+};
 var Client = class {
   constructor(response, wantsPictures, wantsPing) {
     this.response = response;
@@ -17726,13 +17774,64 @@ var LiveChannel = class {
   async mint(browserId, session) {
     await this.#source.liveState(browserId, session);
     const port = await this.#listen();
+    return { origin: `http://127.0.0.1:${port}`, token: this.#grantView(browserId, session) };
+  }
+  async mintRemote(browserId, session) {
+    await this.#source.liveState(browserId, session);
+    return { token: this.#grantView(browserId, session) };
+  }
+  async readRemote(browserId, session, token, wantsPictures) {
+    const grant = this.#remoteGrant(browserId, session, token);
+    if (grant === void 0) return { bytes: new Uint8Array(0), ended: true };
+    grant.lastUsed = Date.now();
+    if (grant.remote !== void 0 && grant.remote.reader.wantsPictures !== wantsPictures) grant.remote.leave();
+    grant.remote ??= this.#joinRemote(grant, wantsPictures);
+    return await grant.remote.reader.read(REMOTE_READ_WAIT_MS);
+  }
+  async sendRemote(browserId, session, token, events) {
+    const grant = this.#remoteGrant(browserId, session, token);
+    if (grant === void 0) throw new BrowserRuntimeError("no_seat", "The live view is not connected any more.");
+    grant.lastUsed = Date.now();
+    try {
+      await this.#source.input(grant.browserId, grant.session, events);
+    } catch (error2) {
+      this.#revokeIfOver(grant, error2);
+      throw error2;
+    }
+  }
+  #remoteGrant(browserId, session, token) {
+    const grant = this.#grants.get(token);
+    return grant?.kind === "view" && grant.browserId === browserId && grant.session === session ? grant : void 0;
+  }
+  #joinRemote(grant, wantsPictures) {
+    const reader = new RemoteReader(wantsPictures);
+    const room = this.#room(grant);
+    const seat = {
+      reader,
+      leave: () => {
+        if (grant.remote === seat) grant.remote = void 0;
+        grant.open -= 1;
+        grant.lastUsed = Date.now();
+        reader.end();
+        room.leave(reader);
+      }
+    };
+    grant.open += 1;
+    room.join(reader);
+    return seat;
+  }
+  #revokeIfOver(grant, error2) {
+    if (isGone(error2)) this.#revokeBrowser(grant.browserId);
+    else if (isSeatGone(error2)) this.revokeSession(grant.browserId, grant.session);
+  }
+  #grantView(browserId, session) {
     const mine = [...this.#grants].filter(([, grant]) => grant.browserId === browserId && grant.kind === "view");
     for (const [token2] of mine.slice(0, Math.max(0, mine.length - this.#maxTokens + 1))) this.#revoke(token2);
     const token = randomBytes11(24).toString("base64url");
     this.#grants.set(token, { browserId, session, kind: "view", lastUsed: Date.now(), open: 0 });
     this.#sweeper ??= setInterval(() => this.#sweep(), Math.min(1e3, this.#tokenIdleMs));
     this.#sweeper.unref();
-    return { origin: `http://127.0.0.1:${port}`, token };
+    return token;
   }
   async mintCard(browserId, session, width) {
     await this.#source.liveState(browserId, session);
@@ -17759,7 +17858,7 @@ var LiveChannel = class {
       room.release();
     }
     this.#cardRooms.clear();
-    this.#grants.clear();
+    for (const token of [...this.#grants.keys()]) this.#revoke(token);
     await this.#shutDown();
   }
   #listen() {
@@ -17793,6 +17892,8 @@ var LiveChannel = class {
   /** Drop every token that has sat idle with no stream; close the listener when none is left. */
   #sweep() {
     const now = Date.now();
+    const tick = performance.now();
+    for (const { remote } of this.#grants.values()) if (remote !== void 0 && remote.reader.idleMs(tick) > REMOTE_READER_IDLE_MS) remote.leave();
     for (const [token, grant] of this.#grants) if (grant.open === 0 && now - grant.lastUsed > this.#tokenIdleMs) this.#revoke(token);
     this.#closeIfUnused();
   }
@@ -17801,6 +17902,7 @@ var LiveChannel = class {
     if (!grant) return;
     this.#grants.delete(token);
     grant.card?.end();
+    grant.remote?.leave();
   }
   #closeIfUnused() {
     if (this.#grants.size === 0) void this.#shutDown().catch(() => void 0);
@@ -17949,8 +18051,7 @@ var LiveChannel = class {
       reply(response, 200, { ok: true });
     } catch (error2) {
       const code = error2 instanceof BrowserRuntimeError ? error2.code : "input_failed";
-      if (isGone(error2)) this.#revokeBrowser(grant.browserId);
-      else if (isSeatGone(error2)) this.revokeSession(grant.browserId, grant.session);
+      this.#revokeIfOver(grant, error2);
       reply(response, STATUS_BY_CODE[code] ?? 500, { ok: false, code, error: error2 instanceof Error ? error2.message : String(error2) });
     }
   }
@@ -18523,6 +18624,34 @@ async function createBrowserServer(options = {}) {
     const granted = await live.mint(browserId, sessionOf(extra));
     showing(extra, browserId);
     return granted;
+  }));
+  registerAppTool(server2, "browser_stream_remote", {
+    description: "browser_stream for a View on another device, which cannot reach this machine's loopback: { token } for browser_stream_read and browser_stream_send. Opens no listener.",
+    inputSchema: { browserId: capability },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    _meta: APP_ONLY
+  }, ({ browserId }, extra) => result(async () => {
+    const granted = await live.mintRemote(browserId, sessionOf(extra));
+    showing(extra, browserId);
+    return granted;
+  }));
+  registerAppTool(server2, "browser_stream_read", {
+    description: "The newest live picture and state since the last read, as the stream's own bytes in base64: { data, ended }. Waits up to 10 seconds for something new and may answer empty. frames false: state only.",
+    inputSchema: { browserId: capability, token: capability, frames: z3.boolean().default(true) },
+    annotations: READ_ONLY,
+    _meta: APP_ONLY
+  }, ({ browserId, token, frames }, extra) => result(async () => {
+    const { bytes, ended } = await live.readRemote(browserId, sessionOf(extra), token, frames);
+    return { data: Buffer.from(bytes).toString("base64"), ended };
+  }));
+  registerAppTool(server2, "browser_stream_send", {
+    description: "One batch of the human's mouse, wheel and keys from a View on another device.",
+    inputSchema: { browserId: capability, token: capability, events: z3.array(z3.unknown()).min(1).max(MAX_INPUT_BATCH) },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    _meta: APP_ONLY
+  }, ({ browserId, token, events }, extra) => result(async () => {
+    await live.sendRemote(browserId, sessionOf(extra), token, events);
+    return { ok: true };
   }));
   registerAppTool(server2, "browser_preview", {
     description: "Picture-only live preview of a headless browser owned by this host-stamped session.",

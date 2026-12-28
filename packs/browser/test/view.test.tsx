@@ -14,9 +14,11 @@
  *  context. That is nothing at all until the human deliberately annotates: the
  *  host parks whatever the View sends and appends it to every later prompt.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { VIEW_LOOPBACK_REACHABLE_CONTEXT_KEY } from "@dimension/sdk/artifactory";
 import type { App } from "@modelcontextprotocol/ext-apps";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import http from "node:http";
 import { MAX_VIEWPORT, MIN_VIEWPORT, type BrowserState, type ProfileListing, type Viewport } from "../src/contracts";
 import { BrowserApp } from "../app/view/browser-app";
 import { BrowserClient, mountFromToolResult, type ToolMount } from "../app/view/browser-client";
@@ -203,6 +205,7 @@ function fakeApp(answer: (call: Call) => CallToolResult): { readonly app: App; r
 			return call.name === "browser_profiles" ? { content: [], structuredContent: { profiles: [] } } : answer(call);
 		},
 		getHostCapabilities: () => ({ updateModelContext: { text: {}, image: {} } }),
+		getHostContext: () => undefined,
 		updateModelContext: async (update: ContextUpdate) => {
 			contexts.push(update);
 			return {};
@@ -427,18 +430,22 @@ describe("what the View puts in the agent's context", () => {
 class ListeningBrowser implements LiveSource {
 	state: BrowserState = { ...LIVE, tabs: [{ id: "t1", title: "First title", url: "https://example.com/", active: true, loading: false, favicon: null }], activeTabId: "t1" };
 	watchers = 0;
+	closed = false;
+	frame: ((frame: LiveFrame) => void) | undefined;
 	readonly inputs: unknown[] = [];
-	watchFrames(_browserId: string, _onFrame: (frame: LiveFrame) => void): () => void {
+	watchFrames(_browserId: string, _session: string | undefined, onFrame: (frame: LiveFrame) => void): () => void {
 		this.watchers += 1;
+		this.frame = onFrame;
 		return () => void (this.watchers -= 1);
 	}
 	viewing(_browserId: string): () => void {
 		return () => {};
 	}
 	async liveState(): Promise<BrowserState> {
+		if (this.closed) throw new BrowserRuntimeError("unknown_browser", "unknown or already closed browserId b1");
 		return structuredClone(this.state);
 	}
-	async input(_browserId: string, events: unknown): Promise<void> {
+	async input(_browserId: string, _session: string | undefined, events: unknown): Promise<void> {
 		if (!Array.isArray(events)) throw new BrowserRuntimeError("bad_input", "not a list");
 		this.inputs.push(events);
 	}
@@ -518,6 +525,86 @@ describe("the live connection", () => {
 		await unmountAll();
 		for (let attempt = 0; attempt < 150 && browser.watchers !== 0; attempt += 1) await new Promise(done => setTimeout(done, 20));
 		expect(browser.watchers).toBe(0);
+	});
+});
+
+function appOnAnotherDevice(browser: ListeningBrowser): { app: App; calls: Call[] } {
+	const channel = new LiveChannel(browser, { stateIntervalMs: 15 });
+	channels.push(channel);
+	const { app, calls } = fakeApp(() => failure("unexpected"));
+	const answer = app.callServerTool.bind(app);
+	app.getHostContext = () => ({ [VIEW_LOOPBACK_REACHABLE_CONTEXT_KEY]: false });
+	app.callServerTool = async request => {
+		const args = request.arguments ?? {};
+		const browserId = args.browserId as string;
+		const token = args.token as string;
+		const tool = async (): Promise<Record<string, unknown> | null> => {
+			if (request.name === "browser_stream_remote") return await channel.mintRemote(browserId, undefined);
+			if (request.name === "browser_stream_read") {
+				const { bytes, ended } = await channel.readRemote(browserId, undefined, token, args.frames as boolean);
+				return { data: Buffer.from(bytes).toString("base64"), ended };
+			}
+			if (request.name !== "browser_stream_send") return null;
+			await channel.sendRemote(browserId, undefined, token, args.events);
+			return { ok: true };
+		};
+		try {
+			const structuredContent = await tool();
+			if (structuredContent === null) return await answer(request);
+			calls.push({ name: request.name, args });
+			return { content: [], structuredContent };
+		} catch (error) {
+			calls.push({ name: request.name, args });
+			return failure((error as Error).message);
+		}
+	};
+	return { app, calls };
+}
+
+describe("a View on a device that cannot reach the pack's loopback", () => {
+	const restores: Array<() => void> = [];
+	afterEach(() => {
+		for (const restore of restores.splice(0)) restore();
+	});
+
+	test("shows the browser, paints its picture and types into it over tool calls, never fetching and never opening a listener", async () => {
+		const fetched = spyOn(globalThis, "fetch");
+		const listened = spyOn(http, "createServer");
+		const priorBitmap = Object.getOwnPropertyDescriptor(globalThis, "createImageBitmap");
+		let decoded = 0;
+		Object.defineProperty(globalThis, "createImageBitmap", { configurable: true, writable: true, value: async () => ({ width: 1280, height: 800, close() {}, id: (decoded += 1) }) });
+		restores.push(() => {
+			fetched.mockRestore();
+			listened.mockRestore();
+			if (priorBitmap) Object.defineProperty(globalThis, "createImageBitmap", priorBitmap);
+			else Reflect.deleteProperty(globalThis, "createImageBitmap");
+		});
+		const browser = new ListeningBrowser();
+		const { app, calls } = appOnAnotherDevice(browser);
+		const dom = await mount(<BrowserApp app={app} toolState={{ state: LIVE, seq: 1 }} />);
+		await until(dom, () => dom.text().includes("First title") && browser.watchers === 1);
+
+		browser.frame?.({ id: "f1", jpeg: new Uint8Array([0xff, 0xd8]), viewport: LIVE.viewport, capturedAt: 1 });
+		await until(dom, () => decoded === 1 && dom.find(".bx-page-skeleton").length === 0);
+		await dom.key(dom.find(".bx-page")[0] as Element, "a");
+		await until(dom, () => browser.inputs.length === 1);
+
+		expect(browser.inputs[0]).toMatchObject([{ kind: "key", type: "down", key: "a", text: "a" }]);
+		expect(fetched).not.toHaveBeenCalled();
+		expect(listened).not.toHaveBeenCalled();
+		expect(calls.filter(call => call.name === "browser_stream")).toEqual([]);
+	});
+
+	test("a browser that closes is told as ended, not as a picture that stalled", async () => {
+		const browser = new ListeningBrowser();
+		const { app } = appOnAnotherDevice(browser);
+		const dom = await mount(<BrowserApp app={app} toolState={{ state: LIVE, seq: 1 }} />);
+		await until(dom, () => dom.text().includes("First title"));
+
+		browser.closed = true;
+		await until(dom, () => dom.text().includes("This browser was closed."));
+
+		expect(alerts(dom)).toEqual([]);
 	});
 });
 

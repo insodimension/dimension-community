@@ -23,7 +23,9 @@ import type { NativePicker, Viewport } from "../../src/contracts";
 import type { PageInputEvent } from "../../src/input";
 import { type Point, toViewportPoint } from "./geometry";
 import { initialHighlight, NativePickerList, PICKER_STEP_KEYS, steppedHighlight, type Typeahead, typedHighlight } from "./native-picker";
+import { SoftKeyboard } from "./soft-keyboard";
 import type { Picture } from "./use-browser-stream";
+import { useTouchInput } from "./use-touch-input";
 
 /** Keys the runtime presses by name; everything printable is inserted. */
 const NAMED_KEYS: Record<string, true> = {
@@ -165,6 +167,14 @@ export function PageView({ picture, canvas, viewport, mode, onInput, onResize, l
 		window.setTimeout(() => setRipples(current => current.filter(entry => entry.id !== id)), 600);
 	};
 
+	const closeOpenList = (): boolean => {
+		if (!listOpen) return false;
+		onInput({ kind: "key", type: "down", key: "Escape", code: "Escape", keyCode: 27 });
+		onInput({ kind: "key", type: "up", key: "Escape", code: "Escape", keyCode: 27 });
+		return true;
+	};
+	const touch = useTouchInput({ page: pageRef, live, viewport, onInput, onTap: closeOpenList });
+
 	const mouse = (event: ReactMouseEvent, type: "down" | "up") => {
 		const button = BUTTONS[event.button];
 		if (!live || button === undefined) return;
@@ -172,10 +182,8 @@ export function PageView({ picture, canvas, viewport, mode, onInput, onResize, l
 			swallowUpRef.current = false;
 			return;
 		}
-		if (type === "down" && listOpen) {
+		if (type === "down" && closeOpenList()) {
 			swallowUpRef.current = true;
-			onInput({ kind: "key", type: "down", key: "Escape", code: "Escape", keyCode: 27 });
-			onInput({ kind: "key", type: "up", key: "Escape", code: "Escape", keyCode: 27 });
 			return;
 		}
 		const point = pointAt(event.clientX, event.clientY);
@@ -209,6 +217,10 @@ export function PageView({ picture, canvas, viewport, mode, onInput, onResize, l
 	}, []);
 
 	const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+		if (event.pointerType === "touch") {
+			touch.move(event);
+			return;
+		}
 		if (!live || event.pointerType !== "mouse") return;
 		const point = pointAt(event.clientX, event.clientY);
 		if (point === null) return;
@@ -218,6 +230,12 @@ export function PageView({ picture, canvas, viewport, mode, onInput, onResize, l
 	};
 
 	const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+		if (event.pointerType === "touch") {
+			if (event.target instanceof Element && event.target.closest(".bx-picker") !== null) return;
+			event.currentTarget.setPointerCapture(event.pointerId);
+			touch.down(event);
+			return;
+		}
 		pageRef.current?.focus({ preventScroll: true });
 		// A drag that leaves the picture still ends on it: the release is delivered here whatever is under the pointer.
 		if (live) event.currentTarget.setPointerCapture(event.pointerId);
@@ -303,6 +321,8 @@ export function PageView({ picture, canvas, viewport, mode, onInput, onResize, l
 				}
 				onPointerDown={onPointerDown}
 				onPointerMove={onPointerMove}
+				onPointerUp={event => touch.up(event)}
+				onPointerCancel={event => touch.cancel(event)}
 				onMouseDown={event => {
 					// Middle-button autoscroll belongs to the page, not the seat.
 					if (event.button === 1) event.preventDefault();
@@ -324,6 +344,7 @@ export function PageView({ picture, canvas, viewport, mode, onInput, onResize, l
 				))}
 				{children !== undefined && <Overlays>{children}</Overlays>}
 			</div>
+			{live && <SoftKeyboard onInput={onInput} />}
 		</div>
 	);
 }

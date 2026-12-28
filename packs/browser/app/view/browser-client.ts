@@ -2,6 +2,7 @@
 // every call a standard `tools/call` proxied by the host (`App.callServerTool`).
 // Nothing here knows about the runtime, the host window, or any private API —
 // the shapes and engine identifiers come from the pack's own contracts module.
+import { VIEW_LOOPBACK_REACHABLE_CONTEXT_KEY } from "@dimension/sdk/artifactory";
 import type { App } from "@modelcontextprotocol/ext-apps";
 import type { CallToolResult, ContentBlock } from "@modelcontextprotocol/sdk/types.js";
 import { BROWSER_APPS, BROWSER_ENGINES, DIALOG_TYPES, MAX_ELEMENT_ID_CHARS, MAX_ELEMENT_LABEL_CHARS, MAX_ELEMENT_TAG_CHARS, MAX_ELEMENTS_PER_REGION, MAX_PICKER_LABEL_CHARS, MAX_PICKER_OPTIONS, PUBLISH_STATUSES } from "../../src/contracts";
@@ -30,6 +31,7 @@ import type {
 	ProfileSiteListing,
 } from "../../src/contracts";
 import { isProfileColour, resolveProfileMeta } from "../../src/profile-meta";
+import type { PageInputEvent } from "../../src/input";
 import { PROFILE_NAME } from "../../src/profile-name";
 import { isRecord, readNumber, readString } from "./json";
 
@@ -330,10 +332,18 @@ export function mountFromToolResult(result: CallToolResult): MountResult | null 
 	}
 }
 
-/** Where one View reads and writes the live channel: `GET {origin}/s/{token}` and `POST {origin}/i/{token}`. */
-export interface StreamGrant {
-	readonly origin: string;
-	readonly token: string;
+/** Where one View reads and writes the live channel: `GET {origin}/s/{token}` and `POST {origin}/i/{token}`, or the pack's own tools where the View is on another device. */
+export type StreamGrant =
+	| { readonly road: "loopback"; readonly origin: string; readonly token: string }
+	| { readonly road: "tools"; readonly token: string };
+
+export interface RemoteChunk {
+	readonly bytes: Uint8Array;
+	readonly ended: boolean;
+}
+
+function bytesFromBase64(data: string): Uint8Array {
+	return Uint8Array.from(atob(data), char => char.charCodeAt(0));
 }
 
 export interface OpenOptions {
@@ -475,12 +485,30 @@ export class BrowserClient {
 
 	/** Where to read this browser's live pictures and state and send the human's input: the pack's own loopback listener. One call per connection, never per picture. */
 	async stream(browserId: string): Promise<StreamGrant> {
+		if (this.app.getHostContext()?.[VIEW_LOOPBACK_REACHABLE_CONTEXT_KEY] === false) return await this.remoteStream(browserId);
 		const tool = "browser_stream";
 		const payload = await this.call(tool, { browserId });
 		const origin = readString(payload, "origin");
 		const token = readString(payload, "token");
 		if (origin === undefined || token === undefined || !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) throw new BrowserToolError(tool, "the answer did not say where the live picture is");
-		return { origin, token };
+		return { road: "loopback", origin, token };
+	}
+
+	private async remoteStream(browserId: string): Promise<StreamGrant> {
+		const tool = "browser_stream_remote";
+		const token = readString(await this.call(tool, { browserId }), "token");
+		if (token === undefined) throw new BrowserToolError(tool, "the answer carried no token");
+		return { road: "tools", token };
+	}
+
+	async readRemote(browserId: string, token: string, frames: boolean, signal: AbortSignal): Promise<RemoteChunk> {
+		const tool = "browser_stream_read";
+		const payload = await this.call(tool, { browserId, token, frames }, signal);
+		return { bytes: bytesFromBase64(readString(payload, "data") ?? ""), ended: payload.ended === true };
+	}
+
+	async sendRemote(browserId: string, token: string, events: readonly PageInputEvent[], signal: AbortSignal): Promise<void> {
+		await this.call("browser_stream_send", { browserId, token, events }, signal);
 	}
 
 	/** Sizes every tab's viewport (CSS px) so the page fills the seat 1:1, rendered at
