@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { initGitShelf, SHELF_SCRIPTS } from "./git-shelf";
+import { commitAndTag, initGitShelf, SHELF_SCRIPTS } from "./git-shelf";
 
 type Json = Record<string, unknown>;
 type Asset = { id: number; name: string; size: number; state: string; digest?: string; url: string; bytes: Uint8Array };
@@ -32,6 +32,11 @@ function writePack(root: string, name: string, version: string, readme: string) 
 	writeFile(root, `packs/${name}/README.md`, readme);
 }
 
+function buildIndex(root: string) {
+	const built = spawnSync(process.execPath, [join(root, "scripts", "build-index.ts")], { cwd: root, encoding: "utf8", windowsHide: true });
+	expect(built.status).toBe(0);
+}
+
 function builtShelf(): string {
 	const root = mkdtempSync(join(tmpdir(), "pack-releases-"));
 	shelves.push(root);
@@ -40,8 +45,7 @@ function builtShelf(): string {
 	writeFile(root, ".dimension-plugin/marketplace.json", JSON.stringify({ name: "test-shelf", owner: { name: "Tests" }, plugins: [] }));
 	writePack(root, "alpha", "1.0.0", "# Alpha\n");
 	writePack(root, "beta", "2.1.0", "# Beta\n");
-	const built = spawnSync(process.execPath, [join(root, "scripts", "build-index.ts")], { cwd: root, encoding: "utf8", windowsHide: true });
-	expect(built.status).toBe(0);
+	buildIndex(root);
 	return root;
 }
 
@@ -176,6 +180,24 @@ describe("publishing release builds from main", () => {
 			expect(result.status).toBe(1);
 			expect(result.output).toContain("beta: a fresh build is sha256");
 			expect(github.writes).toEqual(["create alpha-v1.0.0", "upload alpha-v1.0.0/alpha-1.0.0.tgz"]);
+		} finally {
+			github.server.stop(true);
+		}
+	});
+
+	test("a canary build is published from newer, while a stable build missing from GitHub is named, not rebuilt from the canary files", async () => {
+		const root = builtShelf();
+		writeFile(root, ".gitignore", "node_modules\n");
+		commitAndTag(root, "alpha-v1.0.0");
+		writePack(root, "alpha", "1.1.0", "# Alpha on canary\n");
+		writeFile(root, "packs/alpha/plugin.json", JSON.stringify({ name: "alpha", version: "1.1.0", extensions: { "ai.insodimension.dimension": { channel: "canary" } } }));
+		buildIndex(root);
+		const github = fakeGitHub();
+		try {
+			const unpublished = await publish(root, github.server.url.origin);
+			expect(unpublished.status).toBe(1);
+			expect(unpublished.output).toContain("alpha: the catalog lists 1.0.0, but release alpha-v1.0.0 holds no alpha-1.0.0.tgz and packs/alpha is now 1.1.0");
+			expect(github.writes).toEqual(["create alpha-v1.1.0", "upload alpha-v1.1.0/alpha-1.1.0.tgz", "create beta-v2.1.0", "upload beta-v2.1.0/beta-2.1.0.tgz"]);
 		} finally {
 			github.server.stop(true);
 		}

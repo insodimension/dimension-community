@@ -1,0 +1,29 @@
+{
+	"name": "@dimension/community-gen-elevenlabs",
+	"author": "Dimension",
+	"version": "0.1.2",
+	"description": "The `generation` provider `elevenlabs`: Eleven Music v2.5 and Eleven SFX v2 and v3 through the ElevenLabs API (the key connected on the ElevenLabs speech pack), fal or WaveSpeed, the cheapest ready route or the one pinned in settings, with a quote before every job.",
+	"type": "module",
+	"main": "src/index.js",
+	"dimension": {
+		"name": "gen-elevenlabs",
+		"defaultEnabled": false,
+		"category": "connector",
+		"keywords": [
+			"generation",
+			"music",
+			"sfx",
+			"sound-effects",
+			"elevenlabs",
+			"provider"
+		]
+	},
+	"license": "MIT",
+	"files": [
+		"README.md",
+		"plugin.json",
+		"models.json",
+		"assets/",
+		"src/"
+	]
+}

@@ -1,5 +1,5 @@
 import { Composer, GoalComposerSurface, UsageLimitComposerSurface, useArgumentCompletions, useFileCompletions, useObservable, useSectionViewContext, useSlashCommands } from "@fraym/ui";
-import { useRef, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 //#region src/index.tsx
 /** Stable identity for the no-session case: `useObservable` is a
@@ -14,25 +14,29 @@ var NO_SESSION = {
 *  still here. Module-level on purpose: it outlives the component, scoped by
 *  `workspaceId\0sessionId`, and never leaves the page. */
 var drafts = /* @__PURE__ */ new Map();
+var draftListeners = /* @__PURE__ */ new Set();
+/** The one write. Every mounted composer reads the map, so words given back after a refused
+*  send show in whichever instance is on screen by then. */
+function writeDraft(key, text) {
+	if (text) drafts.set(key, text);
+	else drafts.delete(key);
+	for (const listener of draftListeners) listener();
+}
+function subscribeDrafts(listener) {
+	draftListeners.add(listener);
+	return () => {
+		draftListeners.delete(listener);
+	};
+}
 function IndependentComposer(props) {
 	const { sessionRef, placeholder, actions, session, disabled, opening, continuation, leftSlot, rightSlot } = props;
 	const draftKey = sessionRef ? `${sessionRef.workspaceId}\0${sessionRef.sessionId}` : "";
-	const [draft, setDraft] = useState(() => drafts.get(draftKey) ?? "");
-	const liveKeyRef = useRef(draftKey);
-	liveKeyRef.current = draftKey;
-	const draftRef = useRef(draft);
-	draftRef.current = draft;
-	const inFlight = useRef(/* @__PURE__ */ new Set());
+	const draft = useSyncExternalStore(subscribeDrafts, () => drafts.get(draftKey) ?? "");
 	const facts = useObservable(session ?? NO_SESSION) ?? null;
 	const slashCommands = useSlashCommands(draft);
 	const fileCompletionSource = useFileCompletions();
 	const argumentCompletionSource = useArgumentCompletions();
 	const viewContext = useSectionViewContext();
-	const setDraftPersisted = (text) => {
-		setDraft(text);
-		if (draftKey) if (text) drafts.set(draftKey, text);
-		else drafts.delete(draftKey);
-	};
 	const blocked = disabled || !sessionRef || !actions || continuation.continued;
 	const running = Boolean(facts?.isStreaming) || facts?.turnPhase === "streaming";
 	const goal = facts?.goal ?? null;
@@ -57,21 +61,19 @@ function IndependentComposer(props) {
 	};
 	return /* @__PURE__ */ jsx(Composer, {
 		value: draft,
-		onChange: setDraftPersisted,
-		onSubmit: (text, attachments) => {
+		onChange: (text) => writeDraft(draftKey, text),
+		onSubmit: async (text, attachments) => {
 			const sentKey = draftKey;
-			const flightId = `${sentKey}\u0000${text}`;
-			if (inFlight.current.has(flightId)) return;
-			inFlight.current.add(flightId);
-			(async () => {
-				try {
-					if (!await send(text, attachments, true)) return;
-					if (drafts.get(sentKey) === text) drafts.delete(sentKey);
-					if (liveKeyRef.current === sentKey && draftRef.current === text) setDraft("");
-				} finally {
-					inFlight.current.delete(flightId);
+			writeDraft(sentKey, "");
+			let delivered = false;
+			try {
+				delivered = await send(text, attachments, true);
+			} finally {
+				if (!delivered) {
+					const typedSince = drafts.get(sentKey);
+					writeDraft(sentKey, typedSince ? `${text}\n\n${typedSince}` : text);
 				}
-			})();
+			}
 		},
 		onStashSend: (text, attachments) => void send(text, attachments),
 		onStop: stop,

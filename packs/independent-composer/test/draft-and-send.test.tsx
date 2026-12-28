@@ -1,21 +1,10 @@
-/** WHAT BREAKS IN THE PRODUCT IF THIS GOES RED: you type a message on your
- *  phone, press send, and the words vanish — not into the transcript, not back
- *  into the field, nowhere. Measured on a real device 2026-09-07 (Android
- *  emulator, System WebView 113, 412x915): with the wire down the text was gone
- *  in under a second. The `phone` space requires THIS composer, not
- *  composer-classic, and this pack had never been migrated to the delivery
- *  verdict `actions.sendMessage` hands back.
+/** WHAT BREAKS IN THE PRODUCT IF THIS GOES RED: you send a message and its words stay in the
+ *  field until the whole reply has finished, so you delete them by hand every time (owner
+ *  report 2026-12-22); or a send is refused and the words are gone for good; or another
+ *  session's words sit in the field after a switch.
  *
- *  The fix is an ORDER, not a restore: the draft is cleared only AFTER the host
- *  acknowledges delivery. Clear-then-restore cannot work, because with the wire
- *  down `sendMessage` never resolves at all — there is no verdict to restore on.
- *  That is why the never-settling promise below is a first-class case and not a
- *  curiosity: it is the exact device defect.
- *
- *  Leaving the text is visually free — `Composer.submitValue` clears its own
- *  attachment pills but deliberately leaves the TEXT to the controlled `value`
- *  (fraym/packages/ui/src/features/composer/composer-core.tsx) — so the only
- *  thing standing between a user and lost words is the order in `onSubmit`.
+ *  `actions.sendMessage` resolves when the TURN settles, never at delivery, so the field
+ *  empties at the gesture and only a refusal puts the words back.
  *
  *  HARNESS NOTE: `@fraym/ui` is a HOST-RESOLVED external, never a pack
  *  dependency (see vite.config.ts `rollupOptions.external`), so it is replaced
@@ -246,7 +235,8 @@ async function type(text: string): Promise<void> {
 async function submit(text: string): Promise<void> {
 	const onSubmit = composer?.onSubmit;
 	if (!onSubmit) throw new Error("Composer was never rendered");
-	await act(async () => onSubmit(text, []));
+	// Not awaited: the send answers when the turn settles, which a test may never let happen.
+	await act(async () => void onSubmit(text, []));
 }
 
 /** Let every already-queued microtask in the submit chain run. Nothing here
@@ -260,23 +250,33 @@ async function flush(): Promise<void> {
 
 // ── Contracts ────────────────────────────────────────────────────────────────
 
-describe("an unacknowledged send keeps the words", () => {
-	test("a send that NEVER settles leaves the text on screen and in the draft map (the device defect)", async () => {
-		// The wire is down: `sendMessage` returns a promise that never resolves,
-		// so there is no verdict at all — not false, not an error, nothing.
-		const view = await mount("never-settles", () => new Promise<boolean>(() => {}));
+describe("a send empties the field at once", () => {
+	test("while the reply is still running the field is empty, and stays empty on a reopen", async () => {
+		const view = await mount("reply-running", () => new Promise<boolean>(() => {}));
 		await type(SENT);
 		await submit(SENT);
-		await flush();
 
 		expect(view.sent).toEqual([SENT]);
-		expect(value_()).toBe(SENT);
+		expect(value_()).toBe("");
 
 		await view.unmount();
-		expect(await reopen("never-settles")).toBe(SENT);
+		expect(await reopen("reply-running")).toBe("");
 	});
 
-	test("a send the host REFUSES (false) leaves the text on screen and in the draft map", async () => {
+	test("the same words can be sent again while the first reply is running", async () => {
+		const view = await mount("same-words", () => new Promise<boolean>(() => {}));
+		await type("yes");
+		await submit("yes");
+		await type("yes");
+		await submit("yes");
+
+		expect(view.sent).toEqual(["yes", "yes"]);
+		expect(value_()).toBe("");
+	});
+});
+
+describe("a refused send gives the words back", () => {
+	test("a send the host REFUSES (false) puts the text back on screen and in the draft map", async () => {
 		const view = await mount("refused", async () => false);
 		await type(SENT);
 		await submit(SENT);
@@ -300,6 +300,19 @@ describe("an unacknowledged send keeps the words", () => {
 
 		await view.unmount();
 		expect(await reopen("legacy-host")).toBe(SENT);
+	});
+
+	test("a refusal that arrives after newer words were typed keeps both, the refused ones first", async () => {
+		const answer = deferred<boolean>();
+		await mount("refused-late", () => answer.promise);
+		await type(SENT);
+		await submit(SENT);
+		await type(NEWER);
+
+		await act(async () => answer.settle(false));
+		await flush();
+
+		expect(value_()).toBe(`${SENT}\n\n${NEWER}`);
 	});
 });
 
@@ -350,79 +363,47 @@ describe("a late acknowledgement cannot overwrite what came after it", () => {
 		expect(await reopen("typed-newer")).toBe(NEWER);
 	});
 
-	test("an acknowledgement for a session the user has LEFT does not empty the field in front of them", async () => {
-		// Submit under session A, then the host re-renders this instance against
-		// session B while the answer is still in flight. `sentKey` was bound
-		// before the await, so the answer belongs to A: A's map entry is dropped,
-		// but the local field — which is what the reader is looking at now — must
-		// not be touched by a session they are no longer in.
+	test("a refusal for a session the user has LEFT goes back to that session, not the one on screen", async () => {
 		const answer = deferred<boolean>();
 		const view = await mount("left-session-a", () => answer.promise);
 		await type(SENT);
 		await submit(SENT);
 		await view.rerender("left-session-b");
 
-		await act(async () => answer.settle(true));
+		await act(async () => answer.settle(false));
 		await flush();
 
-		// TWO FACTS ARE GLUED TOGETHER ON THIS LINE, AND THE SECOND IS A DEFECT.
-		// (1) The contract this test defends: A's late acknowledgement did not
-		//     empty the field in front of a reader who has already moved on.
-		// (2) NOT a contract — CROSS-SESSION DRAFT BLEED, recorded here as
-		//     CURRENT behaviour, not as desired behaviour: the field the reader
-		//     sees under session B still holds session A's words. `draft` is
-		//     `useState(() => drafts.get(draftKey) ?? "")` (src/index.tsx:67),
-		//     initialised ONCE, and the host mounts this section with no `key` —
-		//     the session arrives as a prop
-		//     (fraym/packages/ui/src/shell/workspace-session-pane-core.tsx:217) —
-		//     so a session switch REUSES this instance and the old text stays on
-		//     screen. The next keystroke then persists A's words under B's key.
-		//     The classic composer is immune because it derives the draft FROM
-		//     the key: `useSessionComposerDraft(draftKey)`
-		//     (fraym/packages/ui/src/shell/space/impls/composer-classic.tsx:58-59),
-		//     which re-reads whenever the key changes.
-		//     When that fix lands here this line becomes `.toBe("")`, and fact
-		//     (1) loses its on-screen surface — assert it through A's map entry
-		//     (the `reopen` below) at that point, not through the visible value.
-		expect(value_()).toBe(SENT);
+		expect(value_()).toBe("");
 		await view.unmount();
-		// A's delivered copy is gone — the map is keyed, so the right session's
-		// copy was the one dropped.
-		expect(await reopen("left-session-a")).toBe("");
+		expect(await reopen("left-session-a")).toBe(SENT);
 	});
 });
 
-describe("a stray second Enter cannot post the message twice", () => {
-	test("resubmitting the SAME text while the first send is unresolved does not send twice", async () => {
-		// The device condition from the first contract in this file: the wire is
-		// down, so `sendMessage` never resolves — and because the words
-		// deliberately stay on screen, the reader believes the send failed and
-		// presses Enter again.
-		const view = await mount("double-enter", () => new Promise<boolean>(() => {}));
+describe("the field follows the session", () => {
+	test("a refusal that arrives after the composer was remounted shows in the new one", async () => {
+		const answer = deferred<boolean>();
+		const view = await mount("remounted", () => answer.promise);
 		await type(SENT);
 		await submit(SENT);
-		await flush();
-		await submit(SENT);
+		await view.unmount();
+		await mount("remounted", async () => true);
+
+		await act(async () => answer.settle(false));
 		await flush();
 
-		expect(view.sent).toEqual([SENT]);
-		// Still unacknowledged, so this remains the only copy of the words.
 		expect(value_()).toBe(SENT);
 	});
 
-	test("editing the text and resubmitting while the first send is unresolved DOES send", async () => {
-		// The guard is keyed `(draftKey, text)`. Keyed on the session alone it
-		// would swallow the correction the reader typed BECAUSE the first send
-		// looked like it failed — a worse bug than the duplicate it prevents.
-		const view = await mount("edit-and-resend", () => new Promise<boolean>(() => {}));
+	test("unsent words stay with their own session across a switch and back", async () => {
+		const view = await mount("switch-a", async () => true);
 		await type(SENT);
-		await submit(SENT);
-		await flush();
+		await view.rerender("switch-b");
+		expect(value_()).toBe("");
 		await type(NEWER);
-		await submit(NEWER);
-		await flush();
-
-		expect(view.sent).toEqual([SENT, NEWER]);
+		await view.rerender("switch-a");
+		expect(value_()).toBe(SENT);
+		await view.rerender("switch-b");
+		expect(value_()).toBe(NEWER);
 	});
 });
 
@@ -499,7 +480,7 @@ describe("a View's staged context in the independent composer", () => {
 		expect(view.sent).toEqual([SENT]);
 	});
 
-	test("a send the host refuses puts the chip back beside the words that stayed", async () => {
+	test("a send the host refuses puts the chip back beside the words that came back", async () => {
 		stage("refused-chip", ANNOTATION);
 		const view = await mount("refused-chip", async () => false);
 		await type(SENT);

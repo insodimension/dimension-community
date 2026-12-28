@@ -50,6 +50,7 @@ review is the taste check.** No pack merges red.
    | `release` | your pack's release build: `{ "source": "release", "url", "sha256", "size" }` (see "How your pack becomes a release build" below) |
    | `pluginId` · `title` · `icon` · `requires` · `spaces` · `providers` | `dimension.plugin.json` |
    | `description` | `plugin.json` top-level `description`, else `package.json`'s top-level one. This is your store copy: plain words, one or two short sentences on what the pack does for the person. The Dimension monorepo's `--words` gate refuses doc numbers, tool or op names, backticks, file names, config keys and internal terms. |
+   | `newer` | later builds that stable cannot take yet (see "Two rings, one entry" below) |
    | `category` · `tags` | `package.json` → `dimension` block (`category`, `keywords`), else its top-level fields |
    | `version` · `author` · `license` · `repository` | `package.json` (license/repository default to this repo's) |
 
@@ -131,6 +132,21 @@ your entry's `release` pins.
   The archive is compressed by that pinned pure-JS `fflate`, not by bun's own
   zlib, so any bun version gives the bytes CI gives. To look inside your
   archive, `bun scripts/pack-archive.mjs <out-dir> <name>` writes it to disk.
+- **Two rings, one entry.** The top level of an entry is the newest build a
+  stable Dimension can run: not `"channel": "canary"`, and with a
+  `requires.dimension` that the version in `scripts/stable-app.json` meets.
+  When the pack on disk is canary-only or needs a newer app, the generator
+  takes the top level from the newest release tag that does qualify and lists
+  the later builds under `newer`, newest first, as
+  `{ version, release, requires, channel }`. A build is left out of `newer`
+  when a later one reaches every install it reaches. A Dimension that does not
+  know `newer` reads the top level, so stable never loses a pack to a canary
+  build. The generator reads tags, so run `git fetch --tags` first; it refuses
+  to drop the stable build when its tag is missing. The entry's text and icon
+  come from the stable build, but its images are served from `main`: keep the
+  files it names. When stable moves to a new Dimension, write that version
+  (`https://get.insodimension.ai/desktop/stable/latest.json`) into
+  `scripts/stable-app.json` and regenerate.
 - **Builds are never committed.** No `.tgz` belongs in this repository; the
   catalog holds only the hash and size.
 - **Every change is a new version.** A published build is never replaced. Any

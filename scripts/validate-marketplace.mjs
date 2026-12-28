@@ -72,6 +72,7 @@ const RANGE_COMPARATOR =
 const HYPHEN_RANGE = /^(\S+)\s+-\s+(\S+)$/;
 const MAX_RANGE_LENGTH = 128;
 const MAX_PLUGIN_REQUIREMENTS = 32;
+const NEWER_BUILD_KEYS = ["version", "release", "requires", "channel"];
 const PLUGIN_REQUIREMENT_KEY = /^[a-z0-9][a-z0-9._-]{0,63}(?:@([a-zA-Z0-9](?:[a-zA-Z0-9.-]{0,62}[a-zA-Z0-9])?))?$/;
 
 function rangeTokenProblems(range) {
@@ -106,6 +107,84 @@ function semverRangeProblem(range) {
 		return `"${range}" cannot be matched by the engine's semver (${error instanceof Error ? error.message : String(error)})`;
 	}
 	return undefined;
+}
+
+function requiresProblems(label, name, requires) {
+	if (requires === undefined) return [];
+	if (typeof requires !== "object" || requires === null || Array.isArray(requires)) {
+		return [`plugin "${label}": requires must be an object (e.g. { "dimension": ">=0.9.89" })`];
+	}
+	const problems = [];
+	if (requires.dimension !== undefined) {
+		const problem = semverRangeProblem(requires.dimension);
+		if (problem) problems.push(`plugin "${label}": requires.dimension ${problem}`);
+	}
+	const plugins = requires.plugins;
+	if (plugins === undefined) return problems;
+	if (typeof plugins !== "object" || plugins === null || Array.isArray(plugins)) {
+		problems.push(
+			`plugin "${label}": requires.plugins must map plugin ids to semver ranges (e.g. { "browser@dimension-community": "^0.9.13" })`,
+		);
+		return problems;
+	}
+	const entries = Object.entries(plugins);
+	if (entries.length > MAX_PLUGIN_REQUIREMENTS) {
+		problems.push(`plugin "${label}": requires.plugins names more than ${MAX_PLUGIN_REQUIREMENTS} packs`);
+	}
+	for (const [id, range] of entries) {
+		const key = PLUGIN_REQUIREMENT_KEY.exec(id);
+		if (!key) {
+			problems.push(`plugin "${label}": requires.plugins key ${JSON.stringify(id)} is not a plugin id (name or name@marketplace)`);
+			continue;
+		}
+		if (id.split("@")[0] === name && (key[1] === undefined || key[1] === catalog.name)) {
+			problems.push(`plugin "${label}": requires.plugins names the pack itself`);
+		}
+		const problem = semverRangeProblem(range);
+		if (problem) problems.push(`plugin "${label}": requires.plugins.${id} ${problem}`);
+	}
+	return problems;
+}
+
+function channelProblems(label, channel) {
+	if (channel === undefined || ["stable", "canary"].includes(channel)) return [];
+	return [
+		`plugin "${label}": channel must be "stable" or "canary" (got ${JSON.stringify(channel)}); omit it for a pack that ships to everyone`,
+	];
+}
+
+/** `newer` lists the builds later than the entry's own version, newest first. A
+ *  client takes the first one its ring and version allow, so an unordered list
+ *  or an unpinned archive installs the wrong build, not just an untidy one. */
+function newerProblems(label, plugin) {
+	if (plugin.newer === undefined) return [];
+	if (!Array.isArray(plugin.newer) || plugin.newer.length === 0) {
+		return [`plugin "${label}": newer must be a non-empty array of builds; omit it when there is none`];
+	}
+	const problems = [];
+	plugin.newer.forEach((build, index) => {
+		const at = `${label} newer[${index}]`;
+		if (typeof build !== "object" || build === null || Array.isArray(build)) {
+			problems.push(`plugin "${at}": must be an object`);
+			return;
+		}
+		const extra = Object.keys(build).filter(key => !NEWER_BUILD_KEYS.includes(key));
+		if (extra.length > 0) problems.push(`plugin "${at}": carries ${extra.join(", ")}; a build has only ${NEWER_BUILD_KEYS.join(", ")}`);
+		if (isReleaseSource(build.release)) problems.push(...releaseSourceProblems(at, build, "release"));
+		else problems.push(`plugin "${at}": must pin its release build`);
+		problems.push(...requiresProblems(at, plugin.name, build.requires), ...channelProblems(at, build.channel));
+		const older = (plugin.newer[index + 1] ?? plugin).version;
+		if (!laterVersion(build.version, older)) problems.push(`plugin "${at}": ${build.version} must be later than ${older}, the build after it (newest first)`);
+	});
+	return problems;
+}
+
+function laterVersion(version, than) {
+	try {
+		return Bun.semver.order(version, than) > 0;
+	} catch {
+		return false;
+	}
 }
 
 function providerProblems(label, plugin, manifest) {
@@ -152,7 +231,9 @@ for (const plugin of catalog.plugins ?? []) {
 			// The field names below are unchanged — the source moved, the shape
 			// did not.
 			const { manifest, source: manifestFile, error: manifestError } = readPackManifestResult(packDir);
-			if (!manifestError) errors.push(...providerProblems(label, plugin, manifest));
+			// An entry listed for stable at an earlier version describes THAT build,
+			// not the manifest on disk; `--check` is what holds it to its tag.
+			if (!manifestError && plugin.newer === undefined) errors.push(...providerProblems(label, plugin, manifest));
 			const declaredListing = readPackBlock(packDir);
 			if (declaredListing.standalone !== undefined && declaredListing.standalone !== true) {
 				errors.push(`plugin "${label}": the pack's standalone must be true when present; omit it for a pack that is not standalone`);
@@ -276,52 +357,14 @@ for (const plugin of catalog.plugins ?? []) {
 	// every host version. The token check is therefore the real gate, and the
 	// call is kept because "the engine's matcher does not throw on it" is part
 	// of what this field promises.
-	if (plugin.requires !== undefined) {
-		if (typeof plugin.requires !== "object" || plugin.requires === null || Array.isArray(plugin.requires)) {
-			errors.push(`plugin "${label}": requires must be an object (e.g. { "dimension": ">=0.9.89" })`);
-		} else {
-			if (plugin.requires.dimension !== undefined) {
-				const problem = semverRangeProblem(plugin.requires.dimension);
-				if (problem) errors.push(`plugin "${label}": requires.dimension ${problem}`);
-			}
-			const plugins = plugin.requires.plugins;
-			if (plugins !== undefined) {
-				if (typeof plugins !== "object" || plugins === null || Array.isArray(plugins)) {
-					errors.push(
-						`plugin "${label}": requires.plugins must map plugin ids to semver ranges (e.g. { "browser@dimension-community": "^0.9.13" })`,
-					);
-				} else {
-					const entries = Object.entries(plugins);
-					if (entries.length > MAX_PLUGIN_REQUIREMENTS) {
-						errors.push(`plugin "${label}": requires.plugins names more than ${MAX_PLUGIN_REQUIREMENTS} packs`);
-					}
-					for (const [id, range] of entries) {
-						const key = PLUGIN_REQUIREMENT_KEY.exec(id);
-						if (!key) {
-							errors.push(`plugin "${label}": requires.plugins key ${JSON.stringify(id)} is not a plugin id (name or name@marketplace)`);
-							continue;
-						}
-						const name = id.split("@")[0];
-						if (name === plugin.name && (key[1] === undefined || key[1] === catalog.name)) {
-							errors.push(`plugin "${label}": requires.plugins names the pack itself`);
-						}
-						const problem = semverRangeProblem(range);
-						if (problem) errors.push(`plugin "${label}": requires.plugins.${id} ${problem}`);
-					}
-				}
-			}
-		}
-	}
+	errors.push(...requiresProblems(label, plugin.name, plugin.requires));
 	// `channel` restricts a pack to a RELEASE RING (`canary` = work in progress,
 	// testers only). The engine treats any unrecognised value as UNRESTRICTED,
 	// deliberately — a typo must never delete a shipping pack from every stable
 	// install — which means a typo here is SILENT at runtime. This is the one
 	// place it can still be loud, so it fails the shelf.
-	if (plugin.channel !== undefined && !["stable", "canary"].includes(plugin.channel)) {
-		errors.push(
-			`plugin "${label}": channel must be "stable" or "canary" (got ${JSON.stringify(plugin.channel)}); omit it for a pack that ships to everyone`,
-		);
-	}
+	errors.push(...channelProblems(label, plugin.channel));
+	errors.push(...newerProblems(label, plugin));
 	if (plugin.standalone === true && !["component", "components", "layout", "layouts"].includes(String(plugin.category).toLowerCase())) {
 		errors.push(`plugin "${label}": standalone applies to component and layout packs only (category is ${JSON.stringify(plugin.category)})`);
 	}
