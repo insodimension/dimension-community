@@ -38,6 +38,10 @@ export function toViewportPoint(box: Box, clientX: number, clientY: number, view
 	};
 }
 
+export function viewportPixelsPerSeatPixel(box: Box, viewport: Viewport): number {
+	return box.width > 0 ? viewport.width / box.width : 1;
+}
+
 /** A point that must name a rendered pixel — a click, or the keyboard caret.
  *  A `width × height` viewport addresses `0 .. width-1`, so the boundary
  *  coordinate `width` is off-page: clamp it back to the last real pixel rather

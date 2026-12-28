@@ -1,9 +1,10 @@
 import { Icon } from "@fraym/ui/icons";
-import { type KeyboardEvent, useRef, useState, useSyncExternalStore } from "react";
+import { usePointer } from "@fraym/ui/lib/form-factor";
+import { type KeyboardEvent, useRef, useState } from "react";
+import { MAX_INPUT_TEXT } from "../../src/contracts";
 import type { PageInputEvent } from "../../src/input";
 
 const DELETABLE_PADDING = "\u2022".repeat(24);
-const TOUCH_SCREEN = "(pointer: coarse)";
 const PASSED_KEYS: Readonly<Record<string, { readonly keyCode: number; readonly text?: string }>> = {
 	Enter: { keyCode: 13, text: "\r" },
 	Tab: { keyCode: 9 },
@@ -32,23 +33,20 @@ export function keyboardEdits(before: string, after: string): PageInputEvent[] {
 	const next = charactersOf(after);
 	let shared = 0;
 	while (shared < old.length && shared < next.length && old[shared] === next[shared]) shared += 1;
-	const typed = next.slice(shared).join("");
+	const typed = next.slice(shared).join("").slice(0, MAX_INPUT_TEXT);
 	return [
 		...old.slice(shared).flatMap(() => keyStroke("Backspace", 8)),
 		...(typed.length > 0 ? [{ kind: "text", text: typed } as const] : []),
 	];
 }
 
-function subscribeTouchScreen(changed: () => void): () => void {
-	const query = window.matchMedia(TOUCH_SCREEN);
-	query.addEventListener("change", changed);
-	return () => query.removeEventListener("change", changed);
+interface SoftKeyboardProps {
+	readonly confirming: boolean;
+	readonly onInput: (event: PageInputEvent) => void;
 }
 
-const isTouchScreen = () => window.matchMedia(TOUCH_SCREEN).matches;
-
-export function SoftKeyboard({ onInput }: { readonly onInput: (event: PageInputEvent) => void }) {
-	const touchScreen = useSyncExternalStore(subscribeTouchScreen, isTouchScreen, () => false);
+export function SoftKeyboard({ confirming, onInput }: SoftKeyboardProps) {
+	const touchScreen = usePointer() === "coarse";
 	const field = useRef<HTMLInputElement | null>(null);
 	const sent = useRef(DELETABLE_PADDING);
 	const [open, setOpen] = useState(false);
@@ -68,6 +66,7 @@ export function SoftKeyboard({ onInput }: { readonly onInput: (event: PageInputE
 		const passed = PASSED_KEYS[event.key];
 		if (passed === undefined) return;
 		event.preventDefault();
+		if (confirming && (event.key === "Tab" || event.key === "Enter")) return;
 		for (const stroke of keyStroke(event.key, passed.keyCode, passed.text)) onInput(stroke);
 		restorePadding();
 	};

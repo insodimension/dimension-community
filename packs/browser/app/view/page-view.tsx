@@ -19,9 +19,9 @@ import {
 	useRef,
 	useState,
 } from "react";
-import type { NativePicker, Viewport } from "../../src/contracts";
+import { MAX_INPUT_TEXT, type NativePicker, type Viewport } from "../../src/contracts";
 import type { PageInputEvent } from "../../src/input";
-import { type Point, toViewportPoint } from "./geometry";
+import { type Point, toViewportPoint, viewportPixelsPerSeatPixel } from "./geometry";
 import { initialHighlight, NativePickerList, PICKER_STEP_KEYS, steppedHighlight, type Typeahead, typedHighlight } from "./native-picker";
 import { SoftKeyboard } from "./soft-keyboard";
 import type { Picture } from "./use-browser-stream";
@@ -173,7 +173,7 @@ export function PageView({ picture, canvas, viewport, mode, onInput, onResize, l
 		onInput({ kind: "key", type: "up", key: "Escape", code: "Escape", keyCode: 27 });
 		return true;
 	};
-	const touch = useTouchInput({ page: pageRef, live, viewport, onInput, onTap: closeOpenList });
+	const touch = useTouchInput({ page: pageRef, live, viewport, onInput, pointAt, consumeTap: closeOpenList });
 
 	const mouse = (event: ReactMouseEvent, type: "down" | "up") => {
 		const button = BUTTONS[event.button];
@@ -204,7 +204,7 @@ export function PageView({ picture, canvas, viewport, mode, onInput, onResize, l
 			const box = page.getBoundingClientRect();
 			const current = viewportRef.current;
 			// Seat pixels → viewport pixels, so the page moves under the hand 1:1.
-			const scale = box.width > 0 ? current.width / box.width : 1;
+			const scale = viewportPixelsPerSeatPixel(box, current);
 			const unit = event.deltaMode === 1 ? WHEEL_LINE_PX : event.deltaMode === 2 ? current.height : 1;
 			const deltaX = Math.round((event.shiftKey && event.deltaX === 0 ? event.deltaY : event.deltaX) * unit * scale);
 			const deltaY = Math.round((event.shiftKey && event.deltaX === 0 ? 0 : event.deltaY) * unit * scale);
@@ -296,7 +296,7 @@ export function PageView({ picture, canvas, viewport, mode, onInput, onResize, l
 		const text = event.clipboardData.getData("text/plain");
 		if (text.length === 0) return;
 		event.preventDefault();
-		onInput({ kind: "text", text: text.slice(0, 4096) });
+		onInput({ kind: "text", text: text.slice(0, MAX_INPUT_TEXT) });
 	};
 
 	const style = { "--vw": viewport.width, "--vh": viewport.height } as CSSProperties;
@@ -344,7 +344,7 @@ export function PageView({ picture, canvas, viewport, mode, onInput, onResize, l
 				))}
 				{children !== undefined && <Overlays>{children}</Overlays>}
 			</div>
-			{live && <SoftKeyboard onInput={onInput} />}
+			{live && <SoftKeyboard confirming={confirming} onInput={onInput} />}
 		</div>
 	);
 }

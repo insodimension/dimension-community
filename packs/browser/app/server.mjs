@@ -17483,8 +17483,6 @@ var RemoteReader = class {
   constructor(wantsPictures) {
     this.wantsPictures = wantsPictures;
   }
-  wantsPing = false;
-  lastWrite = 0;
   #state;
   #picture;
   #ended = false;
@@ -17497,8 +17495,6 @@ var RemoteReader = class {
   offerPicture(message) {
     this.#picture = message;
     this.#wake?.();
-  }
-  offerPing() {
   }
   end() {
     this.#ended = true;
@@ -17548,8 +17544,8 @@ var Client = class {
     this.#flush();
   }
   /** The heartbeat. A View whose socket is still taking the last write is not idle, so it is not pinged; a ping never waits behind another. */
-  offerPing() {
-    if (this.#busy) return;
+  beat(now) {
+    if (this.#busy || !this.wantsPing || now - this.lastWrite < HEARTBEAT_MS) return;
     this.#ping = true;
     this.#flush();
   }
@@ -17683,7 +17679,7 @@ var Room = class {
   /** A View that asked for pings and has been handed nothing for the heartbeat gets one. Not tied to the state read: that can be stuck on a wedged page while this process is perfectly alive. */
   #beat() {
     const now = performance.now();
-    for (const client of this.clients) if (client.wantsPing && now - client.lastWrite >= HEARTBEAT_MS) client.offerPing();
+    for (const client of this.clients) client.beat?.(now);
   }
 };
 var CardClient = class {
@@ -17981,14 +17977,12 @@ var LiveChannel = class {
         }, { maxWidth: grant.width });
       } catch (error2) {
         release?.();
-        if (isGone(error2)) this.#revokeBrowser(grant.browserId);
-        else if (isSeatGone(error2)) this.revokeSession(grant.browserId, grant.session);
+        this.#revokeIfOver(grant, error2);
         return notFound(response, true);
       }
       const check = setInterval(() => {
         void this.#source.liveState(grant.browserId, grant.session).catch((error2) => {
-          if (isGone(error2)) this.#revokeBrowser(grant.browserId);
-          else if (isSeatGone(error2)) this.revokeSession(grant.browserId, grant.session);
+          this.#revokeIfOver(grant, error2);
         });
       }, this.#stateIntervalMs);
       room = { browserId: grant.browserId, session: grant.session, clients, stop, release, check };

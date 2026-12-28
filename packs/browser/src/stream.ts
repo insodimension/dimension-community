@@ -87,11 +87,9 @@ interface Grant {
 
 interface Viewer {
 	readonly wantsPictures: boolean;
-	readonly wantsPing: boolean;
-	readonly lastWrite: number;
 	offerState(message: Parts): void;
 	offerPicture(message: Parts): void;
-	offerPing(): void;
+	beat?(now: number): void;
 	end(): void;
 }
 
@@ -101,8 +99,6 @@ export interface LiveRead {
 }
 
 class RemoteReader implements Viewer {
-	readonly wantsPing = false;
-	readonly lastWrite = 0;
 	#state: Parts | undefined;
 	#picture: Parts | undefined;
 	#ended = false;
@@ -120,8 +116,6 @@ class RemoteReader implements Viewer {
 		this.#picture = message;
 		this.#wake?.();
 	}
-
-	offerPing(): void {}
 
 	end(): void {
 		this.#ended = true;
@@ -181,8 +175,8 @@ class Client implements Viewer {
 	}
 
 	/** The heartbeat. A View whose socket is still taking the last write is not idle, so it is not pinged; a ping never waits behind another. */
-	offerPing(): void {
-		if (this.#busy) return;
+	beat(now: number): void {
+		if (this.#busy || !this.wantsPing || now - this.lastWrite < HEARTBEAT_MS) return;
 		this.#ping = true;
 		this.#flush();
 	}
@@ -333,7 +327,7 @@ class Room {
 	/** A View that asked for pings and has been handed nothing for the heartbeat gets one. Not tied to the state read: that can be stuck on a wedged page while this process is perfectly alive. */
 	#beat(): void {
 		const now = performance.now();
-		for (const client of this.clients) if (client.wantsPing && now - client.lastWrite >= HEARTBEAT_MS) client.offerPing();
+		for (const client of this.clients) client.beat?.(now);
 	}
 }
 
@@ -652,14 +646,12 @@ export class LiveChannel {
 				}, { maxWidth: grant.width! });
 			} catch (error) {
 				release?.();
-				if (isGone(error)) this.#revokeBrowser(grant.browserId);
-				else if (isSeatGone(error)) this.revokeSession(grant.browserId, grant.session);
+				this.#revokeIfOver(grant, error);
 				return notFound(response, true);
 			}
 			const check = setInterval(() => {
 				void this.#source.liveState(grant.browserId, grant.session).catch(error => {
-					if (isGone(error)) this.#revokeBrowser(grant.browserId);
-					else if (isSeatGone(error)) this.revokeSession(grant.browserId, grant.session);
+					this.#revokeIfOver(grant, error);
 				});
 			}, this.#stateIntervalMs);
 			room = { browserId: grant.browserId, session: grant.session, clients, stop, release, check };

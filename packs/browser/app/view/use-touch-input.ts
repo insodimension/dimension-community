@@ -1,7 +1,7 @@
 import { type PointerEvent, type RefObject, useEffect, useMemo, useRef } from "react";
 import type { Viewport } from "../../src/contracts";
 import type { PageInputEvent } from "../../src/input";
-import { type Point, toViewportPoint } from "./geometry";
+import { type Point, viewportPixelsPerSeatPixel } from "./geometry";
 
 const PAN_SLOP_PX = 8;
 const HOLD_TO_DRAG_MS = 350;
@@ -11,7 +11,8 @@ interface TouchInputOptions {
 	readonly live: boolean;
 	readonly viewport: Viewport;
 	readonly onInput: (event: PageInputEvent) => void;
-	readonly onTap: (clientX: number, clientY: number) => boolean;
+	readonly pointAt: (clientX: number, clientY: number) => Point | null;
+	readonly consumeTap: () => boolean;
 }
 
 interface Gesture {
@@ -24,7 +25,7 @@ interface Gesture {
 	holdTimer: number;
 }
 
-export interface TouchInput {
+interface TouchInput {
 	down(event: PointerEvent<HTMLElement>): void;
 	move(event: PointerEvent<HTMLElement>): void;
 	up(event: PointerEvent<HTMLElement>): void;
@@ -37,22 +38,17 @@ export function useTouchInput(options: TouchInputOptions): TouchInput {
 	const gestureRef = useRef<Gesture | null>(null);
 
 	const touch = useMemo(() => {
-		const pointAt = (clientX: number, clientY: number): Point | null => {
-			const page = latest.current.page.current;
-			return page === null ? null : toViewportPoint(page.getBoundingClientRect(), clientX, clientY, latest.current.viewport);
-		};
 		const press = (type: "move" | "down" | "up", clientX: number, clientY: number, buttons: number) => {
-			const point = pointAt(clientX, clientY);
+			const point = latest.current.pointAt(clientX, clientY);
 			if (point !== null) latest.current.onInput({ kind: "mouse", type, ...point, button: "left", buttons });
 		};
 		const pan = (gesture: Gesture, clientX: number, clientY: number) => {
 			const page = latest.current.page.current;
-			const at = pointAt(gesture.startX, gesture.startY);
+			const at = latest.current.pointAt(gesture.startX, gesture.startY);
 			if (page === null || at === null) return;
-			const width = page.getBoundingClientRect().width;
-			const pagePixelsPerSeatPixel = width > 0 ? latest.current.viewport.width / width : 1;
-			const deltaX = Math.round((gesture.lastX - clientX) * pagePixelsPerSeatPixel);
-			const deltaY = Math.round((gesture.lastY - clientY) * pagePixelsPerSeatPixel);
+			const scale = viewportPixelsPerSeatPixel(page.getBoundingClientRect(), latest.current.viewport);
+			const deltaX = Math.round((gesture.lastX - clientX) * scale);
+			const deltaY = Math.round((gesture.lastY - clientY) * scale);
 			if (deltaX !== 0 || deltaY !== 0) latest.current.onInput({ kind: "wheel", ...at, deltaX, deltaY });
 		};
 		const release = (event: PointerEvent<HTMLElement>): Gesture | null => {
@@ -94,7 +90,7 @@ export function useTouchInput(options: TouchInputOptions): TouchInput {
 				if (gesture === null) return;
 				const { clientX, clientY } = event;
 				if (gesture.phase === "dragging") press("up", clientX, clientY, 0);
-				if (gesture.phase !== "pressed" || latest.current.onTap(clientX, clientY)) return;
+				if (gesture.phase !== "pressed" || latest.current.consumeTap()) return;
 				press("move", clientX, clientY, 0);
 				press("down", clientX, clientY, 1);
 				press("up", clientX, clientY, 0);

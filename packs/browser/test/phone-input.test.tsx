@@ -69,7 +69,7 @@ describe("what a phone keyboard's edit becomes on the page", () => {
 describe("the phone's keyboard", () => {
 	test("is not offered where the pointer is a mouse", async () => {
 		screen(false);
-		const dom = await mount(<SoftKeyboard onInput={() => {}} />);
+		const dom = await mount(<SoftKeyboard confirming={false} onInput={() => {}} />);
 
 		expect(dom.find("input, button")).toHaveLength(0);
 	});
@@ -77,7 +77,7 @@ describe("the phone's keyboard", () => {
 	test("types into the page, and Backspace keeps working when nothing typed here is left to delete", async () => {
 		screen(true);
 		const sent: PageInputEvent[] = [];
-		const dom = await mount(<SoftKeyboard onInput={event => sent.push(event)} />);
+		const dom = await mount(<SoftKeyboard confirming={false} onInput={event => sent.push(event)} />);
 		const field = dom.find("input")[0] as HTMLInputElement;
 		const edit = (change: (value: string) => string) =>
 			dom.act(() => {
@@ -97,10 +97,26 @@ describe("the phone's keyboard", () => {
 		expect(field.value).toBe(padding);
 	});
 
+	test("Enter and Tab stay off the page while a post awaits confirmation; arrows still reach it", async () => {
+		screen(true);
+		const sent: PageInputEvent[] = [];
+		const dom = await mount(<SoftKeyboard confirming onInput={event => sent.push(event)} />);
+		const field = dom.find("input")[0] as Element;
+		Object.assign(field, { attachEvent: () => {}, detachEvent: () => {} });
+		await dom.act(() => void field.dispatchEvent(new window.Event("focusin", { bubbles: true })));
+		await dom.key(field, "Enter");
+		await dom.key(field, "Tab");
+		expect(sent).toEqual([]);
+
+		await dom.key(field, "ArrowLeft");
+		await dom.act(() => void field.dispatchEvent(new window.Event("focusout", { bubbles: true })));
+		expect(sent.map(event => event.kind === "key" && event.key)).toEqual(["ArrowLeft", "ArrowLeft"]);
+	});
+
 	test("Enter reaches the page as a key press that types a line break", async () => {
 		screen(true);
 		const sent: PageInputEvent[] = [];
-		const dom = await mount(<SoftKeyboard onInput={event => sent.push(event)} />);
+		const dom = await mount(<SoftKeyboard confirming={false} onInput={event => sent.push(event)} />);
 
 		const field = dom.find("input")[0] as Element;
 		Object.assign(field, { attachEvent: () => {}, detachEvent: () => {} });

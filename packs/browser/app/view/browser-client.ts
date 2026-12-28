@@ -33,6 +33,7 @@ import type {
 import { isProfileColour, resolveProfileMeta } from "../../src/profile-meta";
 import type { PageInputEvent } from "../../src/input";
 import { PROFILE_NAME } from "../../src/profile-name";
+import { bytesOf } from "./base64";
 import { isRecord, readNumber, readString } from "./json";
 
 /** What `browser_profiles` tells the View: the saved profiles, and the browsers this chat holds that are not profiles (Private ones, the person's Chrome). */
@@ -337,13 +338,9 @@ export type StreamGrant =
 	| { readonly road: "loopback"; readonly origin: string; readonly token: string }
 	| { readonly road: "tools"; readonly token: string };
 
-export interface RemoteChunk {
+interface RemoteChunk {
 	readonly bytes: Uint8Array;
 	readonly ended: boolean;
-}
-
-function bytesFromBase64(data: string): Uint8Array {
-	return Uint8Array.from(atob(data), char => char.charCodeAt(0));
 }
 
 export interface OpenOptions {
@@ -504,7 +501,7 @@ export class BrowserClient {
 	async readRemote(browserId: string, token: string, frames: boolean, signal: AbortSignal): Promise<RemoteChunk> {
 		const tool = "browser_stream_read";
 		const payload = await this.call(tool, { browserId, token, frames }, signal);
-		return { bytes: bytesFromBase64(readString(payload, "data") ?? ""), ended: payload.ended === true };
+		return { bytes: bytesOf(readString(payload, "data") ?? ""), ended: payload.ended === true };
 	}
 
 	async sendRemote(browserId: string, token: string, events: readonly PageInputEvent[], signal: AbortSignal): Promise<void> {

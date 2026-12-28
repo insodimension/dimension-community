@@ -17,6 +17,10 @@ class Source implements LiveSource {
 	readonly inputs: Array<{ browserId: string; session: string | undefined; events: unknown }> = [];
 	stateReads = 0;
 
+	previewHolding(): () => void {
+		return () => {};
+	}
+
 	constructor(...browserIds: string[]) {
 		for (const id of browserIds) {
 			this.titles.set(id, "first");
