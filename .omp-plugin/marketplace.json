@@ -1157,15 +1157,15 @@
 			"source": "./packs/google-drive",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/google-drive-v0.1.7/google-drive-0.1.7.tgz",
-				"sha256": "02c62aeaec90b373c17e9e3c8664a8d51d70fbef4532de0496fef5547b3af7dd",
-				"size": 11330
+				"url": "https://github.com/insodimension/dimension-community/releases/download/google-drive-v0.1.8/google-drive-0.1.8.tgz",
+				"sha256": "60c86d6ab693f140da5cc72a1947bb58da082eeb008a29a67a82ced84a016581",
+				"size": 13593
 			},
 			"pluginId": "google-drive",
 			"title": "Google Drive",
 			"icon": "packs/google-drive/assets/icon.svg",
 			"description": "Let your agent list, search and read the files in your Google Drive.",
-			"version": "0.1.7",
+			"version": "0.1.8",
 			"author": {
 				"name": "Dimension"
 			},

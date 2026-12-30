@@ -10,6 +10,7 @@ import { join } from "node:path";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import type { ToolDefinition } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { type } from "arktype";
+import { describeSavedFile, localFileName, saveToDisk } from "./content";
 
 // MUST match `connect.configTarget` in fraym.plugin.json — the connect flow
 // (packages/engine/src/plugin-oauth.ts) writes the credential there; this is
@@ -21,7 +22,6 @@ const DRIVE_API = "https://www.googleapis.com/drive/v3";
 // Refresh this many ms before actual expiry so a slow request never races a
 // token that goes stale mid-flight.
 const REFRESH_SKEW_MS = 60_000;
-const MAX_FILE_TEXT_BYTES = 200_000;
 
 const storedCredential = type({
 	"provider?": "string",
@@ -127,14 +127,11 @@ interface DriveFile {
 	readonly size?: string;
 }
 
-// Google Workspace's native formats have no raw bytes — `files.get?alt=media`
-// 403s on them. Each must be EXPORTED to a real format instead; this is the
-// export mimeType per source type (text-first, since the agent reads it as text).
 const EXPORT_MIME_TYPE: Readonly<Record<string, string>> = {
 	"application/vnd.google-apps.document": "text/plain",
 	"application/vnd.google-apps.spreadsheet": "text/csv",
 	"application/vnd.google-apps.presentation": "text/plain",
-	"application/vnd.google-apps.drawing": "image/svg+xml",
+	"application/vnd.google-apps.drawing": "image/png",
 };
 
 const listFilesSchema = type({
@@ -190,31 +187,30 @@ function createReadFileTool(): ToolDefinition<typeof readFileSchema> {
 		name: "google_drive_read_file",
 		label: "Google Drive: Read File",
 		description:
-			"Read a Drive file's content as text — plain files download raw; Google Docs/Sheets/Slides export to text/CSV first (no raw bytes for native Workspace formats). Truncated past ~200KB.",
+			"Read a Drive file: text, PDF/Office text or an image, saved locally with its path. Google Docs/Sheets/Slides export to text/CSV first. Long text is cut at 50KB.",
 		parameters: readFileSchema,
 		approval: "read" as const,
-		async execute(_toolCallId: string, params: typeof readFileSchema.infer) {
+		async execute(_toolCallId: string, params: typeof readFileSchema.infer, signal: AbortSignal | undefined) {
 			const accessToken = await freshAccessToken();
 			const meta = await driveJson<DriveFile>(
 				`/files/${encodeURIComponent(params.fileId)}?fields=id,name,mimeType,size`,
 				accessToken,
 				"files.get",
+				{ signal },
 			);
 			const exportMimeType = EXPORT_MIME_TYPE[meta.mimeType];
 			const contentPath = exportMimeType
 				? `/files/${encodeURIComponent(params.fileId)}/export?mimeType=${encodeURIComponent(exportMimeType)}`
 				: `/files/${encodeURIComponent(params.fileId)}?alt=media`;
-			const contentRes = await driveFetch(contentPath, accessToken);
+			const contentRes = await driveFetch(contentPath, accessToken, { signal });
 			if (!contentRes.ok) {
 				const payload = (await contentRes.json().catch(() => null)) as { error?: { message?: string } } | null;
 				throw new Error(`Drive file content fetch failed: ${payload?.error?.message ?? contentRes.statusText}`);
 			}
-			const buffer = await contentRes.arrayBuffer();
-			const truncated = buffer.byteLength > MAX_FILE_TEXT_BYTES;
-			const text = new TextDecoder().decode(buffer.slice(0, MAX_FILE_TEXT_BYTES));
-			const header = `${meta.name} (${meta.mimeType}${exportMimeType ? ` → exported as ${exportMimeType}` : ""})`;
-			const body = truncated ? `${text}\n\n[...truncated at ${MAX_FILE_TEXT_BYTES} bytes]` : text;
-			return { content: [{ type: "text" as const, text: `${header}\n\n${body}` }] };
+			const mimeType = exportMimeType ?? meta.mimeType;
+			const path = await saveToDisk(contentRes, localFileName(meta.name, mimeType), signal);
+			const name = exportMimeType ? `${meta.name} [exported from ${meta.mimeType}]` : meta.name;
+			return { content: await describeSavedFile({ path, name, mimeType }, signal) };
 		},
 	};
 }
