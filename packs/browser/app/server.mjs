@@ -3799,7 +3799,7 @@ async function fetchIcon(url) {
     const response = await fetch(url, { redirect: "follow", credentials: "omit", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
     if (!response.ok || !response.body) return null;
     const mime = (response.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
-    const type = mime.startsWith("image/") ? mime : sniff(url);
+    const type = mime.startsWith("image/") ? mime : mime === "text/html" ? null : sniff(url);
     if (!type) return null;
     const declaredLength = Number(response.headers.get("content-length") ?? "0");
     if (declaredLength > MAX_FAVICON_BYTES) {

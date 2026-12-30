@@ -399,7 +399,7 @@ export function PageView({ picture, canvas, viewport, mode, onInput, onResize, l
 				onPaste={onPaste}
 			>
 				<div ref={sheetRef} className="bx-sheet">
-					<canvas ref={canvas} className="bx-frame" aria-hidden="true" />
+					<canvas ref={canvas} className="bx-frame" aria-hidden="true" onTouchEnd={event => event.preventDefault()} />
 					{picture === null && <div className="bx-page-skeleton" aria-hidden="true" />}
 					{picker !== null && mode !== "frozen" && (
 						<NativePickerList picker={picker} viewport={viewport} highlight={highlight} interactive={live} onHover={setHighlight} onPick={pick} />

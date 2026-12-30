@@ -230,7 +230,7 @@ export const SoftKeyboard = forwardRef<SoftKeyboardHandle, SoftKeyboardProps>(fu
 						<button
 							type="button"
 							className="bx-soft-keyboard-toggle"
-							onPointerDown={event => event.preventDefault()}
+							onMouseDown={event => event.preventDefault()}
 							onClick={() => {
 								spendTap();
 								setPasting(true);
@@ -244,7 +244,7 @@ export const SoftKeyboard = forwardRef<SoftKeyboardHandle, SoftKeyboardProps>(fu
 						type="button"
 						className="bx-soft-keyboard-toggle"
 						aria-pressed={open}
-						onPointerDown={event => event.preventDefault()}
+						onMouseDown={event => event.preventDefault()}
 						onClick={() => {
 							spendTap();
 							if (open) return proxy.current?.blur();

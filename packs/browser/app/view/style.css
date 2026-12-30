@@ -2747,6 +2747,10 @@ kbd {
 	resize: none;
 }
 
+.bx-paste-field::placeholder {
+	color: var(--fr-text-3);
+}
+
 .bx-paste-actions {
 	display: flex;
 	justify-content: flex-end;
