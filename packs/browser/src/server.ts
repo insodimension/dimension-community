@@ -5,7 +5,7 @@ import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from "@model
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { ARTIFACTORY_HOST_CONTEXT_CONTINUED_METHOD, ARTIFACTORY_HOST_CONTEXT_ENDED_METHOD } from "@dimension/sdk/artifactory";
+import { ARTIFACTORY_HOST_CONTEXT_CONTINUED_METHOD, ARTIFACTORY_HOST_CONTEXT_ENDED_METHOD, ARTIFACTORY_HOST_CONTEXT_EXTENSION_ID, ARTIFACTORY_HOST_CONTEXT_READ_METHOD } from "@dimension/sdk/artifactory";
 import type { CodeHostPort } from "./code/contracts.js";
 import { type CodeHost, createRuntimeCodeHost } from "./code/host/code-host.js";
 import { registerCodeTool } from "./code/tool.js";
@@ -13,6 +13,7 @@ import { buildConnectionReport, type ConnectionReportParams, PACK_CONNECTION_REP
 import type { ActionResult, ActManyResult, BrowserEngine, BrowserOpener, BrowserRuntimePort, BrowserState, EffectGuard, OpeningTool, TaskRun, ToolCaller } from "./contracts.js";
 import { BROWSER_ENGINES, CONTROL_MODES, CREDENTIAL_MODES, MAX_ANNOTATION_REGIONS, MAX_BATCH_STEPS, MAX_EVAL_EXPRESSION_CHARS, MAX_INPUT_BATCH, MAX_VIEWPORT, MAX_WAIT_MS, MIN_VIEWPORT, PUBLISH_MODES } from "./contracts.js";
 import { MAX_DETAIL_BYTES } from "./annotation-file.js";
+import { HostSessions, SESSION_META_KEY } from "./host-session.js";
 import { BrowserRuntimeError } from "./store.js";
 import { MAX_FILE_PATH_CHARS, MAX_UPLOAD_PATHS } from "./files.js";
 import { type PublishPreset, loadPresets, resolvePreset, summarizePresets } from "./presets.js";
@@ -105,8 +106,8 @@ function resolveModelTools(raw: string | undefined, hasCodeHost: boolean): Model
 function stepToolMeta(mode: ModelToolsMode): Record<string, unknown> | undefined {
   return mode === "code" ? { [EXCEPT_SPACES_META_KEY]: CODE_TOOL_SPACES } : undefined;
 }
-/** The session a call belongs to, stamped by the host from the lane the call arrived on. */
-const SESSION_META_KEY = "ai.insodimension/session";
+/** Asks the host to add to the model's result whether a person's app opened the View: this server answers before it is mounted. */
+const VIEW_RECEIPT_META_KEY = "ai.insodimension/viewReceipt";
 type CallExtra = { _meta?: Record<string, unknown>; signal?: AbortSignal };
 
 /** Who the host says made this call; no stamp means it did not come through the host. */
@@ -125,6 +126,9 @@ const contextRefSchema = z.object({
   sessionId: z.string().min(1).max(1024),
   token: z.string().regex(/^[a-f0-9]{64}$/),
 }).strict();
+/** The one field of the host's answer about a chat that is read here. */
+const hostContextSchema = z.object({ activity: z.enum(["running", "waiting"]).optional() });
+const HOST_CONTEXT_TIMEOUT_MS = 5_000;
 const PREVIEW_META_KEY = "ai.insodimension/preview";
 
 function failure(error: unknown): CallToolResult {
@@ -283,16 +287,25 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
     ...(process.env.DIMENSION_BROWSER_THROWAWAY_IDLE_MS ? { throwawayIdleMs: Number(process.env.DIMENSION_BROWSER_THROWAWAY_IDLE_MS) } : {}),
     ...(process.env.DIMENSION_BROWSER_PROFILE_IDLE_MS ? { profileIdleMs: Number(process.env.DIMENSION_BROWSER_PROFILE_IDLE_MS) } : {}),
     ...(process.env.DIMENSION_BROWSER_UNHELD_IDLE_MS ? { unheldIdleMs: Number(process.env.DIMENSION_BROWSER_UNHELD_IDLE_MS) } : {}),
+    ...(process.env.DIMENSION_BROWSER_HELD_IDLE_MS ? { heldIdleMs: Number(process.env.DIMENSION_BROWSER_HELD_IDLE_MS) } : {}),
   });
   const server = new McpServer({ name: "dimension-community-browser", version: "0.1.0" });
+  const hostSessions = new HostSessions(async reference => {
+    if (server.server.getClientCapabilities()?.extensions?.[ARTIFACTORY_HOST_CONTEXT_EXTENSION_ID] === undefined) return undefined;
+    const context = await server.server.request({ method: ARTIFACTORY_HOST_CONTEXT_READ_METHOD, params: reference }, hostContextSchema, { timeout: HOST_CONTEXT_TIMEOUT_MS });
+    return context.activity;
+  });
+  if (runtime instanceof BrowserRuntime) runtime.hostSessions = hostSessions;
   server.server.setNotificationHandler(z.object({
     method: z.literal(ARTIFACTORY_HOST_CONTEXT_ENDED_METHOD), params: contextRefSchema,
   }), async notification => {
+    hostSessions.ended(notification.params.sessionId);
     await runtime.endProfileSession(notification.params.sessionId);
   });
   server.server.setNotificationHandler(z.object({
     method: z.literal(ARTIFACTORY_HOST_CONTEXT_CONTINUED_METHOD), params: contextRefSchema.extend({ successor: contextRefSchema }).strict(),
   }), notification => {
+    hostSessions.continued(notification.params.sessionId, notification.params.successor);
     runtime.continueProfileSession(notification.params.sessionId, notification.params.successor.sessionId);
   });
   // jev's key is read once, as the server is created. This value decides which tools exist and what their descriptions say.
@@ -344,10 +357,16 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
   };
   /** The browser the human holds in this call's session: what a model may ask for by leaving browserId out. */
   const held = (extra: CallExtra): string => heldId(extra) ?? fail("no_view", "no browser is open in this session; call browser_view");
+  /** The session of a call that may open a browser: what the host stamped about it is kept for as long as the browser may outlive the call. */
+  const openingSessionOf = (extra: CallExtra): string | undefined => {
+    const session = sessionOf(extra);
+    if (session !== undefined) hostSessions.note(session, extra._meta);
+    return session;
+  };
   /** Who is opening, from the host's stamps alone: the human in the View ("app"), and the chat. */
   const openerOf = (extra: CallExtra, tool?: OpeningTool): BrowserOpener => {
     const caller = callerOf(extra);
-    const session = sessionOf(extra);
+    const session = openingSessionOf(extra);
     return { ...(caller === undefined ? {} : { caller }), ...(session === undefined ? {} : { session }), ...(tool === undefined ? {} : { tool }) };
   };
   const assertAccess = (extra: CallExtra, browserId: string, allowClosed = false): void => {
@@ -406,7 +425,7 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
     title: "Browser",
     description: "Show the human a browser you hold (browserId), or open one (profile, engine, url). With none of browserId, profile or engine it shows the browser already open here, going to url when given. Mounts the Browser View.",
     inputSchema: { browserId: capability.optional(), profile: profile.optional(), create: createProfile, engine: z.enum(BROWSER_ENGINES).optional(), url: z.string().max(2048).optional() },
-    _meta: { ui: { resourceUri: BROWSER_VIEW_URI }, [APPROVAL_SUMMARY_META_KEY]: ["Open the browser with your {profile} profile", "Go to {url}"] },
+    _meta: { ui: { resourceUri: BROWSER_VIEW_URI }, [VIEW_RECEIPT_META_KEY]: true, [APPROVAL_SUMMARY_META_KEY]: ["Open the browser with your {profile} profile", "Go to {url}"] },
   // The result is a BrowserState: the View binds to whichever browser it names (a tool result is its only source of a browserId).
   }, ({ browserId, profile, create, engine, url }, extra) => result(async () => {
     if (browserId !== undefined && (profile !== undefined || create === true || engine !== undefined || url !== undefined)) {
@@ -519,7 +538,7 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
   if (codeHost !== undefined && modelTools !== "steps") {
     registerCodeTool(server, {
       host: codeHost,
-      sessionOf,
+      sessionOf: openingSessionOf,
       artifactsDir: () => options.codeArtifactsDir ?? join(process.env.DIMENSION_BROWSER_ROOT || defaultRootDir(), "artifacts"),
       preview: async (session, browserId, running) =>
         (running ? previewMeta(runtime, browserId, session) : await previewResult(runtime, browserId, session))?.[PREVIEW_META_KEY]

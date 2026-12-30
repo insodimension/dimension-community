@@ -326,7 +326,23 @@ export interface BrowserState {
   notice?: string;
   signInWall?: SignInWallState;
   picker?: NativePicker;
+  /** The View only: the text field the page has focused. */
+  field?: EditableField;
+  /** The View on another device only: the text fields in view. A tap on one raises that device's keyboard inside the tap, which iOS asks for. */
+  fields?: EditableField[];
 }
+/** The most `fields` a state names. */
+export const MAX_EDITABLE_FIELDS = 40;
+/** A field of the page that takes text, as the device's own keyboard needs to know it. What it holds is never read. */
+export interface EditableField {
+  box: BrowserRegion;
+  /** An input's `type`; "text" for a textarea and for editable text. */
+  type: string;
+  /** `inputmode` and `autocomplete` as the page wrote them; empty when it did not. */
+  inputMode: string;
+  autocomplete: string;
+}
+export const MAX_FIELD_HINT_CHARS = 64;
 export const MAX_PICKER_OPTIONS = 1_000;
 export const MAX_PICKER_LABEL_CHARS = 200;
 export interface NativePickerOption {
@@ -465,7 +481,8 @@ export interface BrowserRuntimePort {
   state(browserId: string, guard?: EffectGuard, session?: string): Promise<BrowserState>;
   frame(browserId: string, session?: string): Promise<BrowserFrame>;
   watchFrames(browserId: string, session: string | undefined, onFrame: (frame: LiveFrame) => void, size?: "view" | { maxWidth: 480 | 1280 }): () => void;
-  liveState(browserId: string, session: string | undefined): Promise<BrowserState>;
+  /** `remote`: for a View on another device, whose state also says where the text fields in view are. */
+  liveState(browserId: string, session: string | undefined, remote?: boolean): Promise<BrowserState>;
   /**
    * A View joined this browser's live stream. While any View is joined nobody may give the browser up to make room, and it is never
    * idle. Returns what ends the watching (idempotent). Throws `unknown_browser`. A count, never a clock: a slow page is still watched.

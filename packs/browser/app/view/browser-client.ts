@@ -5,7 +5,7 @@
 import { VIEW_LOOPBACK_REACHABLE_CONTEXT_KEY } from "@dimension/sdk/artifactory";
 import type { App } from "@modelcontextprotocol/ext-apps";
 import type { CallToolResult, ContentBlock } from "@modelcontextprotocol/sdk/types.js";
-import { BROWSER_APPS, BROWSER_ENGINES, DIALOG_TYPES, MAX_ELEMENT_ID_CHARS, MAX_ELEMENT_LABEL_CHARS, MAX_ELEMENT_TAG_CHARS, MAX_ELEMENTS_PER_REGION, MAX_PICKER_LABEL_CHARS, MAX_PICKER_OPTIONS, PUBLISH_STATUSES } from "../../src/contracts";
+import { BROWSER_APPS, BROWSER_ENGINES, DIALOG_TYPES, MAX_EDITABLE_FIELDS, MAX_FIELD_HINT_CHARS, MAX_ELEMENT_ID_CHARS, MAX_ELEMENT_LABEL_CHARS, MAX_ELEMENT_TAG_CHARS, MAX_ELEMENTS_PER_REGION, MAX_PICKER_LABEL_CHARS, MAX_PICKER_OPTIONS, PUBLISH_STATUSES } from "../../src/contracts";
 import type {
 	BrowserAction,
 	BrowserAnnotationContext,
@@ -13,6 +13,7 @@ import type {
 	BrowserFrame,
 	BrowserRegion,
 	BrowserState,
+	EditableField,
 	HandledDialog,
 	PublishField,
 	PublishRecord,
@@ -257,6 +258,15 @@ function readPicker(value: unknown): NativePicker | undefined {
 	return { id, box: { x: box.x, y: box.y, width: box.width, height: box.height }, options, selected, truncated: value.truncated === true || value.options.length > MAX_PICKER_OPTIONS };
 }
 
+/** One text field of the page; anything that is not one is no field, so the keyboard never opens for it. */
+function readField(value: unknown): EditableField[] {
+	if (!isRecord(value) || !isRecord(value.box)) return [];
+	const box = { x: readNumber(value.box, "x"), y: readNumber(value.box, "y"), width: readNumber(value.box, "width"), height: readNumber(value.box, "height") };
+	if (box.x === undefined || box.y === undefined || box.width === undefined || box.height === undefined) return [];
+	const hint = (key: string) => (readString(value, key) ?? "").slice(0, MAX_FIELD_HINT_CHARS);
+	return [{ box: { x: box.x, y: box.y, width: box.width, height: box.height }, type: hint("type"), inputMode: hint("inputMode"), autocomplete: hint("autocomplete") }];
+}
+
 function readState(tool: string, value: unknown): BrowserState {
 	if (!isRecord(value)) throw new BrowserToolError(tool, "no browser state in the result");
 	const browserId = readString(value, "browserId");
@@ -273,6 +283,7 @@ function readState(tool: string, value: unknown): BrowserState {
 	const face = value.look;
 	const drawn = isRecord(face) ? readString(face, "colour") : undefined;
 	const picker = readPicker(value.picker);
+	const [field] = readField(value.field);
 	return {
 		browserId,
 		profile,
@@ -295,6 +306,8 @@ function readState(tool: string, value: unknown): BrowserState {
 		agentActionAt: readNumber(value, "agentActionAt") ?? null,
 		signedInTo: Array.isArray(value.signedInTo) ? value.signedInTo.filter((site): site is string => typeof site === "string") : [],
 		...(picker === undefined ? {} : { picker }),
+		...(field === undefined ? {} : { field }),
+		...(Array.isArray(value.fields) ? { fields: value.fields.slice(0, MAX_EDITABLE_FIELDS).flatMap(readField) } : {}),
 	};
 }
 

@@ -37,7 +37,7 @@ import { promisify } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import puppeteer from "puppeteer-core";
 import type { Browser, BrowserContext, CDPSession, ElementHandle, Frame, HTTPRequest, HTTPResponse, JSHandle, KeyInput, Page, Protocol, Target } from "puppeteer-core";
-import { type BrowserAction, type BrowserApp, type BrowserRegion, type DialogType, type EffectGuard, type ElementInspection, type HandledDialog, type LogEntry, MAX_ELEMENT_ID_CHARS, MAX_ELEMENT_LABEL_CHARS, MAX_ELEMENT_TAG_CHARS, MAX_ELEMENTS_PER_REGION, MAX_LOG_ENTRIES, MAX_PICKER_LABEL_CHARS, MAX_PICKER_OPTIONS, type ModelShot, type NativePicker, type PageElements, type PageScroll, type ShotRequest, type TabInfo, type UploadRequest, type Viewport } from "../contracts.js";
+import { type BrowserAction, type BrowserApp, type BrowserRegion, type DialogType, type EditableField, type EffectGuard, type ElementInspection, type HandledDialog, type LogEntry, MAX_ELEMENT_ID_CHARS, MAX_ELEMENT_LABEL_CHARS, MAX_ELEMENT_TAG_CHARS, MAX_ELEMENTS_PER_REGION, MAX_EDITABLE_FIELDS, MAX_FIELD_HINT_CHARS, MAX_LOG_ENTRIES, MAX_PICKER_LABEL_CHARS, MAX_PICKER_OPTIONS, type ModelShot, type NativePicker, type PageElements, type PageScroll, type ShotRequest, type TabInfo, type UploadRequest, type Viewport } from "../contracts.js";
 import { originOf } from "../address.js";
 import { FaviconCache } from "../favicon.js";
 import { MAX_FRAME_BYTES } from "../image.js";
@@ -53,6 +53,8 @@ import {
 	FOCUSED_LEAF_SCRIPT,
 	FRAME_INSET_SCRIPT,
 	OPEN_PICKER_SCRIPT,
+	EDITABLE_FIELDS_SCRIPT,
+	UNSAVED_INPUT_SCRIPT,
 	GRAPHICS_SCRIPT,
 	INSPECT_SCRIPT,
 	IS_PASSWORD_SCRIPT,
@@ -79,7 +81,8 @@ import { environmentLaunchArgs } from "./launch-env.js";
 import { type HeadfulIdentity, headfulIdentity, identityPerBinary, NAVIGATOR_WEBDRIVER_OFF_SWITCH, type ReportedIdentity, type ResolvedBrowser, resolveBrowser, turnOffPasswordSaving, UA_HINTS, viewLaunchOptions, withTimeout } from "./launch.js";
 import type { TabRef } from "../code/contracts.js";
 import { ownedPids } from "../owned-pids.js";
-import type { DialogPolicy, EngineDriver, EngineOptions, EngineSeat, EngineState, EvalOutcome, FieldRead, LiveFrame, NavigateTabOptions, OpenTabOptions, PageRead, PageReader, PasswordSource, PerformOutcome, ReadOutcome, ReadPolicy, WaitCondition } from "./types.js";
+import type { DialogPolicy, EngineDriver, EngineOptions, EngineSeat, EngineState, EvalOutcome, FieldRead, LiveFrame, NavigateTabOptions, OpenTabOptions, PageRead, PageReader, PasswordSource, PerformOutcome, ReadOutcome, ReadPolicy, UnsavedInput, WaitCondition } from "./types.js";
+import type { ClientRegion } from "../host-session.js";
 
 export const NOT_YOUR_TAB = "not_your_tab: a tab another chat opened is theirs to drive; each chat opens, activates and closes only its own tabs. Open one of yours with tab new ({\"kind\":\"tab\",\"op\":\"new\"}) and work there.";
 export const NO_TAB_OF_YOURS = "no_tab_of_yours: you have no tab of your own in this browser; each chat works on its own tabs. Open one first with tab new ({\"kind\":\"tab\",\"op\":\"new\"}) or browser_open with a url.";
@@ -114,7 +117,13 @@ const SCREENCAST_QUALITY = 70;
 /** A batch of the human's input gets this long: a renderer stuck in a navigation never acknowledges, and the View must hear that. */
 const INPUT_TIMEOUT_MS = 5_000;
 const PICKER_READ_MS = 500;
+const UNSAVED_READ_MS = 2_000;
 const MAX_PICKER_FRAME_DEPTH = 8;
+/** Input types a keyboard types nothing into. */
+const TEXTLESS_INPUTS = ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"];
+/** Fields one page's unsaved input names, and the longest name: it goes into one sentence an agent reads. */
+const MAX_UNSAVED_FIELDS = 5;
+const MAX_UNSAVED_LABEL_CHARS = 40;
 const PICKER_KEYS = { Home: 36, End: 35, ArrowUp: 38, ArrowDown: 40, Enter: 13 } as const;
 type PickerKey = keyof typeof PICKER_KEYS;
 /** A model's picture: the browser's own webp at this quality, its longest edge at most this many CSS px. */
@@ -277,11 +286,17 @@ const binaryIdentities = identityPerBinary({
  * headless browser `fit` gives each new page the screen that fits it before it
  * runs (`fitTargetEarly`).
  */
-async function presentAsHeadful(browser: Browser, identity: HeadfulIdentity, shape?: AgentShape, fit?: ScreenFit): Promise<void> {
+async function presentAsHeadful(browser: Browser, identity: HeadfulIdentity, shape?: AgentShape, fit?: ScreenFit, region: ClientRegion = {}): Promise<void> {
 	const root = await browser.target().createCDPSession();
 	const connection = root.connection();
 	if (!connection) fail("launch_failed", "the browser's DevTools connection is gone");
-	const override = { userAgent: identity.userAgent, userAgentMetadata: identity.metadata };
+	const { timeZone, locale } = region;
+	const override = {
+		userAgent: identity.userAgent,
+		userAgentMetadata: identity.metadata,
+		// `navigator.languages` and the Accept-Language header, as a Chrome set to that language sends them.
+		...(locale === undefined ? {} : { acceptLanguage: [...new Set([locale, locale.split("-")[0]])].join(",") }),
+	};
 	const autoAttach = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true };
 	const adopting = new Set<Promise<unknown>>();
 	const watch = (session: CDPSession): void => {
@@ -295,6 +310,9 @@ async function presentAsHeadful(browser: Browser, identity: HeadfulIdentity, sha
 			if (!serviceWorker) watch(child);
 			const sent: Promise<unknown>[] = [child.send("Emulation.setUserAgentOverride", override)];
 			if (!serviceWorker) sent.push(child.send("Target.setAutoAttach", autoAttach));
+			// One process answers these once: a second target in it is refused and already has them.
+			if (timeZone !== undefined) sent.push(child.send("Emulation.setTimezoneOverride", { timezoneId: timeZone }));
+			if (locale !== undefined) sent.push(child.send("Emulation.setLocaleOverride", { locale }));
 			sent.push(...(shape ? shapeTargetEarly(child, targetInfo.type, shape, fit) : fitTargetEarly(child, targetInfo.type, fit)));
 			if (waitingForDebugger) sent.push(child.send("Runtime.runIfWaitingForDebugger"));
 			const adopted = Promise.allSettled(sent).then(async () => {
@@ -366,7 +384,7 @@ async function launchChromium(options: EngineOptions, release: () => void): Prom
 			identity = await binaryIdentities.confirm(resolved.executablePath, identity, running, launchArgs);
 		}
 		shape = agent ? agentShape(identity) : undefined;
-		if (identity) await presentAsHeadful(browser, identity, shape, screen);
+		if (identity) await presentAsHeadful(browser, identity, shape, screen, options.region);
 		const pages = await browser.pages();
 		if (pages.length === 0) pages.push(await browser.newPage());
 		const tabs: Tab[] = [];
@@ -617,6 +635,8 @@ interface Tab {
 	measured?: Geometry;
 	/** The one renderer measurement in flight, shared by every reader that asks while it runs. */
 	measuring?: Promise<Geometry | undefined>;
+	/** The capture or resize now under way: they take turns (`#inTurn`). */
+	turn?: Promise<unknown>;
 	seat: Seat | undefined;
 }
 
@@ -721,6 +741,8 @@ interface Screencast {
 	bounds?: { readonly width: number; readonly height: number };
 	/** The cast began on a size measured for it, not on one cached across a load: its first picture needs no measurement. */
 	fresh?: boolean;
+	/** A still is being taken for it (`#still`). */
+	stilling?: boolean;
 }
 /** Private, picture-only cast on its own CDP session; never changes the page or the View cast. */
 interface CardCast extends Screencast {
@@ -729,6 +751,9 @@ interface CardCast extends Screencast {
 }
 
 type FrameListener = (frame: LiveFrame) => void;
+
+/** What a page has focused that the View answers with a control of its own. */
+type PageFocus = { picker: NativePicker } | { field: EditableField };
 
 interface Seat {
 	key: string;
@@ -743,7 +768,8 @@ interface Seat {
 	readonly cardCasts: Map<480 | 1280, CardCast>;
 	readonly cardChains: Map<480 | 1280, Promise<void>>;
 	readonly cardRestartDirty: Set<480 | 1280>;
-	shownPicker: { tab: Tab; picker: NativePicker } | null;
+	/** What the active page had focused when it was last read. */
+	shown: { tab: Tab; focus: PageFocus } | null;
 	pickerRead: Promise<void> | undefined;
 	pickerStale: boolean;
 	readonly page: EngineSeat;
@@ -814,7 +840,8 @@ class PuppeteerDriver implements EngineDriver {
 	/** Retained tabs whose initial viewport/focus setup was interrupted. */
 	readonly #pendingNativeTabSetup = new Set<Tab>();
 	/** One read in flight per tab: a renderer that cannot answer keeps its own, and is not asked again until it does. */
-	readonly #pickerProbes = new WeakMap<Tab, Promise<NativePicker | null>>();
+	readonly #focusProbes = new WeakMap<Tab, Promise<PageFocus | null>>();
+	readonly #fieldReads = new WeakMap<Tab, Promise<EditableField[]>>();
 
 	constructor(parts: DriverParts) {
 		this.#browser = parts.browser;
@@ -927,7 +954,7 @@ class PuppeteerDriver implements EngineDriver {
 			cardCasts: new Map(),
 			cardChains: new Map(),
 			cardRestartDirty: new Set(),
-			shownPicker: null,
+			shown: null,
 			pickerRead: undefined,
 			pickerStale: false,
 			page: {
@@ -943,7 +970,10 @@ class PuppeteerDriver implements EngineDriver {
 				watchFrames: (listener, size) => this.#watchFrames(seat, listener, size),
 				previewStill: () => this.#previewStill(seat),
 				input: (events) => this.#input(seat, events),
+				unsaved: () => this.#unsaved(seat),
 				picker: () => this.#picker(seat),
+				field: () => this.#field(seat),
+				fields: () => this.#fields(seat),
 				snapshot: (limit) => this.#snapshot(seat, limit),
 				elements: (regions, limit) => this.#elements(seat, regions, limit),
 				scroll: () => this.#scroll(seat),
@@ -1104,7 +1134,8 @@ class PuppeteerDriver implements EngineDriver {
 	}
 
 	async #screenshot(seat: Seat): Promise<Uint8Array> {
-		const shot = await this.#activeTab(seat).page.screenshot({ type: "png", captureBeyondViewport: false });
+		const tab = this.#activeTab(seat);
+		const shot = await this.#inTurn(tab, () => tab.page.screenshot({ type: "png", captureBeyondViewport: false }));
 		if (shot.length > MAX_FRAME_BYTES) {
 			fail("frame_too_large", `screenshot is ${shot.length} bytes, above the ${MAX_FRAME_BYTES} byte limit`);
 		}
@@ -1124,14 +1155,16 @@ class PuppeteerDriver implements EngineDriver {
 		const scale = Math.min(1, MODEL_SHOT_EDGE / Math.max(width, height)) * (request.scale ?? 1);
 		// Only a region past the viewport needs the page laid out beyond it (which can move viewport-relative CSS).
 		const inView = region.x >= view.pageX && region.y >= view.pageY && region.x + width <= view.pageX + view.clientWidth && region.y + height <= view.pageY + view.clientHeight;
-		const shot = await this.#read(() =>
-			tab.cdp.send("Page.captureScreenshot", {
-				format: "webp",
-				quality: MODEL_SHOT_QUALITY,
-				captureBeyondViewport: !inView,
-				// The output is the clip's size times its scale times the page's pixel ratio.
-				clip: { x: region.x, y: region.y, width, height, scale: scale / pixelRatio },
-			}),
+		const shot = await this.#inTurn(tab, () =>
+			this.#read(() =>
+				tab.cdp.send("Page.captureScreenshot", {
+					format: "webp",
+					quality: MODEL_SHOT_QUALITY,
+					captureBeyondViewport: !inView,
+					// The output is the clip's size times its scale times the page's pixel ratio.
+					clip: { x: region.x, y: region.y, width, height, scale: scale / pixelRatio },
+				}),
+			),
 		);
 		return { mimeType: "image/webp", data: shot.data, width, height, scale: Math.round(scale * 1_000) / 1_000 };
 	}
@@ -1258,8 +1291,44 @@ class PuppeteerDriver implements EngineDriver {
 	#picker(seat: Seat): NativePicker | null {
 		if (seat.watchers.size === 0 || seat.active === undefined) return null;
 		void this.#readPicker(seat, false);
-		const shown = seat.shownPicker;
-		return shown !== null && shown.tab === seat.active ? shown.picker : null;
+		const focus = this.#focusOf(seat);
+		return focus !== null && "picker" in focus ? focus.picker : null;
+	}
+
+	/** Read by the look `#picker` starts: a state asks for both. */
+	#field(seat: Seat): EditableField | null {
+		const focus = this.#focusOf(seat);
+		return focus !== null && "field" in focus ? focus.field : null;
+	}
+
+	#focusOf(seat: Seat): PageFocus | null {
+		return seat.watchers.size > 0 && seat.shown !== null && seat.shown.tab === seat.active ? seat.shown.focus : null;
+	}
+
+	/** One read in flight per tab: a renderer that cannot answer is not asked again until it does. */
+	#fields(seat: Seat): Promise<EditableField[]> {
+		const tab = seat.active;
+		if (tab === undefined) return Promise.resolve([]);
+		let read = this.#fieldReads.get(tab);
+		if (read === undefined) {
+			read = utilityWorld(tab.page.mainFrame())
+				.evaluate(EDITABLE_FIELDS_SCRIPT, MAX_EDITABLE_FIELDS, TEXTLESS_INPUTS, MAX_FIELD_HINT_CHARS)
+				.catch(() => [])
+				.finally(() => this.#fieldReads.delete(tab));
+			this.#fieldReads.set(tab, read);
+		}
+		return withTimeout(read, PICKER_READ_MS, "fields").catch(() => []);
+	}
+
+	/** Every page of the seat and every frame of each. A frame that cannot answer in time has nothing a person could still use. */
+	async #unsaved(seat: Seat): Promise<UnsavedInput[]> {
+		const pages = this.#tabsOf(seat).filter((tab) => !tab.foreign).map(async (tab): Promise<UnsavedInput> => {
+			const reads = await Promise.all(tab.page.frames().map((frame) =>
+				withTimeout(utilityWorld(frame).evaluate(UNSAVED_INPUT_SCRIPT, MAX_UNSAVED_FIELDS, MAX_UNSAVED_LABEL_CHARS), UNSAVED_READ_MS, "unsaved input").catch(() => ({ fields: [], more: 0 }))));
+			const fields = reads.flatMap((read) => read.fields);
+			return { url: tab.page.url(), fields: fields.slice(0, MAX_UNSAVED_FIELDS), more: reads.reduce((sum, read) => sum + read.more, Math.max(0, fields.length - MAX_UNSAVED_FIELDS)) };
+		});
+		return (await Promise.all(pages)).filter((page) => page.fields.length > 0);
 	}
 
 	#readPicker(seat: Seat, fresh: boolean): Promise<void> {
@@ -1272,11 +1341,16 @@ class PuppeteerDriver implements EngineDriver {
 				seat.pickerStale = false;
 				const tab = seat.active;
 				if (tab === undefined) {
-					seat.shownPicker = null;
+					seat.shown = null;
 					return;
 				}
-				const picker = await this.#probePicker(tab);
-				seat.shownPicker = picker === null ? null : { tab, picker };
+				const focus = await this.#probeFocus(tab);
+				if (focus === "busy") {
+					// A list that cannot be read cannot be picked from; the field being typed into is still the one in use.
+					if (seat.shown?.tab !== tab || "picker" in seat.shown.focus) seat.shown = null;
+				} else {
+					seat.shown = focus === null ? null : { tab, focus };
+				}
 			} while (seat.pickerStale && !this.#closed);
 		};
 		const pending = read().finally(() => {
@@ -1286,35 +1360,31 @@ class PuppeteerDriver implements EngineDriver {
 		return pending;
 	}
 
-	/** A busy tab answers "no list" after PICKER_READ_MS, so it never holds up the read of the tab the person switched to, nor their input. */
-	#probePicker(tab: Tab): Promise<NativePicker | null> {
-		let probe = this.#pickerProbes.get(tab);
+	/** A busy tab answers "busy" after PICKER_READ_MS, so it never holds up the read of the tab the person switched to, nor their input. */
+	#probeFocus(tab: Tab): Promise<PageFocus | null | "busy"> {
+		let probe = this.#focusProbes.get(tab);
 		if (probe === undefined) {
-			probe = this.#openPicker(tab)
+			probe = this.#pageFocus(tab)
 				.catch(() => null)
-				.finally(() => this.#pickerProbes.delete(tab));
-			this.#pickerProbes.set(tab, probe);
+				.finally(() => this.#focusProbes.delete(tab));
+			this.#focusProbes.set(tab, probe);
 		}
-		return withTimeout(probe, PICKER_READ_MS, "picker").catch(() => null);
+		return withTimeout(probe, PICKER_READ_MS, "picker").catch(() => "busy" as const);
 	}
 
-	async #openPicker(tab: Tab): Promise<NativePicker | null> {
+	async #pageFocus(tab: Tab): Promise<PageFocus | null> {
 		let frame = tab.page.mainFrame();
 		let x = 0;
 		let y = 0;
 		for (let depth = 0; depth <= MAX_PICKER_FRAME_DEPTH; depth += 1) {
 			const world = utilityWorld(frame);
-			const read = await world.evaluate(OPEN_PICKER_SCRIPT, MAX_PICKER_OPTIONS, MAX_PICKER_LABEL_CHARS);
+			const read = await world.evaluate(OPEN_PICKER_SCRIPT, MAX_PICKER_OPTIONS, MAX_PICKER_LABEL_CHARS, TEXTLESS_INPUTS, MAX_FIELD_HINT_CHARS);
 			if (read === null) return null;
-			if (read.kind === "select") {
-				const { box } = read;
-				return {
-					id: `${frameTag(frame)}.${read.id}`,
-					box: { x: Math.round(box.x + x), y: Math.round(box.y + y), width: Math.round(box.width), height: Math.round(box.height) },
-					options: read.options,
-					selected: read.selected,
-					truncated: read.truncated,
-				};
+			if (read.kind !== "frame") {
+				const box = { x: Math.round(read.box.x + x), y: Math.round(read.box.y + y), width: Math.round(read.box.width), height: Math.round(read.box.height) };
+				return read.kind === "field"
+					? { field: { box, type: read.type, inputMode: read.inputMode, autocomplete: read.autocomplete } }
+					: { picker: { id: `${frameTag(frame)}.${read.id}`, box, options: read.options, selected: read.selected, truncated: read.truncated } };
 			}
 			const handle = await world.evaluateHandle(FOCUSED_FRAME_SCRIPT);
 			try {
@@ -1331,7 +1401,8 @@ class PuppeteerDriver implements EngineDriver {
 	}
 
 	async #pick(tab: Tab, event: PickInput): Promise<void> {
-		const picker = await this.#openPicker(tab);
+		const focus = await this.#pageFocus(tab);
+		const picker = focus !== null && "picker" in focus ? focus.picker : null;
 		if (picker === null || picker.id !== event.picker) throw new ActionNotDispatched("picker_closed", "The list closed before the choice reached it: open it again.");
 		const choosable = picker.options.filter((option) => !option.disabled);
 		const rank = choosable.findIndex((option) => option.index === event.index);
@@ -1852,7 +1923,7 @@ class PuppeteerDriver implements EngineDriver {
 			});
 			return Buffer.from(shot.data, "base64");
 		};
-		return await withTimeout(capture(), STILL_CAPTURE_TIMEOUT_MS, "page still").catch(() => undefined);
+		return await withTimeout(this.#inTurn(tab, capture), STILL_CAPTURE_TIMEOUT_MS, "page still").catch(() => undefined);
 	}
 
 	/**
@@ -2546,9 +2617,21 @@ class PuppeteerDriver implements EngineDriver {
 	}
 
 	/** One tab's viewport, and for a headless browser the screen and window around it (agent-browser.ts `fitScreen`). */
-	async #fit(tab: Tab, viewport: Viewport, scale: number): Promise<void> {
-		await tab.page.setViewport({ ...viewport, deviceScaleFactor: scale });
-		if (this.#screen) await fitScreen(tab.cdp, viewport, scale);
+	#fit(tab: Tab, viewport: Viewport, scale: number): Promise<void> {
+		return this.#inTurn(tab, async () => {
+			await tab.page.setViewport({ ...viewport, deviceScaleFactor: scale });
+			if (this.#screen) await fitScreen(tab.cdp, viewport, scale);
+		});
+	}
+
+	/**
+	 * One capture or resize of a tab at a time. When a capture ends Chrome puts back the page size it had when the capture began, so a
+	 * resize in between was undone: the View then drew a desktop page squeezed into a phone. A capture that hangs is waited for this long.
+	 */
+	#inTurn<T>(tab: Tab, work: () => Promise<T>): Promise<T> {
+		const turn = (tab.turn ?? Promise.resolve()).then(work);
+		tab.turn = withTimeout(turn, STILL_CAPTURE_TIMEOUT_MS, "page capture").catch(() => undefined);
+		return turn;
 	}
 
 	#restartCard(seat: Seat, width: 480 | 1280): Promise<void> {
@@ -2632,6 +2715,9 @@ class PuppeteerDriver implements EngineDriver {
 				onFrame: (event) => {
 					void tab.cdp.send("Page.screencastFrameAck", { sessionId: event.sessionId }).catch(() => undefined);
 					if (seat.cast !== cast) return;
+					// A picture from the middle of a resize is not the page's size, and a page at rest sends no other: one is taken instead.
+					const { deviceWidth, deviceHeight } = event.metadata;
+					if (this.#screen !== undefined && (deviceWidth !== cast.viewport.width || deviceHeight !== cast.viewport.height)) return void this.#still(seat, cast);
 					const jpeg = Buffer.from(event.data, "base64");
 					if (tab.foreign) this.#emitFollowingWindow(seat, cast, event.metadata, jpeg);
 					else this.#emit(seat, cast, jpeg);
@@ -2697,9 +2783,20 @@ class PuppeteerDriver implements EngineDriver {
 
 	async #stillIfNone(seat: Seat, cast: Screencast): Promise<void> {
 		await sleep(FIRST_FRAME_WAIT_MS);
-		if (cast.frame !== null || seat.cast !== cast) return;
-		const shot = await this.#read(() => cast.tab.cdp.send("Page.captureScreenshot", { format: "jpeg", quality: SCREENCAST_QUALITY })).catch(() => null);
-		if (shot !== null && cast.frame === null && seat.cast === cast) this.#emit(seat, cast, Buffer.from(shot.data, "base64"));
+		if (cast.frame === null) await this.#still(seat, cast);
+	}
+
+	/** The page as it is now, unless the stream brings a picture first. */
+	async #still(seat: Seat, cast: Screencast): Promise<void> {
+		if (cast.stilling || seat.cast !== cast) return;
+		cast.stilling = true;
+		const drawn = cast.frame;
+		const wanted = () => seat.cast === cast && cast.frame === drawn;
+		const shot = await this.#inTurn(cast.tab, async () =>
+			wanted() ? await this.#read(() => cast.tab.cdp.send("Page.captureScreenshot", { format: "jpeg", quality: SCREENCAST_QUALITY })) : null,
+		).catch(() => null);
+		cast.stilling = false;
+		if (shot !== null && wanted()) this.#emit(seat, cast, Buffer.from(shot.data, "base64"));
 	}
 
 	#stopScreencast(seat: Seat): Promise<void> {

@@ -16,15 +16,17 @@ import {
 	type PointerEvent as ReactPointerEvent,
 	type ReactNode,
 	useEffect,
+	useLayoutEffect,
 	useRef,
 	useState,
 } from "react";
-import { MAX_INPUT_TEXT, type NativePicker, type Viewport } from "../../src/contracts";
+import { type EditableField, MAX_INPUT_TEXT, type NativePicker, type Viewport } from "../../src/contracts";
 import type { PageInputEvent } from "../../src/input";
 import { type Point, toViewportPoint, viewportPixelsPerSeatPixel } from "./geometry";
 import { initialHighlight, NativePickerList, PICKER_STEP_KEYS, steppedHighlight, type Typeahead, typedHighlight } from "./native-picker";
-import { SoftKeyboard } from "./soft-keyboard";
+import { SoftKeyboard, type SoftKeyboardHandle } from "./soft-keyboard";
 import type { Picture } from "./use-browser-stream";
+import { usePictureZoom } from "./use-picture-zoom";
 import { useTouchInput } from "./use-touch-input";
 
 /** Keys the runtime presses by name; everything printable is inserted. */
@@ -40,6 +42,10 @@ const SHIFT = 8;
 const modifiersOf = (event: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) =>
 	(event.altKey ? ALT : 0) | (event.ctrlKey ? CTRL : 0) | (event.metaKey ? META : 0) | (event.shiftKey ? SHIFT : 0);
 const BUTTONS = ["left", "middle", "right"] as const;
+/** The keyboard buttons' room at the foot of the page, which a field brought into view keeps clear of. */
+const KEYBOARD_BAR_PX = 64;
+/** After the keyboard is put away, how long the seat has to get its height back before its size counts as a change. */
+const KEYBOARD_AWAY_MS = 600;
 /** A wheel line / page in pixels, for devices that report in those units. */
 const WHEEL_LINE_PX = 40;
 
@@ -91,29 +97,78 @@ export interface PageViewProps {
 	 */
 	readonly confirming?: boolean;
 	readonly picker?: NativePicker | null;
-	/** The page area's size in CSS px, whenever it changes (and once on mount). */
+	/** The text field the page has focused, and the text fields in view: what a touch screen's keyboard follows. */
+	readonly field?: EditableField;
+	readonly fields?: readonly EditableField[];
+	/** The page area's size in CSS px, whenever it changes (and once on mount). A keyboard that takes some of its height is not a change. */
 	readonly onResize: (width: number, height: number) => void;
 	/** Floating layers over the page (annotation strip, agent pill, toasts).
 	 *  Their input stays theirs: nothing they receive is forwarded to the page. */
 	readonly children?: ReactNode;
 }
 
-export function PageView({ picture, canvas, viewport, mode, onInput, onResize, label, confirming = false, picker = null, children }: PageViewProps) {
+export function PageView({ picture, canvas, viewport, mode, onInput, onResize, label, confirming = false, picker = null, field, fields, children }: PageViewProps) {
+	/** The window the picture shows in: it takes the input. */
 	const pageRef = useRef<HTMLDivElement | null>(null);
+	/** The picture itself, which a touch screen can zoom and move under that window: every point is measured on it. */
+	const sheetRef = useRef<HTMLDivElement | null>(null);
 	const stageRef = useRef<HTMLDivElement | null>(null);
+	const zoom = usePictureZoom(pageRef, sheetRef);
+	const keyboardRef = useRef<SoftKeyboardHandle | null>(null);
+	/** The device's keyboard is up: the page keeps the size it had, and the window shows the part of it above the keyboard. */
+	const [typing, setTyping] = useState(false);
+	const typingRef = useRef(false);
+	const [stageSize, setStageSize] = useState<Viewport | null>(null);
+	const sizeRef = useRef<Viewport | null>(null);
+	const reportedRef = useRef<Viewport | null>(null);
+	const onTyping = (open: boolean) => {
+		typingRef.current = open;
+		setTyping(open);
+	};
 	const onResizeRef = useRef(onResize);
 	onResizeRef.current = onResize;
+	const reportSize = () => {
+		const size = sizeRef.current;
+		const reported = reportedRef.current;
+		if (size === null || (size.width === reported?.width && size.height === reported.height)) return;
+		reportedRef.current = size;
+		onResizeRef.current(size.width, size.height);
+	};
 	// The seat's page area, in CSS px: the runtime sizes the viewport to it.
 	useEffect(() => {
 		const stage = stageRef.current;
 		if (!stage) return;
 		const observer = new ResizeObserver(entries => {
 			const box = entries[0]?.contentRect;
-			if (box) onResizeRef.current(Math.round(box.width), Math.round(box.height));
+			if (!box) return;
+			const size = { width: Math.round(box.width), height: Math.round(box.height) };
+			zoom.settle();
+			sizeRef.current = size;
+			if (typingRef.current) {
+				setStageSize(size);
+				if (size.width === reportedRef.current?.width) return;
+			}
+			reportSize();
 		});
 		observer.observe(stage);
 		return () => observer.disconnect();
-	}, []);
+	}, [zoom]);
+	// Another change of height while typing (a banner, a split) is told once the keyboard is away.
+	useEffect(() => {
+		if (typing) return;
+		const timer = window.setTimeout(reportSize, KEYBOARD_AWAY_MS);
+		return () => window.clearTimeout(timer);
+	}, [typing]);
+	useLayoutEffect(() => zoom.settle(), [zoom, typing, viewport.width, viewport.height]);
+	// The field being typed in is brought above the keyboard, once per field and per size of the window: from there the person moves the picture.
+	// Its place down the page is left out: that changes as the page scrolls.
+	const fieldAt = field === undefined ? "" : `${field.type} ${field.autocomplete} ${field.box.x} ${field.box.width} ${field.box.height}`;
+	const fieldRef = useRef(field);
+	fieldRef.current = field;
+	const revealField = ({ box }: EditableField) => zoom.reveal(box, viewportRef.current.width, KEYBOARD_BAR_PX);
+	useEffect(() => {
+		if (typing && fieldRef.current !== undefined) revealField(fieldRef.current);
+	}, [zoom, typing, fieldAt, stageSize]);
 	const [ripples, setRipples] = useState<readonly Ripple[]>([]);
 	const rippleIdRef = useRef(0);
 	const live = mode === "live" && picture !== null;
@@ -153,9 +208,9 @@ export function PageView({ picture, canvas, viewport, mode, onInput, onResize, l
 	};
 
 	const pointAt = (clientX: number, clientY: number): Point | null => {
-		const page = pageRef.current;
-		if (!page) return null;
-		return toViewportPoint(page.getBoundingClientRect(), clientX, clientY, viewport);
+		const sheet = sheetRef.current;
+		if (!sheet) return null;
+		return toViewportPoint(sheet.getBoundingClientRect(), clientX, clientY, viewport);
 	};
 
 	const ripple = (event: ReactMouseEvent, kind: Ripple["kind"]) => {
@@ -173,7 +228,16 @@ export function PageView({ picture, canvas, viewport, mode, onInput, onResize, l
 		onInput({ kind: "key", type: "up", key: "Escape", code: "Escape", keyCode: 27 });
 		return true;
 	};
-	const touch = useTouchInput({ page: pageRef, live, viewport, onInput, pointAt, consumeTap: closeOpenList });
+	const touch = useTouchInput({
+		page: sheetRef,
+		live,
+		viewport,
+		onInput,
+		pointAt,
+		consumeTap: closeOpenList,
+		onTap: point => keyboardRef.current?.tap(point),
+		zoom,
+	});
 
 	const mouse = (event: ReactMouseEvent, type: "down" | "up") => {
 		const button = BUTTONS[event.button];
@@ -201,7 +265,7 @@ export function PageView({ picture, canvas, viewport, mode, onInput, onResize, l
 			// Wheel over a floating layer (agent steps, a toast) scrolls that layer.
 			if (!liveRef.current || (event.target instanceof Element && event.target.closest(".bx-floats, .bx-picker") !== null)) return;
 			event.preventDefault();
-			const box = page.getBoundingClientRect();
+			const box = (sheetRef.current ?? page).getBoundingClientRect();
 			const current = viewportRef.current;
 			// Seat pixels → viewport pixels, so the page moves under the hand 1:1.
 			const scale = viewportPixelsPerSeatPixel(box, current);
@@ -302,7 +366,7 @@ export function PageView({ picture, canvas, viewport, mode, onInput, onResize, l
 	const style = { "--vw": viewport.width, "--vh": viewport.height } as CSSProperties;
 
 	return (
-		<div className="bx-stage" data-mode={mode} ref={stageRef}>
+		<div className="bx-stage" data-mode={mode} data-typing={typing || undefined} ref={stageRef}>
 			<div
 				ref={pageRef}
 				className="bx-page"
@@ -334,17 +398,19 @@ export function PageView({ picture, canvas, viewport, mode, onInput, onResize, l
 				onKeyUp={onKeyUp}
 				onPaste={onPaste}
 			>
-				<canvas ref={canvas} className="bx-frame" aria-hidden="true" />
-				{picture === null && <div className="bx-page-skeleton" aria-hidden="true" />}
-				{picker !== null && mode !== "frozen" && (
-					<NativePickerList picker={picker} viewport={viewport} highlight={highlight} interactive={live} onHover={setHighlight} onPick={pick} />
-				)}
+				<div ref={sheetRef} className="bx-sheet">
+					<canvas ref={canvas} className="bx-frame" aria-hidden="true" />
+					{picture === null && <div className="bx-page-skeleton" aria-hidden="true" />}
+					{picker !== null && mode !== "frozen" && (
+						<NativePickerList picker={picker} viewport={viewport} highlight={highlight} interactive={live} onHover={setHighlight} onPick={pick} />
+					)}
+				</div>
 				{ripples.map(entry => (
 					<span key={entry.id} className="bx-ripple" data-kind={entry.kind} style={{ left: entry.x, top: entry.y }} aria-hidden="true" />
 				))}
 				{children !== undefined && <Overlays>{children}</Overlays>}
 			</div>
-			{live && <SoftKeyboard confirming={confirming} onInput={onInput} />}
+			{live && <SoftKeyboard ref={keyboardRef} confirming={confirming} onInput={onInput} field={field} fields={fields} onField={revealField} onOpen={onTyping} />}
 		</div>
 	);
 }

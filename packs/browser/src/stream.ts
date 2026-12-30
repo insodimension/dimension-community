@@ -20,7 +20,7 @@ import { encode, KIND_PICTURE, KIND_STATE, PING, PING_QUERY } from "./wire.js";
 /** What the channel needs of the runtime. The runtime's own `watchFrames`, `liveState` and `input` are exactly these; `session` names whose tabs a View shows and drives. */
 export interface LiveSource {
 	watchFrames(browserId: string, session: string | undefined, onFrame: (frame: LiveFrame) => void, size?: "view" | { maxWidth: 480 | 1280 }): () => void;
-	liveState(browserId: string, session: string | undefined): Promise<BrowserState>;
+	liveState(browserId: string, session: string | undefined, remote?: boolean): Promise<BrowserState>;
 	/** A View is joined to this browser's stream until the returned function is called: the runtime does not give a watched browser up. Throws `unknown_browser`. */
 	viewing(browserId: string, session: string | undefined): () => void;
 	/** Card reader hold: does not enter the human's View or touch wheel ownership. */
@@ -87,6 +87,8 @@ interface Grant {
 
 interface Viewer {
 	readonly wantsPictures: boolean;
+	/** On another device: its state also says where the page's text fields are. */
+	readonly remote: boolean;
 	offerState(message: Parts): void;
 	offerPicture(message: Parts): void;
 	beat?(now: number): void;
@@ -99,6 +101,7 @@ export interface LiveRead {
 }
 
 class RemoteReader implements Viewer {
+	readonly remote = true;
 	#state: Parts | undefined;
 	#picture: Parts | undefined;
 	#ended = false;
@@ -147,6 +150,7 @@ class RemoteReader implements Viewer {
 
 /** One connected View: it is given the newest of each kind, never a backlog. */
 class Client implements Viewer {
+	readonly remote = false;
 	#busy = false;
 	#state: Parts | undefined;
 	#picture: Parts | undefined;
@@ -311,7 +315,7 @@ class Room {
 		if (this.#sampling) return;
 		this.#sampling = true;
 		try {
-			const state = await this.source.liveState(this.browserId, this.session);
+			const state = await this.source.liveState(this.browserId, this.session, this.clients.values().some((client) => client.remote));
 			const json = JSON.stringify(state);
 			if (this.#last !== undefined && json === this.#last.json) return;
 			const message = encode(KIND_STATE, state);

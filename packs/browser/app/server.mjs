@@ -3513,9 +3513,9 @@ var ProfileStore = class {
   }
   recordGatedPath(site, path6) {
     const walls = this.storedSiteWalls();
-    const known = walls[site] ?? [];
-    if (known.includes(path6)) return;
-    const kept = Object.entries({ ...walls, [site]: [path6, ...known].slice(0, MAX_GATED_PATHS_PER_SITE) }).slice(-MAX_WALLED_SITES);
+    const known2 = walls[site] ?? [];
+    if (known2.includes(path6)) return;
+    const kept = Object.entries({ ...walls, [site]: [path6, ...known2].slice(0, MAX_GATED_PATHS_PER_SITE) }).slice(-MAX_WALLED_SITES);
     writeJsonAtomic(this.rootDir, SITE_WALLS_FILE, { sites: Object.fromEntries(kept) });
   }
   storedSiteWalls() {
@@ -3723,6 +3723,8 @@ var MAX_LOG_TEXT_CHARS = 300;
 var MAX_WAIT_MS = 15e3;
 var CONTROL_MODES = ["take", "return"];
 var PUBLISH_MODES = ["check", "post"];
+var MAX_EDITABLE_FIELDS = 40;
+var MAX_FIELD_HINT_CHARS = 64;
 var MAX_PICKER_OPTIONS = 1e3;
 var MAX_PICKER_LABEL_CHARS = 200;
 var MAX_ELEMENT_TAG_CHARS = 40;
@@ -4049,7 +4051,7 @@ var FRAME_INSET_SCRIPT = (el) => {
   const style = getComputedStyle(el);
   return { x: el.clientLeft + (parseFloat(style.paddingLeft) || 0), y: el.clientTop + (parseFloat(style.paddingTop) || 0) };
 };
-var OPEN_PICKER_SCRIPT = (maxOptions, maxLabel) => {
+var OPEN_PICKER_SCRIPT = (maxOptions, maxLabel, textless, maxHint) => {
   let focused = document.activeElement;
   while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
   if (focused === null) return null;
@@ -4057,6 +4059,19 @@ var OPEN_PICKER_SCRIPT = (maxOptions, maxLabel) => {
     const rect2 = focused.getBoundingClientRect();
     const style = getComputedStyle(focused);
     return { kind: "frame", x: rect2.left + focused.clientLeft + (parseFloat(style.paddingLeft) || 0), y: rect2.top + focused.clientTop + (parseFloat(style.paddingTop) || 0) };
+  }
+  const input = focused.localName === "input" ? focused : null;
+  if (input !== null || focused.localName === "textarea" || focused.isContentEditable) {
+    if (input !== null && textless.includes(input.type)) return null;
+    if (focused.matches(":disabled, :read-only")) return null;
+    const rect2 = focused.getBoundingClientRect();
+    return {
+      kind: "field",
+      box: { x: rect2.left, y: rect2.top, width: rect2.width, height: rect2.height },
+      type: input?.type ?? "text",
+      inputMode: focused.inputMode.slice(0, maxHint),
+      autocomplete: (focused.getAttribute("autocomplete") ?? "").slice(0, maxHint)
+    };
   }
   if (focused.localName !== "select") return null;
   const select = focused;
@@ -4087,6 +4102,71 @@ var OPEN_PICKER_SCRIPT = (maxOptions, maxLabel) => {
   }
   const rect = select.getBoundingClientRect();
   return { kind: "select", id, box: { x: rect.left, y: rect.top, width: rect.width, height: rect.height }, options, selected: select.selectedIndex, truncated };
+};
+var EDITABLE_FIELDS_SCRIPT = (limit, textless, maxHint) => {
+  const fields = [];
+  for (const element of document.querySelectorAll("input, textarea, [contenteditable]")) {
+    if (fields.length >= limit) break;
+    const type = element.localName === "input" ? element.type : "text";
+    if (textless.includes(type) || element.matches(":disabled, :read-only")) continue;
+    const rect = element.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0 || rect.bottom <= 0 || rect.right <= 0 || rect.top >= innerHeight || rect.left >= innerWidth) continue;
+    if (!element.checkVisibility({ visibilityProperty: true })) continue;
+    fields.push({
+      box: { x: Math.round(rect.left), y: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height) },
+      type,
+      inputMode: element.inputMode.slice(0, maxHint),
+      autocomplete: (element.getAttribute("autocomplete") ?? "").slice(0, maxHint)
+    });
+  }
+  return fields;
+};
+var UNSAVED_INPUT_SCRIPT = (limit, maxLabel) => {
+  const fields = [];
+  let more = 0;
+  const nameOf = (element) => {
+    const labels = "labels" in element ? element.labels : null;
+    const words = [element.getAttribute("aria-label"), labels?.[0]?.textContent, element.getAttribute("placeholder"), element.getAttribute("name"), element.id, element.localName];
+    for (const candidate of words) {
+      const label = candidate?.replace(/\s+/g, " ").trim();
+      if (label) return label.slice(0, maxLabel);
+    }
+    return element.localName;
+  };
+  const unsent = (element, active) => {
+    const edited = element === active || element.matches(":user-valid, :user-invalid");
+    if (element.localName === "select") {
+      const options = Array.from(element.options);
+      if (options.some((option) => option.defaultSelected)) return options.some((option) => option.selected !== option.defaultSelected);
+      return element.selectedIndex > 0;
+    }
+    if (element.localName === "input") {
+      const input = element;
+      if (["hidden", "submit", "button", "reset", "image"].includes(input.type)) return false;
+      if (input.type === "file") return (input.files?.length ?? 0) > 0;
+      if (input.type === "checkbox" || input.type === "radio") return input.checked !== input.defaultChecked;
+      return input.value !== "" && (edited || input.value !== input.defaultValue);
+    }
+    if (element.localName === "textarea") {
+      const area = element;
+      return area.value !== "" && (edited || area.value !== area.defaultValue);
+    }
+    return element.isContentEditable && element.parentElement?.isContentEditable !== true && element.innerText.trim() !== "";
+  };
+  const roots = [document];
+  for (const root of roots) {
+    for (const element of root.querySelectorAll("input, textarea, select, [contenteditable]")) {
+      if (element.matches(":disabled") || !element.checkVisibility({ visibilityProperty: true }) || !unsent(element, root.activeElement)) continue;
+      if (fields.length < limit) fields.push(nameOf(element));
+      else more += 1;
+    }
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      const shadow = node.shadowRoot;
+      if (shadow) roots.push(shadow);
+    }
+  }
+  return { fields, more };
 };
 var FOCUSED_FRAME_SCRIPT = () => {
   let focused = document.activeElement;
@@ -4349,20 +4429,20 @@ var FIND_OPTION_SCRIPT = (combobox, wanted, maxOffered, before) => {
   if (lists.length === 0 && (expanded || before !== null)) lists = [...doc.querySelectorAll('[role="listbox"]')].filter((list) => shown2(list) && !(before ?? []).includes(list));
   const options = lists.flatMap((list) => list.getAttribute("role") === "option" ? [list] : [...list.querySelectorAll('[role="option"]')]).filter(shown2);
   if (options.length === 0) return { state: "waiting", expanded, offered: [], label: "", disabled: false, option: null };
-  const textOf2 = (node) => {
+  const textOf3 = (node) => {
     if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
     if (!(node instanceof Element) || node.getAttribute("aria-hidden") === "true") return "";
     const style = getComputedStyle(node);
     if (style.display === "none" || style.visibility === "hidden") return "";
-    const inner = [...node.childNodes].map(textOf2).join("");
+    const inner = [...node.childNodes].map(textOf3).join("");
     return style.display.startsWith("inline") ? inner : ` ${inner} `;
   };
   const nameOf = (option) => {
     const labelledBy = (option.getAttribute("aria-labelledby") ?? "").split(/\s+/).flatMap((id) => {
       const label = id === "" ? null : doc.getElementById(id);
-      return label === null ? [] : [textOf2(label)];
+      return label === null ? [] : [textOf3(label)];
     });
-    const name = labelledBy.length > 0 ? labelledBy.join(" ") : option.getAttribute("aria-label") ?? textOf2(option);
+    const name = labelledBy.length > 0 ? labelledBy.join(" ") : option.getAttribute("aria-label") ?? textOf3(option);
     return name.replace(/\s+/g, " ").trim();
   };
   const valueOf = (option) => option.getAttribute("data-value") ?? option.getAttribute("value");
@@ -4557,9 +4637,9 @@ function deviceMetrics(viewport, scale) {
   };
 }
 async function fitScreen(cdp, viewport, scale) {
-  await cdp.send("Emulation.setDeviceMetricsOverride", deviceMetrics(viewport, scale));
   const { windowId } = await cdp.send("Browser.getWindowForTarget");
   await cdp.send("Browser.setWindowBounds", { windowId, bounds: { left: 0, top: 0, width: viewport.width, height: viewport.height + WINDOW_CHROME_HEIGHT } });
+  await cdp.send("Emulation.setDeviceMetricsOverride", deviceMetrics(viewport, scale));
 }
 function fitTargetEarly(session, targetType, fit) {
   if (fit === void 0 || targetType !== "page") return [];
@@ -4589,11 +4669,11 @@ var SOFTWARE_GRAPHICS_MASK = (vendor, renderer, software) => {
       return name === void 0 ? Reflect.apply(target, self, args) : `function ${name}() { [native code] }`;
     }
   });
-  const known = (fn, name) => {
+  const known2 = (fn, name) => {
     names.set(fn, name);
     return fn;
   };
-  known(toString, "toString");
+  known2(toString, "toString");
   Object.defineProperty(Function.prototype, "toString", { value: toString, writable: true, configurable: true, enumerable: false });
   const UNMASKED_VENDOR_WEBGL = 37445;
   const UNMASKED_RENDERER_WEBGL = 37446;
@@ -4609,7 +4689,7 @@ var SOFTWARE_GRAPHICS_MASK = (vendor, renderer, software) => {
         return value;
       }
     });
-    known(getParameter, "getParameter");
+    known2(getParameter, "getParameter");
     Object.defineProperty(Context.prototype, "getParameter", { value: getParameter, writable: true, configurable: true, enumerable: true });
     const LOW_FLOAT = 36336;
     const MEDIUM_FLOAT = 36337;
@@ -4620,7 +4700,7 @@ var SOFTWARE_GRAPHICS_MASK = (vendor, renderer, software) => {
         return Reflect.apply(target, self, type === LOW_FLOAT || type === MEDIUM_FLOAT ? [args[0], HIGH_FLOAT] : args);
       }
     });
-    known(precision, "getShaderPrecisionFormat");
+    known2(precision, "getShaderPrecisionFormat");
     Object.defineProperty(Context.prototype, "getShaderPrecisionFormat", { value: precision, writable: true, configurable: true, enumerable: true });
   }
 };
@@ -4792,7 +4872,7 @@ function headfulIdentity(reported) {
   };
 }
 function identityPerBinary(options) {
-  const known = /* @__PURE__ */ new Map();
+  const known2 = /* @__PURE__ */ new Map();
   const buildOf = (executablePath, launchArgs) => `${executablePath}\0${options.stamp(executablePath)}\0${launchArgs.join("\0")}`;
   const probe = async (executablePath, launchArgs) => {
     const launched = await options.launch(executablePath, launchArgs);
@@ -4804,24 +4884,24 @@ function identityPerBinary(options) {
   };
   const of = (executablePath, launchArgs = []) => {
     const key = buildOf(executablePath, launchArgs);
-    let identity = known.get(key);
+    let identity = known2.get(key);
     if (!identity) {
       identity = probe(executablePath, launchArgs);
-      identity.catch(() => known.delete(key));
-      known.set(key, identity);
+      identity.catch(() => known2.delete(key));
+      known2.set(key, identity);
     }
     return identity;
   };
   return {
     of,
-    known: (executablePath, launchArgs = []) => known.get(buildOf(executablePath, launchArgs)),
+    known: (executablePath, launchArgs = []) => known2.get(buildOf(executablePath, launchArgs)),
     learn(executablePath, identity, launchArgs = []) {
-      known.set(buildOf(executablePath, launchArgs), Promise.resolve(identity));
+      known2.set(buildOf(executablePath, launchArgs), Promise.resolve(identity));
     },
     async confirm(executablePath, identity, runningVersion, launchArgs = []) {
       if (identity.metadata.fullVersion === void 0 || identity.metadata.fullVersion === runningVersion) return identity;
       const key = buildOf(executablePath, launchArgs);
-      if (await known.get(key)?.catch(() => void 0) === identity) known.delete(key);
+      if (await known2.get(key)?.catch(() => void 0) === identity) known2.delete(key);
       return await of(executablePath, launchArgs);
     }
   };
@@ -4900,7 +4980,11 @@ var FIRST_FRAME_WAIT_MS = 150;
 var SCREENCAST_QUALITY = 70;
 var INPUT_TIMEOUT_MS = 5e3;
 var PICKER_READ_MS = 500;
+var UNSAVED_READ_MS = 2e3;
 var MAX_PICKER_FRAME_DEPTH = 8;
+var TEXTLESS_INPUTS = ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"];
+var MAX_UNSAVED_FIELDS = 5;
+var MAX_UNSAVED_LABEL_CHARS = 40;
 var PICKER_KEYS = { Home: 36, End: 35, ArrowUp: 38, ArrowDown: 40, Enter: 13 };
 var MODEL_SHOT_QUALITY = 70;
 var MODEL_SHOT_EDGE = 1024;
@@ -4987,11 +5071,17 @@ var binaryIdentities = identityPerBinary({
     };
   }
 });
-async function presentAsHeadful(browser, identity, shape, fit) {
+async function presentAsHeadful(browser, identity, shape, fit, region = {}) {
   const root = await browser.target().createCDPSession();
   const connection = root.connection();
   if (!connection) fail("launch_failed", "the browser's DevTools connection is gone");
-  const override = { userAgent: identity.userAgent, userAgentMetadata: identity.metadata };
+  const { timeZone, locale } = region;
+  const override = {
+    userAgent: identity.userAgent,
+    userAgentMetadata: identity.metadata,
+    // `navigator.languages` and the Accept-Language header, as a Chrome set to that language sends them.
+    ...locale === void 0 ? {} : { acceptLanguage: [.../* @__PURE__ */ new Set([locale, locale.split("-")[0]])].join(",") }
+  };
   const autoAttach = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true };
   const adopting = /* @__PURE__ */ new Set();
   const watch3 = (session) => {
@@ -5002,6 +5092,8 @@ async function presentAsHeadful(browser, identity, shape, fit) {
       if (!serviceWorker) watch3(child);
       const sent = [child.send("Emulation.setUserAgentOverride", override)];
       if (!serviceWorker) sent.push(child.send("Target.setAutoAttach", autoAttach));
+      if (timeZone !== void 0) sent.push(child.send("Emulation.setTimezoneOverride", { timezoneId: timeZone }));
+      if (locale !== void 0) sent.push(child.send("Emulation.setLocaleOverride", { locale }));
       sent.push(...shape ? shapeTargetEarly(child, targetInfo.type, shape, fit) : fitTargetEarly(child, targetInfo.type, fit));
       if (waitingForDebugger) sent.push(child.send("Runtime.runIfWaitingForDebugger"));
       const adopted = Promise.allSettled(sent).then(async () => {
@@ -5056,7 +5148,7 @@ async function launchChromium(options, release) {
       identity = await binaryIdentities.confirm(resolved.executablePath, identity, running, launchArgs);
     }
     shape = agent ? agentShape(identity) : void 0;
-    if (identity) await presentAsHeadful(browser, identity, shape, screen);
+    if (identity) await presentAsHeadful(browser, identity, shape, screen, options.region);
     const pages = await browser.pages();
     if (pages.length === 0) pages.push(await browser.newPage());
     const tabs = [];
@@ -5110,8 +5202,8 @@ async function launchShapedReader(executablePath, launchArgs) {
   own(browser);
   try {
     const running = (await browser.version()).split("/").pop() ?? "";
-    const known = binaryIdentities.known(executablePath, launchArgs);
-    let identity = known ? await known.catch(() => void 0) : void 0;
+    const known2 = binaryIdentities.known(executablePath, launchArgs);
+    let identity = known2 ? await known2.catch(() => void 0) : void 0;
     if (!identity) identity = headfulIdentity(await readIdentity(browser));
     identity = await binaryIdentities.confirm(executablePath, identity, running, launchArgs);
     binaryIdentities.learn(executablePath, identity, launchArgs);
@@ -5299,7 +5391,8 @@ var PuppeteerDriver = class {
   /** Retained tabs whose initial viewport/focus setup was interrupted. */
   #pendingNativeTabSetup = /* @__PURE__ */ new Set();
   /** One read in flight per tab: a renderer that cannot answer keeps its own, and is not asked again until it does. */
-  #pickerProbes = /* @__PURE__ */ new WeakMap();
+  #focusProbes = /* @__PURE__ */ new WeakMap();
+  #fieldReads = /* @__PURE__ */ new WeakMap();
   constructor(parts) {
     this.#browser = parts.browser;
     this.app = parts.app;
@@ -5401,7 +5494,7 @@ var PuppeteerDriver = class {
       cardCasts: /* @__PURE__ */ new Map(),
       cardChains: /* @__PURE__ */ new Map(),
       cardRestartDirty: /* @__PURE__ */ new Set(),
-      shownPicker: null,
+      shown: null,
       pickerRead: void 0,
       pickerStale: false,
       page: {
@@ -5417,7 +5510,10 @@ var PuppeteerDriver = class {
         watchFrames: (listener, size) => this.#watchFrames(seat, listener, size),
         previewStill: () => this.#previewStill(seat),
         input: (events) => this.#input(seat, events),
+        unsaved: () => this.#unsaved(seat),
         picker: () => this.#picker(seat),
+        field: () => this.#field(seat),
+        fields: () => this.#fields(seat),
         snapshot: (limit) => this.#snapshot(seat, limit),
         elements: (regions, limit) => this.#elements(seat, regions, limit),
         scroll: () => this.#scroll(seat),
@@ -5565,7 +5661,8 @@ var PuppeteerDriver = class {
     };
   }
   async #screenshot(seat) {
-    const shot = await this.#activeTab(seat).page.screenshot({ type: "png", captureBeyondViewport: false });
+    const tab = this.#activeTab(seat);
+    const shot = await this.#inTurn(tab, () => tab.page.screenshot({ type: "png", captureBeyondViewport: false }));
     if (shot.length > MAX_FRAME_BYTES) {
       fail("frame_too_large", `screenshot is ${shot.length} bytes, above the ${MAX_FRAME_BYTES} byte limit`);
     }
@@ -5582,14 +5679,17 @@ var PuppeteerDriver = class {
     const height = Math.max(1, Math.ceil(region.height));
     const scale = Math.min(1, MODEL_SHOT_EDGE / Math.max(width, height)) * (request.scale ?? 1);
     const inView = region.x >= view.pageX && region.y >= view.pageY && region.x + width <= view.pageX + view.clientWidth && region.y + height <= view.pageY + view.clientHeight;
-    const shot = await this.#read(
-      () => tab.cdp.send("Page.captureScreenshot", {
-        format: "webp",
-        quality: MODEL_SHOT_QUALITY,
-        captureBeyondViewport: !inView,
-        // The output is the clip's size times its scale times the page's pixel ratio.
-        clip: { x: region.x, y: region.y, width, height, scale: scale / pixelRatio }
-      })
+    const shot = await this.#inTurn(
+      tab,
+      () => this.#read(
+        () => tab.cdp.send("Page.captureScreenshot", {
+          format: "webp",
+          quality: MODEL_SHOT_QUALITY,
+          captureBeyondViewport: !inView,
+          // The output is the clip's size times its scale times the page's pixel ratio.
+          clip: { x: region.x, y: region.y, width, height, scale: scale / pixelRatio }
+        })
+      )
     );
     return { mimeType: "image/webp", data: shot.data, width, height, scale: Math.round(scale * 1e3) / 1e3 };
   }
@@ -5709,8 +5809,36 @@ var PuppeteerDriver = class {
   #picker(seat) {
     if (seat.watchers.size === 0 || seat.active === void 0) return null;
     void this.#readPicker(seat, false);
-    const shown2 = seat.shownPicker;
-    return shown2 !== null && shown2.tab === seat.active ? shown2.picker : null;
+    const focus = this.#focusOf(seat);
+    return focus !== null && "picker" in focus ? focus.picker : null;
+  }
+  /** Read by the look `#picker` starts: a state asks for both. */
+  #field(seat) {
+    const focus = this.#focusOf(seat);
+    return focus !== null && "field" in focus ? focus.field : null;
+  }
+  #focusOf(seat) {
+    return seat.watchers.size > 0 && seat.shown !== null && seat.shown.tab === seat.active ? seat.shown.focus : null;
+  }
+  /** One read in flight per tab: a renderer that cannot answer is not asked again until it does. */
+  #fields(seat) {
+    const tab = seat.active;
+    if (tab === void 0) return Promise.resolve([]);
+    let read2 = this.#fieldReads.get(tab);
+    if (read2 === void 0) {
+      read2 = utilityWorld(tab.page.mainFrame()).evaluate(EDITABLE_FIELDS_SCRIPT, MAX_EDITABLE_FIELDS, TEXTLESS_INPUTS, MAX_FIELD_HINT_CHARS).catch(() => []).finally(() => this.#fieldReads.delete(tab));
+      this.#fieldReads.set(tab, read2);
+    }
+    return withTimeout(read2, PICKER_READ_MS, "fields").catch(() => []);
+  }
+  /** Every page of the seat and every frame of each. A frame that cannot answer in time has nothing a person could still use. */
+  async #unsaved(seat) {
+    const pages = this.#tabsOf(seat).filter((tab) => !tab.foreign).map(async (tab) => {
+      const reads = await Promise.all(tab.page.frames().map((frame) => withTimeout(utilityWorld(frame).evaluate(UNSAVED_INPUT_SCRIPT, MAX_UNSAVED_FIELDS, MAX_UNSAVED_LABEL_CHARS), UNSAVED_READ_MS, "unsaved input").catch(() => ({ fields: [], more: 0 }))));
+      const fields = reads.flatMap((read2) => read2.fields);
+      return { url: tab.page.url(), fields: fields.slice(0, MAX_UNSAVED_FIELDS), more: reads.reduce((sum, read2) => sum + read2.more, Math.max(0, fields.length - MAX_UNSAVED_FIELDS)) };
+    });
+    return (await Promise.all(pages)).filter((page) => page.fields.length > 0);
   }
   #readPicker(seat, fresh) {
     if (seat.pickerRead !== void 0) {
@@ -5722,11 +5850,15 @@ var PuppeteerDriver = class {
         seat.pickerStale = false;
         const tab = seat.active;
         if (tab === void 0) {
-          seat.shownPicker = null;
+          seat.shown = null;
           return;
         }
-        const picker = await this.#probePicker(tab);
-        seat.shownPicker = picker === null ? null : { tab, picker };
+        const focus = await this.#probeFocus(tab);
+        if (focus === "busy") {
+          if (seat.shown?.tab !== tab || "picker" in seat.shown.focus) seat.shown = null;
+        } else {
+          seat.shown = focus === null ? null : { tab, focus };
+        }
       } while (seat.pickerStale && !this.#closed);
     };
     const pending = read2().finally(() => {
@@ -5735,32 +5867,26 @@ var PuppeteerDriver = class {
     seat.pickerRead = pending;
     return pending;
   }
-  /** A busy tab answers "no list" after PICKER_READ_MS, so it never holds up the read of the tab the person switched to, nor their input. */
-  #probePicker(tab) {
-    let probe = this.#pickerProbes.get(tab);
+  /** A busy tab answers "busy" after PICKER_READ_MS, so it never holds up the read of the tab the person switched to, nor their input. */
+  #probeFocus(tab) {
+    let probe = this.#focusProbes.get(tab);
     if (probe === void 0) {
-      probe = this.#openPicker(tab).catch(() => null).finally(() => this.#pickerProbes.delete(tab));
-      this.#pickerProbes.set(tab, probe);
+      probe = this.#pageFocus(tab).catch(() => null).finally(() => this.#focusProbes.delete(tab));
+      this.#focusProbes.set(tab, probe);
     }
-    return withTimeout(probe, PICKER_READ_MS, "picker").catch(() => null);
+    return withTimeout(probe, PICKER_READ_MS, "picker").catch(() => "busy");
   }
-  async #openPicker(tab) {
+  async #pageFocus(tab) {
     let frame = tab.page.mainFrame();
     let x = 0;
     let y = 0;
     for (let depth = 0; depth <= MAX_PICKER_FRAME_DEPTH; depth += 1) {
       const world = utilityWorld(frame);
-      const read2 = await world.evaluate(OPEN_PICKER_SCRIPT, MAX_PICKER_OPTIONS, MAX_PICKER_LABEL_CHARS);
+      const read2 = await world.evaluate(OPEN_PICKER_SCRIPT, MAX_PICKER_OPTIONS, MAX_PICKER_LABEL_CHARS, TEXTLESS_INPUTS, MAX_FIELD_HINT_CHARS);
       if (read2 === null) return null;
-      if (read2.kind === "select") {
-        const { box } = read2;
-        return {
-          id: `${frameTag(frame)}.${read2.id}`,
-          box: { x: Math.round(box.x + x), y: Math.round(box.y + y), width: Math.round(box.width), height: Math.round(box.height) },
-          options: read2.options,
-          selected: read2.selected,
-          truncated: read2.truncated
-        };
+      if (read2.kind !== "frame") {
+        const box = { x: Math.round(read2.box.x + x), y: Math.round(read2.box.y + y), width: Math.round(read2.box.width), height: Math.round(read2.box.height) };
+        return read2.kind === "field" ? { field: { box, type: read2.type, inputMode: read2.inputMode, autocomplete: read2.autocomplete } } : { picker: { id: `${frameTag(frame)}.${read2.id}`, box, options: read2.options, selected: read2.selected, truncated: read2.truncated } };
       }
       const handle = await world.evaluateHandle(FOCUSED_FRAME_SCRIPT);
       try {
@@ -5776,7 +5902,8 @@ var PuppeteerDriver = class {
     return null;
   }
   async #pick(tab, event) {
-    const picker = await this.#openPicker(tab);
+    const focus = await this.#pageFocus(tab);
+    const picker = focus !== null && "picker" in focus ? focus.picker : null;
     if (picker === null || picker.id !== event.picker) throw new ActionNotDispatched("picker_closed", "The list closed before the choice reached it: open it again.");
     const choosable = picker.options.filter((option) => !option.disabled);
     const rank = choosable.findIndex((option) => option.index === event.index);
@@ -6265,7 +6392,7 @@ var PuppeteerDriver = class {
       });
       return Buffer.from(shot.data, "base64");
     };
-    return await withTimeout(capture(), STILL_CAPTURE_TIMEOUT_MS, "page still").catch(() => void 0);
+    return await withTimeout(this.#inTurn(tab, capture), STILL_CAPTURE_TIMEOUT_MS, "page still").catch(() => void 0);
   }
   /**
    * After input that can start a navigation: give one a moment to start (only
@@ -6551,12 +6678,12 @@ var PuppeteerDriver = class {
     this.#assertOpen();
     if (this.#ownsBrowser) throw new ToolError("adoptTab is for a browser this driver attached to; a browser it launched has no page it did not open");
     const page = await pickAttachedPage(this.#browser, { ...options.match === void 0 ? {} : { matcher: options.match }, preferVisible: options.preferVisible ?? options.match === void 0 });
-    const known = this.#tabs.find((candidate) => candidate.page === page);
-    if (known !== void 0 && known.seat !== void 0 && known.seat !== seat) fail("not_your_tab", NOT_YOUR_TAB);
-    if (known !== void 0) known.seat = seat;
-    const tab = known ?? await this.#adopt(page.target(), seat, true, true);
+    const known2 = this.#tabs.find((candidate) => candidate.page === page);
+    if (known2 !== void 0 && known2.seat !== void 0 && known2.seat !== seat) fail("not_your_tab", NOT_YOUR_TAB);
+    if (known2 !== void 0) known2.seat = seat;
+    const tab = known2 ?? await this.#adopt(page.target(), seat, true, true);
     if (!tab) fail("tab_closed", "the page closed before it could be adopted");
-    if (known) await this.#activate(seat, known);
+    if (known2) await this.#activate(seat, known2);
     const raw = tab.target;
     return { tabId: tab.id, targetId: raw._targetId ?? tab.id, url: tab.page.url(), title: await tab.page.title().catch(() => ""), active: tab === seat.active };
   }
@@ -6672,8 +6799,8 @@ var PuppeteerDriver = class {
     return opener !== void 0 && this.#tabs.some((tab) => tab.target === opener);
   }
   #adopt(target, seat, activate, foreign = false, readOnlySetup = false) {
-    const known = this.#adopting.get(target);
-    if (known) return known;
+    const known2 = this.#adopting.get(target);
+    if (known2) return known2;
     const work = (async () => {
       const early = await guardPage(await target.createCDPSession(), foreign);
       const page = readOnlySetup ? await target.asPage() : await target.page();
@@ -6902,9 +7029,20 @@ var PuppeteerDriver = class {
     }
   }
   /** One tab's viewport, and for a headless browser the screen and window around it (agent-browser.ts `fitScreen`). */
-  async #fit(tab, viewport, scale) {
-    await tab.page.setViewport({ ...viewport, deviceScaleFactor: scale });
-    if (this.#screen) await fitScreen(tab.cdp, viewport, scale);
+  #fit(tab, viewport, scale) {
+    return this.#inTurn(tab, async () => {
+      await tab.page.setViewport({ ...viewport, deviceScaleFactor: scale });
+      if (this.#screen) await fitScreen(tab.cdp, viewport, scale);
+    });
+  }
+  /**
+   * One capture or resize of a tab at a time. When a capture ends Chrome puts back the page size it had when the capture began, so a
+   * resize in between was undone: the View then drew a desktop page squeezed into a phone. A capture that hangs is waited for this long.
+   */
+  #inTurn(tab, work) {
+    const turn = (tab.turn ?? Promise.resolve()).then(work);
+    tab.turn = withTimeout(turn, STILL_CAPTURE_TIMEOUT_MS, "page capture").catch(() => void 0);
+    return turn;
   }
   #restartCard(seat, width) {
     seat.cardRestartDirty.add(width);
@@ -6990,6 +7128,8 @@ var PuppeteerDriver = class {
         onFrame: (event) => {
           void tab.cdp.send("Page.screencastFrameAck", { sessionId: event.sessionId }).catch(() => void 0);
           if (seat.cast !== cast) return;
+          const { deviceWidth, deviceHeight } = event.metadata;
+          if (this.#screen !== void 0 && (deviceWidth !== cast.viewport.width || deviceHeight !== cast.viewport.height)) return void this.#still(seat, cast);
           const jpeg = Buffer.from(event.data, "base64");
           if (tab.foreign) this.#emitFollowingWindow(seat, cast, event.metadata, jpeg);
           else this.#emit(seat, cast, jpeg);
@@ -7047,9 +7187,20 @@ var PuppeteerDriver = class {
   }
   async #stillIfNone(seat, cast) {
     await sleep2(FIRST_FRAME_WAIT_MS);
-    if (cast.frame !== null || seat.cast !== cast) return;
-    const shot = await this.#read(() => cast.tab.cdp.send("Page.captureScreenshot", { format: "jpeg", quality: SCREENCAST_QUALITY })).catch(() => null);
-    if (shot !== null && cast.frame === null && seat.cast === cast) this.#emit(seat, cast, Buffer.from(shot.data, "base64"));
+    if (cast.frame === null) await this.#still(seat, cast);
+  }
+  /** The page as it is now, unless the stream brings a picture first. */
+  async #still(seat, cast) {
+    if (cast.stilling || seat.cast !== cast) return;
+    cast.stilling = true;
+    const drawn = cast.frame;
+    const wanted = () => seat.cast === cast && cast.frame === drawn;
+    const shot = await this.#inTurn(
+      cast.tab,
+      async () => wanted() ? await this.#read(() => cast.tab.cdp.send("Page.captureScreenshot", { format: "jpeg", quality: SCREENCAST_QUALITY })) : null
+    ).catch(() => null);
+    cast.stilling = false;
+    if (shot !== null && wanted()) this.#emit(seat, cast, Buffer.from(shot.data, "base64"));
   }
   #stopScreencast(seat) {
     const step = seat.castChain.then(() => this.#stopScreencastNow(seat));
@@ -9095,6 +9246,9 @@ import { z as z3 } from "zod";
 var PACK_CONNECTION_REPORT_MAX_BYTES2 = 64 * 1024;
 
 // ../../../packages/sdk/src/artifactory/host-context.ts
+var ARTIFACTORY_HOST_CONTEXT_EXTENSION_ID = "ai.insodimension/host-context";
+var ARTIFACTORY_HOST_CONTEXT_META_KEY = "ai.insodimension/host-context";
+var ARTIFACTORY_HOST_CONTEXT_READ_METHOD = "ai.insodimension/host-context/read";
 var ARTIFACTORY_HOST_CONTEXT_ENDED_METHOD = "notifications/ai.insodimension/host-context-ended";
 var ARTIFACTORY_HOST_CONTEXT_CONTINUED_METHOD = "notifications/ai.insodimension/host-context-continued";
 
@@ -11474,7 +11628,7 @@ var CmuxBrowserFacade = class {
   }
 };
 function mimeTypeOf(file) {
-  const known = {
+  const known2 = {
     ".txt": "text/plain",
     ".csv": "text/csv",
     ".json": "application/json",
@@ -11488,7 +11642,7 @@ function mimeTypeOf(file) {
     ".svg": "image/svg+xml",
     ".zip": "application/zip"
   };
-  return known[path4.extname(file).toLowerCase()] ?? "application/octet-stream";
+  return known2[path4.extname(file).toLowerCase()] ?? "application/octet-stream";
 }
 function numberFrom(value, fallback) {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
@@ -11607,8 +11761,8 @@ var CmuxBrowsers = class {
       signal
     });
     const surface = { surfaceId: opened.surfaceId, owned: opened.ownsSurface, url: opened.info.url, title: opened.info.title ?? "" };
-    const known = held.surfaces.get(surface.surfaceId);
-    held.surfaces.set(surface.surfaceId, { ...surface, owned: surface.owned || known?.owned === true });
+    const known2 = held.surfaces.get(surface.surfaceId);
+    held.surfaces.set(surface.surfaceId, { ...surface, owned: surface.owned || known2?.owned === true });
     held.active = surface.surfaceId;
     return this.#ref(held, surface.surfaceId);
   }
@@ -12639,8 +12793,8 @@ var CodeSession = class {
   }
   /** `browser.active()`: the tab the person is looking at in this session, adopted like an `open` under its own name or one made up from its id. */
   async #activeTab(run) {
-    const known = this.#known();
-    for (const record of known) {
+    const known2 = this.#known();
+    for (const record of known2) {
       this.#holdFor(run, record.browserId);
       const current = (await this.#d.browsers.tabs(record.browserId, this.#d.session)).find((ref) => ref.active);
       if (current === void 0) continue;
@@ -12651,7 +12805,7 @@ var CodeSession = class {
       this.#tabs.set(name, { name, browserId: record.browserId, kind: record.kind, handle });
       return { text: "", details: { action: "active", name, url: current.url }, attach: handle };
     }
-    if (known.length === 0) throw new ToolError("No browser is open in this session. Open one with browser.open() first.");
+    if (known2.length === 0) throw new ToolError("No browser is open in this session. Open one with browser.open() first.");
     throw new ToolError("This session has no tab of its own in the browser it holds; each chat works only on its own tabs. Open one with browser.open().");
   }
   // -----------------------------------------------------------------------
@@ -13190,6 +13344,71 @@ var AnnotationFiles = class {
         rmSync4(join11(this.dir, name), { force: true });
       } catch {
       }
+    }
+  }
+};
+
+// src/host-session.ts
+var SESSION_META_KEY = "ai.insodimension/session";
+var MAX_SESSIONS = 256;
+function textOf2(value, key) {
+  const field = typeof value === "object" && value !== null ? value[key] : void 0;
+  return typeof field === "string" && field.length > 0 ? field : void 0;
+}
+function known(canonical) {
+  try {
+    return canonical();
+  } catch {
+    return void 0;
+  }
+}
+function regionOf(meta) {
+  const zone = textOf2(meta, "clientTimeZone");
+  const tag = textOf2(meta, "clientLocale");
+  const timeZone = zone === void 0 ? void 0 : known(() => new Intl.DateTimeFormat("en", { timeZone: zone }).resolvedOptions().timeZone);
+  const locale = tag === void 0 ? void 0 : known(() => Intl.getCanonicalLocales(tag)[0]);
+  return { ...timeZone === void 0 ? {} : { timeZone }, ...locale === void 0 ? {} : { locale } };
+}
+var HostSessions = class {
+  #sessions = /* @__PURE__ */ new Map();
+  #readActivity;
+  constructor(readActivity) {
+    this.#readActivity = readActivity;
+  }
+  /** Keep what the host stamped on a call of `session`. */
+  note(session, meta) {
+    const stamp = meta?.[ARTIFACTORY_HOST_CONTEXT_META_KEY];
+    const token = textOf2(stamp, "token");
+    this.#keep(session, {
+      context: token !== void 0 && textOf2(stamp, "sessionId") === session ? { sessionId: session, token } : void 0,
+      region: regionOf(meta?.[SESSION_META_KEY])
+    });
+  }
+  /** The conversation went on under a new session. */
+  continued(previous, successor) {
+    const region = this.region(previous);
+    this.#sessions.delete(previous);
+    this.#keep(successor.sessionId, { context: successor, region });
+  }
+  ended(session) {
+    this.#sessions.delete(session);
+  }
+  region(session) {
+    return (session === void 0 ? void 0 : this.#sessions.get(session)?.region) ?? {};
+  }
+  /** Whether the chat is running a turn or waiting on the person right now. A host that cannot say has not said so. */
+  async busy(session) {
+    const context = this.#sessions.get(session)?.context;
+    if (context === void 0) return false;
+    return await this.#readActivity(context).catch(() => void 0) !== void 0;
+  }
+  #keep(session, facts) {
+    this.#sessions.delete(session);
+    this.#sessions.set(session, facts);
+    if (this.#sessions.size <= MAX_SESSIONS) return;
+    for (const oldest of this.#sessions.keys()) {
+      this.#sessions.delete(oldest);
+      break;
     }
   }
 };
@@ -14598,8 +14817,8 @@ function machineHoldChannels() {
 }
 function machineHoldChannel(file) {
   const channels = machineHoldChannels();
-  const known = channels.get(file);
-  if (known !== void 0) return known;
+  const known2 = channels.get(file);
+  if (known2 !== void 0) return known2;
   const reader = new MachineHoldReader(file);
   channels.set(file, reader);
   return reader;
@@ -14942,6 +15161,8 @@ var READER_IDLE_MS = 6e4;
 var THROWAWAY_IDLE_MS = 10 * 6e4;
 var PROFILE_IDLE_MS = 30 * 6e4;
 var UNHELD_IDLE_MS = 5 * 6e4;
+var HELD_IDLE_MS = 12 * 60 * 6e4;
+var UNSAVED_WAIT_MS = 3e3;
 var MAX_TIMER_MS2 = 2147483647;
 var GRACEFUL_CLOSE_MS = 2e4;
 var CLOSE_RETRY_MS = 3e4;
@@ -15063,6 +15284,9 @@ var BrowserRuntime = class {
   idleMs;
   profileIdleMs;
   unheldIdleMs;
+  heldIdleMs;
+  /** What the host said about the chats that opened browsers here; set by the server that takes their calls. */
+  hostSessions;
   /** How long a taken-over browser may have no View joined before the wheel is given back (see VIEW_GONE_MS). */
   viewGoneMs;
   /** Why a browser the runtime closed on its own is gone, by id, so the chat that held it is told rather than sent "unknown". */
@@ -15082,6 +15306,7 @@ var BrowserRuntime = class {
     this.idleMs = timerMs("throwawayIdleMs", options.throwawayIdleMs, THROWAWAY_IDLE_MS);
     this.profileIdleMs = timerMs("profileIdleMs", options.profileIdleMs, PROFILE_IDLE_MS);
     this.unheldIdleMs = timerMs("unheldIdleMs", options.unheldIdleMs, UNHELD_IDLE_MS);
+    this.heldIdleMs = timerMs("heldIdleMs", options.heldIdleMs, HELD_IDLE_MS);
     this.viewGoneMs = timerMs("viewGoneMs", options.viewGoneMs, VIEW_GONE_MS);
     this.machineHold = options.machineHold ?? machineHoldReader();
     this.stopWatchingMachineHold = this.machineHold?.subscribe(
@@ -15222,6 +15447,7 @@ var BrowserRuntime = class {
         profileDirectory: directory,
         viewport,
         onClosed: release,
+        ...this.hostSessions === void 0 ? {} : { region: this.hostSessions.region(opener.session) },
         // The passive sign-in look: a saved profile on our own Chrome, never the relay's and never a throwaway.
         ...profile2 !== null && engine === "chromium" ? { onPageLoaded: (seat) => {
           if (entry !== void 0) this.schedulePageProbe(entry, seat);
@@ -15478,13 +15704,19 @@ var BrowserRuntime = class {
   // -----------------------------------------------------------------------
   /**
    * Close `entry` for a reason the chat that held it is told on its next call, and return once its Chrome is gone and its directory is
-   * deleted. One close per browser: a second caller gets the first one's outcome. A close that fails rejects, and `teardown` has by then
-   * scheduled another try.
+   * deleted. The reason also names the input that went unsent with it. One close per browser: a second caller gets the first one's
+   * outcome. A close that fails rejects, and `teardown` has by then scheduled another try.
    */
   retire(entry, reason2) {
     entry.retiring ??= (async () => {
       this.remember(entry.browserId, reason2);
-      await this.serialize(entry, () => this.teardown(entry), { evenIfClosed: true });
+      await this.serialize(entry, async () => {
+        if (!entry.closed) {
+          const lost = unsavedText(await this.unsavedOf(entry));
+          if (lost !== void 0) this.remember(entry.browserId, this.redact(entry, `${reason2}. ${lost}`));
+        }
+        await this.teardown(entry);
+      }, { evenIfClosed: true });
       await Promise.allSettled(this.removals);
     })().catch((error2) => {
       entry.retiring = void 0;
@@ -15550,6 +15782,7 @@ var BrowserRuntime = class {
   }
   /** Look at `entry` again after `afterMs`. One timer per idle period, never one per call: a call only stamps `lastUsed`. */
   watchIdle(entry, afterMs) {
+    clearTimeout(entry.idle);
     entry.idle = setTimeout(() => this.checkIdle(entry), afterMs);
     entry.idle.unref();
   }
@@ -15557,19 +15790,46 @@ var BrowserRuntime = class {
     if (entry.closed || entry.retiring !== void 0) return;
     const quietMs = performance.now() - entry.lastUsed;
     const idleMs = this.idleOf(entry);
-    const keptByHolder = entry.code?.persist === true && entry.openers.size > 0;
-    const occupied = this.working(entry) || entry.viewers > 0 || entry.takenOver || keptByHolder;
+    const occupied = this.occupied(entry);
     if (occupied || quietMs < idleMs) {
       this.watchIdle(entry, occupied ? idleMs : idleMs - quietMs);
       return;
     }
+    void this.closeIdle(entry, quietMs, idleMs).catch((error2) => console.error("An idle browser was not closed:", describe3(error2)));
+  }
+  occupied(entry) {
+    return this.working(entry) || entry.viewers > 0 || entry.takenOver || entry.code?.persist === true && entry.openers.size > 0;
+  }
+  /** Its idle limit has passed: close it, unless its chat still has a use for it, and then look again each idle period up to `heldIdleMs`. */
+  async closeIdle(entry, quietMs, idleMs) {
+    const usedAt = entry.lastUsed;
+    if (quietMs < this.heldIdleMs && await this.stillWanted(entry)) {
+      this.watchIdle(entry, Math.min(idleMs, this.heldIdleMs - quietMs));
+      return;
+    }
+    if (entry.closed || entry.retiring !== void 0) return;
+    if (entry.lastUsed !== usedAt || this.occupied(entry)) {
+      this.watchIdle(entry, idleMs);
+      return;
+    }
     const what = isSavedProfile(entry) ? `the browser of the saved profile "${entry.profile}" (its sign-ins are kept)` : `a ${entry.code === void 0 ? "throwaway" : "code"} browser`;
-    const reason2 = `it was ${what}, closed after ${idleMs / 1e3} s with no calls; open a new one with ${reopenWith(entry)}`;
-    void this.retire(entry, reason2).catch((error2) => console.error("An idle browser was not closed:", describe3(error2)));
+    const reason2 = `it was ${what}, closed after ${(quietMs < this.heldIdleMs ? idleMs : Math.max(idleMs, this.heldIdleMs)) / 1e3} s with no calls; open a new one with ${reopenWith(entry)}`;
+    await this.retire(entry, reason2);
+  }
+  /** Whether a chat that holds it is at work or waiting on the person, or a page holds input nobody submitted. */
+  async stillWanted(entry) {
+    if (entry.openers.size === 0) return false;
+    const sessions = new Set([...entry.openers.values()].flatMap((opener) => opener.session ?? []));
+    const hosts = this.hostSessions;
+    if (hosts !== void 0 && (await Promise.all([...sessions].map((session) => hosts.busy(session)))).includes(true)) return true;
+    return (await this.unsavedOf(entry)).length > 0;
+  }
+  async unsavedOf(entry) {
+    const reads = [...entry.seats.values()].map((seat) => withTimeout(seat.page.unsaved(), UNSAVED_WAIT_MS, "unsaved input").catch(() => []));
+    return (await Promise.all(reads)).flat();
   }
   watchUnheld(entry) {
     if (entry.closed || entry.retiring !== void 0 || entry.profile === RELAY_PROFILE || this.disposed) return;
-    clearTimeout(entry.idle);
     this.watchIdle(entry, Math.max(0, this.idleOf(entry) - (performance.now() - entry.lastUsed)));
   }
   /**
@@ -15738,12 +15998,13 @@ var BrowserRuntime = class {
     const entry = this.require(browserId);
     return this.liveSeat(entry, session).page.watchFrames(onFrame, size);
   }
-  async liveState(browserId, session) {
+  async liveState(browserId, session, remote = false) {
     const entry = this.require(browserId);
     const seat = this.liveSeat(entry, session);
-    const state = await this.buildState(entry, seat);
+    const [state, fields] = await Promise.all([this.buildState(entry, seat), remote ? seat.page.fields() : []]);
     const picker = seat.page.picker();
-    return this.redact(entry, picker === null ? state : { ...state, picker });
+    const field = seat.page.field();
+    return this.redact(entry, { ...state, ...picker === null ? {} : { picker }, ...field === null ? {} : { field }, ...remote ? { fields } : {} });
   }
   async input(browserId, session, events) {
     const entry = this.require(browserId);
@@ -15975,8 +16236,8 @@ var BrowserRuntime = class {
   }
   seatOf(entry, session) {
     const key = session ?? DEFAULT_SEAT;
-    const known = entry.seats.get(key);
-    if (known !== void 0) return known;
+    const known2 = entry.seats.get(key);
+    if (known2 !== void 0) return known2;
     const seat = { key, page: entry.driver.seat(key), url: "", title: "", documentId: "", revision: 1, viewport: entry.viewport, logRead: 0, logNoticed: 0 };
     entry.seats.set(key, seat);
     return seat;
@@ -16210,8 +16471,8 @@ var BrowserRuntime = class {
   resolveProfile(raw, engine, intent = "open") {
     if (engine === "chrome-relay" || typeof raw !== "string") return validateProfile(raw);
     if (intent !== "remove" && this.issuedIds.has(raw.trim().toLowerCase())) fail("profile_is_browser_id", `${JSON.stringify(raw)} is a browserId, not a profile: pass it as browserId to show or use that browser.`);
-    const known = this.store.list().filter((slug2) => slug2 !== RELAY_PROFILE).map((slug2) => ({ slug: slug2, label: resolveProfileMeta(slug2, this.store.meta(slug2)).label }));
-    const matches = matchProfiles(raw, known);
+    const known2 = this.store.list().filter((slug2) => slug2 !== RELAY_PROFILE).map((slug2) => ({ slug: slug2, label: resolveProfileMeta(slug2, this.store.meta(slug2)).label }));
+    const matches = matchProfiles(raw, known2);
     if (matches.length > 1) fail("profile_ambiguous", `more than one saved profile answers to ${JSON.stringify(raw)}: ${nameProfiles(matches)}. Ask the human which one; do not guess.`);
     const slug = matches[0]?.slug ?? profileSlug(raw);
     if (slug !== null && (matches.length === 1 || slug === DEFAULT_PROFILE || slug === RELAY_PROFILE || this.store.exists(slug))) return slug;
@@ -16219,7 +16480,7 @@ var BrowserRuntime = class {
       this.requireRoomForProfile(this.store.list());
       return slug;
     }
-    const choices = `Saved profiles: ${known.length === 0 ? "none" : nameProfiles(known)}.`;
+    const choices = `Saved profiles: ${known2.length === 0 ? "none" : nameProfiles(known2)}.`;
     fail(
       "profile_unknown",
       `no saved profile is named ${JSON.stringify(raw)}. ${choices}${intent === "remove" ? "" : " Ask the human which one, pass create: true with a short lowercase name to make a new saved profile, or leave profile out for a throwaway browser."}`
@@ -17363,6 +17624,15 @@ var TAKEN_OVER_MESSAGES = {
   steps: "the person took over this browser in the View, so your actions on it are paused. You can still read it (browser_snapshot, browser_state); ask them to hand it back before you act.",
   code: "the person took over this browser in the View, so your actions on it are paused. You can still read it (tab.observe(), tab.url()); ask them to hand it back before you act."
 };
+function unsavedText(pages) {
+  if (pages.length === 0) return void 0;
+  const lost = pages.map(({ url, fields, more }) => {
+    const page = URL.canParse(url) ? new URL(url) : void 0;
+    const names = fields.map((field) => JSON.stringify(field)).join(", ");
+    return `${names}${more > 0 ? ` and ${more} more` : ""} at ${page === void 0 ? "a page" : `${page.host}${page.pathname}`}`;
+  });
+  return `Input that was not submitted is lost: ${lost.join("; ")}`;
+}
 function reopenWith(entry) {
   if (entry.code !== void 0) return "browser.open";
   const opener = openerFor(entry.openers, void 0);
@@ -17483,6 +17753,7 @@ var RemoteReader = class {
   constructor(wantsPictures) {
     this.wantsPictures = wantsPictures;
   }
+  remote = true;
   #state;
   #picture;
   #ended = false;
@@ -17528,6 +17799,7 @@ var Client = class {
     this.wantsPing = wantsPing;
     this.#ping = wantsPing;
   }
+  remote = false;
   #busy = false;
   #state;
   #picture;
@@ -17664,7 +17936,7 @@ var Room = class {
     if (this.#sampling) return;
     this.#sampling = true;
     try {
-      const state = await this.source.liveState(this.browserId, this.session);
+      const state = await this.source.liveState(this.browserId, this.session, this.clients.values().some((client) => client.remote));
       const json = JSON.stringify(state);
       if (this.#last !== void 0 && json === this.#last.json) return;
       const message = encode2(KIND_STATE, state);
@@ -18114,7 +18386,7 @@ function resolveModelTools(raw, hasCodeHost) {
 function stepToolMeta(mode) {
   return mode === "code" ? { [EXCEPT_SPACES_META_KEY]: CODE_TOOL_SPACES } : void 0;
 }
-var SESSION_META_KEY = "ai.insodimension/session";
+var VIEW_RECEIPT_META_KEY = "ai.insodimension/viewReceipt";
 function callerOf(extra) {
   const caller = extra._meta?.[CALLER_META_KEY];
   return caller === "app" || caller === "model" ? caller : void 0;
@@ -18128,6 +18400,8 @@ var contextRefSchema = z3.object({
   sessionId: z3.string().min(1).max(1024),
   token: z3.string().regex(/^[a-f0-9]{64}$/)
 }).strict();
+var hostContextSchema = z3.object({ activity: z3.enum(["running", "waiting"]).optional() });
+var HOST_CONTEXT_TIMEOUT_MS = 5e3;
 var PREVIEW_META_KEY = "ai.insodimension/preview";
 function failure(error2) {
   return { isError: true, content: [{ type: "text", text: error2 instanceof Error ? error2.message : String(error2) }] };
@@ -18233,19 +18507,28 @@ async function createBrowserServer(options = {}) {
     ...process.env.DIMENSION_BROWSER_HEADLESS === void 0 ? {} : { headless: process.env.DIMENSION_BROWSER_HEADLESS !== "false" },
     ...process.env.DIMENSION_BROWSER_THROWAWAY_IDLE_MS ? { throwawayIdleMs: Number(process.env.DIMENSION_BROWSER_THROWAWAY_IDLE_MS) } : {},
     ...process.env.DIMENSION_BROWSER_PROFILE_IDLE_MS ? { profileIdleMs: Number(process.env.DIMENSION_BROWSER_PROFILE_IDLE_MS) } : {},
-    ...process.env.DIMENSION_BROWSER_UNHELD_IDLE_MS ? { unheldIdleMs: Number(process.env.DIMENSION_BROWSER_UNHELD_IDLE_MS) } : {}
+    ...process.env.DIMENSION_BROWSER_UNHELD_IDLE_MS ? { unheldIdleMs: Number(process.env.DIMENSION_BROWSER_UNHELD_IDLE_MS) } : {},
+    ...process.env.DIMENSION_BROWSER_HELD_IDLE_MS ? { heldIdleMs: Number(process.env.DIMENSION_BROWSER_HELD_IDLE_MS) } : {}
   });
   const server2 = new McpServer({ name: "dimension-community-browser", version: "0.1.0" });
+  const hostSessions = new HostSessions(async (reference) => {
+    if (server2.server.getClientCapabilities()?.extensions?.[ARTIFACTORY_HOST_CONTEXT_EXTENSION_ID] === void 0) return void 0;
+    const context = await server2.server.request({ method: ARTIFACTORY_HOST_CONTEXT_READ_METHOD, params: reference }, hostContextSchema, { timeout: HOST_CONTEXT_TIMEOUT_MS });
+    return context.activity;
+  });
+  if (runtime instanceof BrowserRuntime) runtime.hostSessions = hostSessions;
   server2.server.setNotificationHandler(z3.object({
     method: z3.literal(ARTIFACTORY_HOST_CONTEXT_ENDED_METHOD),
     params: contextRefSchema
   }), async (notification) => {
+    hostSessions.ended(notification.params.sessionId);
     await runtime.endProfileSession(notification.params.sessionId);
   });
   server2.server.setNotificationHandler(z3.object({
     method: z3.literal(ARTIFACTORY_HOST_CONTEXT_CONTINUED_METHOD),
     params: contextRefSchema.extend({ successor: contextRefSchema }).strict()
   }), (notification) => {
+    hostSessions.continued(notification.params.sessionId, notification.params.successor);
     runtime.continueProfileSession(notification.params.sessionId, notification.params.successor.sessionId);
   });
   const jev = options.taskTools ?? taskToolsOffered();
@@ -18290,9 +18573,14 @@ async function createBrowserServer(options = {}) {
     return session === void 0 ? void 0 : runtime.viewOf(session);
   };
   const held = (extra) => heldId(extra) ?? fail("no_view", "no browser is open in this session; call browser_view");
+  const openingSessionOf = (extra) => {
+    const session = sessionOf(extra);
+    if (session !== void 0) hostSessions.note(session, extra._meta);
+    return session;
+  };
   const openerOf = (extra, tool) => {
     const caller = callerOf(extra);
-    const session = sessionOf(extra);
+    const session = openingSessionOf(extra);
     return { ...caller === void 0 ? {} : { caller }, ...session === void 0 ? {} : { session }, ...tool === void 0 ? {} : { tool } };
   };
   const assertAccess = (extra, browserId, allowClosed = false) => {
@@ -18349,7 +18637,7 @@ async function createBrowserServer(options = {}) {
     title: "Browser",
     description: "Show the human a browser you hold (browserId), or open one (profile, engine, url). With none of browserId, profile or engine it shows the browser already open here, going to url when given. Mounts the Browser View.",
     inputSchema: { browserId: capability.optional(), profile: profile.optional(), create: createProfile, engine: z3.enum(BROWSER_ENGINES).optional(), url: z3.string().max(2048).optional() },
-    _meta: { ui: { resourceUri: BROWSER_VIEW_URI }, [APPROVAL_SUMMARY_META_KEY]: ["Open the browser with your {profile} profile", "Go to {url}"] }
+    _meta: { ui: { resourceUri: BROWSER_VIEW_URI }, [VIEW_RECEIPT_META_KEY]: true, [APPROVAL_SUMMARY_META_KEY]: ["Open the browser with your {profile} profile", "Go to {url}"] }
     // The result is a BrowserState: the View binds to whichever browser it names (a tool result is its only source of a browserId).
   }, ({ browserId, profile: profile2, create, engine, url }, extra) => result(async () => {
     if (browserId !== void 0 && (profile2 !== void 0 || create === true || engine !== void 0 || url !== void 0)) {
@@ -18467,7 +18755,7 @@ async function createBrowserServer(options = {}) {
   if (codeHost !== void 0 && modelTools !== "steps") {
     registerCodeTool(server2, {
       host: codeHost,
-      sessionOf,
+      sessionOf: openingSessionOf,
       artifactsDir: () => options.codeArtifactsDir ?? join17(process.env.DIMENSION_BROWSER_ROOT || defaultRootDir(), "artifacts"),
       preview: async (session, browserId, running) => (running ? previewMeta(runtime, browserId, session) : await previewResult(runtime, browserId, session))?.[PREVIEW_META_KEY] ?? { v: 1, source: { kind: "browser", browserId }, at: Date.now() },
       meta: { [APPROVAL_META_KEY]: "exec", [APPROVAL_SUMMARY_META_KEY]: "Let your agent browse the web for you", [SPACES_META_KEY]: BROWSER_RUN_SPACES }

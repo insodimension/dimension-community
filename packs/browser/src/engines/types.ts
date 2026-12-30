@@ -1,9 +1,13 @@
 import type { AdmittedInput } from "../input.js";
 import type { AttachTarget } from "./attach.js";
-import type { BrowserAction, BrowserApp, BrowserRegion, EffectGuard, ElementInspection, HandledDialog, LogEntry, ModelShot, NativePicker, PageElements, PageScroll, ShotRequest, TabInfo, UploadRequest, Viewport } from "../contracts.js";
+import type { ClientRegion } from "../host-session.js";
+import type { BrowserAction, BrowserApp, BrowserRegion, EditableField, EffectGuard, ElementInspection, HandledDialog, LogEntry, ModelShot, NativePicker, PageElements, PageScroll, ShotRequest, TabInfo, UploadRequest, Viewport } from "../contracts.js";
 import type { TabRef, WaitUntil } from "../code/contracts.js";
 
 export const DEFAULT_SEAT = "";
+
+/** One page's typed and unsent input: the labels of the first few fields, and how many more there are. */
+export interface UnsavedInput { url: string; fields: string[]; more: number }
 
 export interface EngineState {
   url: string;
@@ -120,6 +124,8 @@ export interface EngineDriver {
 
 export interface EngineSeat {
   readonly key: string;
+  /** What the person or the agent typed into this seat's pages and did not submit: which fields, never what they hold. */
+  unsaved(): Promise<UnsavedInput[]>;
   activeTabId(): string | undefined;
   claimNewTabs(): () => void;
   state(): Promise<EngineState>;
@@ -131,6 +137,10 @@ export interface EngineSeat {
   previewStill(): Promise<Uint8Array | undefined>;
   input(events: readonly AdmittedInput[]): Promise<void>;
   picker(): NativePicker | null;
+  /** The field the page has focused, while it takes text; what the View's keyboard is for. */
+  field(): EditableField | null;
+  /** Where the text fields now in view are, for a View that must raise its keyboard inside the tap itself. */
+  fields(): Promise<EditableField[]>;
   snapshot(limit: number): Promise<string>;
   elements(regions: readonly BrowserRegion[], limit: number): Promise<{ scroll: PageScroll; regions: PageElements[] }>;
   scroll(): Promise<PageScroll>;
@@ -159,6 +169,8 @@ export interface EngineOptions {
   /** Private user-data directory the driver owns: a saved profile's (protected by the runtime lock) or a throwaway browser's own. */
   profileDirectory: string;
   viewport: Viewport;
+  /** The person's time zone and language, which the pages of a headless browser this driver launches report. */
+  region?: ClientRegion;
   /** Undefined permits the engine's supported default; explicit values must be honored. */
   headless?: boolean;
   executablePath?: string;
