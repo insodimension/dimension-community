@@ -240,13 +240,23 @@ function readOpenBrowser(value: unknown): OpenBrowserListing[] {
 	return [{ browserId, kind: value.kind, hold }];
 }
 
+function readBox(value: unknown): BrowserRegion | undefined {
+	if (!isRecord(value)) return undefined;
+	const x = readNumber(value, "x");
+	const y = readNumber(value, "y");
+	const width = readNumber(value, "width");
+	const height = readNumber(value, "height");
+	if (x === undefined || y === undefined || width === undefined || height === undefined) return undefined;
+	return { x, y, width, height };
+}
+
 /** The page's open native list; anything that is not one is no list, so the View never draws options it could not pick. */
 function readPicker(value: unknown): NativePicker | undefined {
-	if (!isRecord(value) || !isRecord(value.box) || !Array.isArray(value.options)) return undefined;
+	if (!isRecord(value) || !Array.isArray(value.options)) return undefined;
 	const id = readString(value, "id");
 	const selected = readNumber(value, "selected");
-	const box = { x: readNumber(value.box, "x"), y: readNumber(value.box, "y"), width: readNumber(value.box, "width"), height: readNumber(value.box, "height") };
-	if (id === undefined || id.length === 0 || selected === undefined || box.x === undefined || box.y === undefined || box.width === undefined || box.height === undefined) return undefined;
+	const box = readBox(value.box);
+	if (id === undefined || id.length === 0 || selected === undefined || box === undefined) return undefined;
 	const options: NativePickerOption[] = [];
 	for (const entry of value.options.slice(0, MAX_PICKER_OPTIONS)) {
 		if (!isRecord(entry)) continue;
@@ -255,16 +265,16 @@ function readPicker(value: unknown): NativePicker | undefined {
 		const group = readString(entry, "group");
 		options.push({ index, label: (readString(entry, "label") ?? "").slice(0, MAX_PICKER_LABEL_CHARS), disabled: entry.disabled === true, group: group === undefined ? null : group.slice(0, MAX_PICKER_LABEL_CHARS) });
 	}
-	return { id, box: { x: box.x, y: box.y, width: box.width, height: box.height }, options, selected, truncated: value.truncated === true || value.options.length > MAX_PICKER_OPTIONS };
+	return { id, box, options, selected, truncated: value.truncated === true || value.options.length > MAX_PICKER_OPTIONS };
 }
 
 /** One text field of the page; anything that is not one is no field, so the keyboard never opens for it. */
 function readField(value: unknown): EditableField[] {
-	if (!isRecord(value) || !isRecord(value.box)) return [];
-	const box = { x: readNumber(value.box, "x"), y: readNumber(value.box, "y"), width: readNumber(value.box, "width"), height: readNumber(value.box, "height") };
-	if (box.x === undefined || box.y === undefined || box.width === undefined || box.height === undefined) return [];
+	if (!isRecord(value)) return [];
+	const box = readBox(value.box);
+	if (box === undefined) return [];
 	const hint = (key: string) => (readString(value, key) ?? "").slice(0, MAX_FIELD_HINT_CHARS);
-	return [{ box: { x: box.x, y: box.y, width: box.width, height: box.height }, type: hint("type"), inputMode: hint("inputMode"), autocomplete: hint("autocomplete") }];
+	return [{ box, type: hint("type"), inputMode: hint("inputMode"), autocomplete: hint("autocomplete") }];
 }
 
 function readState(tool: string, value: unknown): BrowserState {

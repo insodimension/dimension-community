@@ -10,9 +10,9 @@ import { CONVERTIBLE_EXTENSIONS, convertFileWithMarkit } from "@oh-my-pi/pi-codi
 import { pdfToMarkdown } from "@oh-my-pi/pi-natives";
 import { formatBytes, isProbablyBinary, readImageMetadata } from "@oh-my-pi/pi-utils";
 
-export const MAX_TEXT_BYTES = 50_000;
-export const MAX_EXTRACT_BYTES = 50_000_000;
-export const MAX_SCAN_IMAGES = 5;
+const MAX_TEXT_BYTES = 50_000;
+const MAX_EXTRACT_BYTES = 50_000_000;
+const MAX_SCAN_IMAGES = 5;
 const MIN_SCAN_IMAGE_BYTES = 8_000;
 
 const SAVE_ROOT = join(tmpdir(), "dimension-drive-files");

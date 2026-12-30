@@ -3076,8 +3076,6 @@ const TAKEN_OVER_MESSAGES: Record<Tools, string> = {
 	code: "the person took over this browser in the View, so your actions on it are paused. You can still read it (tab.observe(), tab.url()); ask them to hand it back before you act.",
 };
 
-/** The way back to a browser that was given up, in the words of the model that has to say it: the tool its opener used (a code or build model has `browser_view` and not `browser_open`), a cell's `browser.open` for a code browser, and `browser_view` for the person's own, which every space has. */
-/** The input that goes with a browser, by the labels its pages gave the fields (the pages' words, so quoted); undefined when there is none. */
 function unsavedText(pages: readonly UnsavedInput[]): string | undefined {
 	if (pages.length === 0) return undefined;
 	const lost = pages.map(({ url, fields, more }) => {
@@ -3088,6 +3086,7 @@ function unsavedText(pages: readonly UnsavedInput[]): string | undefined {
 	return `Input that was not submitted is lost: ${lost.join("; ")}`;
 }
 
+/** The way back to a browser that was given up, in the words of the model that has to say it: the tool its opener used (a code or build model has `browser_view` and not `browser_open`), a cell's `browser.open` for a code browser, and `browser_view` for the person's own, which every space has. */
 function reopenWith(entry: Entry): string {
 	if (entry.code !== undefined) return "browser.open";
 	const opener = openerFor(entry.openers, undefined);

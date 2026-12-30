@@ -39,7 +39,7 @@ function charactersOf(value: string): string[] {
 }
 
 /** `text` as the page takes it: at most MAX_INPUT_TEXT in one event. */
-export function textEvents(text: string): PageInputEvent[] {
+function textEvents(text: string): PageInputEvent[] {
 	const events: PageInputEvent[] = [];
 	for (let start = 0; start < text.length; start += MAX_INPUT_TEXT) events.push({ kind: "text", text: text.slice(start, start + MAX_INPUT_TEXT) });
 	return events;
