@@ -1158,8 +1158,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/google-drive-v0.1.8/google-drive-0.1.8.tgz",
-				"sha256": "ba7bfa73759fb7192da3909bee33d0961dcadb5ed80e68ba0b5e219b586ce830",
-				"size": 22393
+				"sha256": "0786c67ef6584544eb118a52ee629887d5f9e54d737b1a0ea88ad1ff31285bf8",
+				"size": 22381
 			},
 			"pluginId": "google-drive",
 			"title": "Google Drive",

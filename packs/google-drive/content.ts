@@ -102,6 +102,17 @@ export function overDownloadLimit(name: string): Error {
 	return new Error(`${name} is over ${formatBytes(MAX_DOWNLOAD_BYTES)}, the most this tool downloads.`);
 }
 
+async function replaceOrKeepIdenticalOpenCopy(download: string, saved: string): Promise<void> {
+	try {
+		await rename(download, saved);
+	} catch (renameError) {
+		const now = new Date();
+		await utimes(saved, now, now).catch(() => {
+			throw renameError;
+		});
+	}
+}
+
 /** Saves the download in a folder named for its name and content, so reading an unchanged file again keeps one copy. */
 export async function saveToDisk(response: Response, fileName: string, signal?: AbortSignal): Promise<string> {
 	await mkdir(SAVE_ROOT, { recursive: true, mode: PRIVATE_FOLDER_MODE });
@@ -127,15 +138,7 @@ export async function saveToDisk(response: Response, fileName: string, signal?: 
 		const folder = join(SAVE_ROOT, digest.digest("hex").slice(0, 32));
 		await mkdir(folder, { recursive: true, mode: PRIVATE_FOLDER_MODE });
 		const path = join(folder, fileName);
-		try {
-			await rename(partial, path);
-		} catch (error) {
-			// Windows cannot replace a file someone has open. The copy there has this same content, so it stays, dated now.
-			const now = new Date();
-			await utimes(path, now, now).catch(() => {
-				throw error;
-			});
-		}
+		await replaceOrKeepIdenticalOpenCopy(partial, path);
 		return path;
 	} finally {
 		await rm(download, { recursive: true, force: true });
