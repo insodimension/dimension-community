@@ -293,7 +293,9 @@ export function PageView({ picture, canvas, viewport, mode, onInput, onResize, l
 		if (moveFrameRef.current === 0) moveFrameRef.current = window.requestAnimationFrame(flushMove);
 	};
 
+	const pressedByFingerRef = useRef(false);
 	const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+		pressedByFingerRef.current = event.pointerType === "touch";
 		if (event.pointerType === "touch") {
 			if (event.target instanceof Element && event.target.closest(".bx-picker") !== null) return;
 			event.currentTarget.setPointerCapture(event.pointerId);
@@ -399,7 +401,9 @@ export function PageView({ picture, canvas, viewport, mode, onInput, onResize, l
 				onPaste={onPaste}
 			>
 				<div ref={sheetRef} className="bx-sheet">
-					<canvas ref={canvas} className="bx-frame" aria-hidden="true" onTouchEnd={event => event.preventDefault()} />
+					<canvas ref={canvas} className="bx-frame" aria-hidden="true" onTouchEnd={event => {
+						if (pressedByFingerRef.current) event.preventDefault();
+					}} />
 					{picture === null && <div className="bx-page-skeleton" aria-hidden="true" />}
 					{picker !== null && mode !== "frozen" && (
 						<NativePickerList picker={picker} viewport={viewport} highlight={highlight} interactive={live} onHover={setHighlight} onPick={pick} />

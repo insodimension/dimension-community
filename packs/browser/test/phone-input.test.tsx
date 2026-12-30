@@ -166,6 +166,13 @@ async function phone(field: EditableField | undefined, fields: readonly Editable
 		tap: (x: number, y: number) => dom.act(() => handle.current?.tap({ x, y })),
 		report: (next: EditableField | undefined) => dom.rerender(element(next)),
 		click: (label: string) => dom.click(dom.find("button").find(button => button.textContent === label) as Element),
+		press: async (label: string) => {
+			const button = dom.find("button").find(candidate => candidate.textContent === label) as Element;
+			const mouseDown = new window.Event("mousedown", { bubbles: true, cancelable: true });
+			await dom.act(() => void button.dispatchEvent(mouseDown));
+			if (!mouseDown.defaultPrevented) await dom.act(blur);
+			await dom.click(button);
+		},
 		loseFocus: () => dom.act(blur),
 	};
 }
@@ -202,6 +209,16 @@ describe("a keyboard the person put away", () => {
 
 		await view.tap(700, 500);
 		await view.report(sameField());
+
+		expect(view.timesRaised()).toBe(1);
+		expect(view.toggle().textContent).toBe("Keyboard");
+	});
+
+	test("is lowered by Hide keyboard and not raised again by the press that asked for it", async () => {
+		const view = await phone(addressField, [addressField]);
+		await view.tap(20, 20);
+
+		await view.press("Hide keyboard");
 
 		expect(view.timesRaised()).toBe(1);
 		expect(view.toggle().textContent).toBe("Keyboard");
@@ -273,6 +290,68 @@ describe("a finger on the page", () => {
 		await wait(5_000);
 
 		expect(sent).toEqual([mouse("move", 206, 104, 0), mouse("down", 206, 104, 1), mouse("up", 206, 104, 0)]);
+	});
+
+	test("a tap stays one press and one release when the browser would follow it with mouse events of its own", async () => {
+		const { sent, finger, dom } = await page();
+		const picture = dom.find(".bx-frame")[0] as Element;
+		const fire = async (type: string, props: Record<string, number> = {}) => {
+			const event = Object.assign(new window.Event(type, { bubbles: true, cancelable: true }), props);
+			await dom.act(() => void picture.dispatchEvent(event));
+			return event;
+		};
+
+		await finger.down(100, 50);
+		await finger.up(100, 50);
+		if (!(await fire("touchend")).defaultPrevented) {
+			const at = { clientX: 100, clientY: 50, button: 0, detail: 1 };
+			await fire("mousedown", { ...at, buttons: 1 });
+			await fire("mouseup", { ...at, buttons: 0 });
+		}
+
+		expect(sent.filter(event => event.kind === "mouse" && event.type !== "move")).toEqual([mouse("down", 200, 100, 1), mouse("up", 200, 100, 0)]);
+	});
+
+	test("a pen tap is not cancelled, so the mouse events the browser follows it with press and release the page once", async () => {
+		const { sent, dom } = await page();
+		const picture = dom.find(".bx-frame")[0] as Element;
+		const fire = async (type: string, props: Record<string, number | string>) => {
+			const event = Object.assign(new window.Event(type, { bubbles: true, cancelable: true }), props);
+			await dom.act(() => void picture.dispatchEvent(event));
+			return event;
+		};
+		const pen = { pointerType: "pen", pointerId: 1, clientX: 100, clientY: 50 };
+		const at = { clientX: 100, clientY: 50, button: 0, detail: 1 };
+
+		await fire("pointerdown", pen);
+		await fire("pointerup", pen);
+		const touchEnd = await fire("touchend", {});
+		if (!touchEnd.defaultPrevented) {
+			await fire("mousedown", { ...at, buttons: 1 });
+			await fire("mouseup", { ...at, buttons: 0 });
+		}
+
+		expect(touchEnd.defaultPrevented).toBe(false);
+		expect(sent).toEqual([
+			{ ...mouse("down", 200, 100, 1), clickCount: 1, modifiers: 0 },
+			{ ...mouse("up", 200, 100, 0), clickCount: 1, modifiers: 0 },
+		]);
+	});
+
+	test.each([
+		{ pointerType: "touch", cancelled: true },
+		{ pointerType: "pen", cancelled: false },
+	])("the touchend after a $pointerType press is cancelled: $cancelled", async ({ pointerType, cancelled }) => {
+		const { dom } = await page();
+		const surface = dom.find(".bx-page")[0] as Element;
+		const picture = dom.find(".bx-frame")[0] as Element;
+		const press = Object.assign(new window.Event("pointerdown", { bubbles: true, cancelable: true }), { pointerType, pointerId: 1, clientX: 100, clientY: 50 });
+		const touchEnd = new window.Event("touchend", { bubbles: true, cancelable: true });
+
+		await dom.act(() => void surface.dispatchEvent(press));
+		await dom.act(() => void picture.dispatchEvent(touchEnd));
+
+		expect(touchEnd.defaultPrevented).toBe(cancelled);
 	});
 
 	test("a drag scrolls the page under the finger by the distance in page pixels and never clicks", async () => {
