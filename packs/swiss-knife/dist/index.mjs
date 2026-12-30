@@ -132,6 +132,9 @@ var INSO_METHODS = {
    *  lossPct? }`. Answered by the ws transport itself on the control lane (never queued behind bulk);
    *  per-origin state, see `acp-ws/link-policy.ts`. Doc 94 §4.3. */
   linkReport: wireMethod("link/report"),
+  /** Transport→client: a large answer, gzipped and base64-encoded as `{ gzip }`. Sent only to a client whose
+   *  `initialize` said it unpacks them (`acp-ws/packed-frame.ts`). */
+  linkPacked: wireMethod("link/packed"),
   // --- Dimension Control lane (doc 74 §3) — Sidecar→HOST, served in the host
   // for BOTH transports (`SessionHost.#serveControl`), never forwarded to a
   // client. The engine-side `SessionControl` decides SCOPE before any of these
@@ -343,6 +346,9 @@ var INSO_METHODS = {
   assetsManifest: wireMethod("assets/manifest"),
   /** `{ sha256, range?: [start, end) }` → `{ sha256, size, start, end, done, data }`: one base64 chunk (<= 47 KiB raw) of a file the manifest or the live pack registry lists. Addressed by hash ONLY — there is no path input. */
   assetsGet: wireMethod("assets/get"),
+  uploadOpen: wireMethod("upload/open"),
+  uploadChunk: wireMethod("upload/chunk"),
+  uploadDiscard: wireMethod("upload/discard"),
   // --- world lane (🌍) ----------------------------------------------------
   usageGet: wireMethod("usage/getUsage"),
   usageRefresh: wireMethod("usage/refreshUsage"),
@@ -698,12 +704,13 @@ var INSO_METHODS = {
    *  window then opens that path exactly as it opens any file (doc 86 §6). */
   artifactoryStageMedia: wireMethod("artifactory/stageMedia"),
   /** A pack's own host-realm COMPONENT called a tool of its own server: `{ server,
-   *  tool, args?, sessionId? }` → the MCP `CallToolResult`. The host issues the
+   *  tool, args?, sessionId?, grant? }` → the MCP `CallToolResult`. The host issues the
    *  `tools/call` itself as `caller: "app"` (only an app-visible tool qualifies,
    *  consent-gated like `artifactory/open`) and mounts no View. `sessionId`
    *  is present only for a component seated in a session: the window must be
    *  attached to it, and the call then carries that session's host context.
-   *  Absent, the call carries none. */
+   *  Absent, the call carries none. `grant: { read }` lends files to this one
+   *  call, decided as on `artifactory/open`; it needs a `sessionId`. */
   artifactoryCallTool: wireMethod("artifactory/callTool"),
   // --- preview lane (R13, doc 77 §7.2 — the live page picture in a tool card) ---
   // HOST-SERVED, never routed to an agent. ONE request and no push lane: the
@@ -946,6 +953,9 @@ function classifyFile(name, head) {
   if (head !== void 0 && looksLikeText(head)) return TEXT;
   return BINARY;
 }
+
+// ../../../fraym/packages/driver/src/file-upload-types.ts
+var FILE_UPLOAD_MAX_BYTES = 200 * 1024 * 1024;
 
 // ../../../fraym/packages/driver/src/type-guards.ts
 function isRecord2(value) {

@@ -1029,15 +1029,15 @@
 			"source": "./packs/generative-ui",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/generative-ui-v0.1.4/generative-ui-0.1.4.tgz",
-				"sha256": "3d8da88f91818ad5c25ae129bd89390306c47b38c812fd82d2a19a5c1d3921a6",
-				"size": 16561
+				"url": "https://github.com/insodimension/dimension-community/releases/download/generative-ui-v0.1.5/generative-ui-0.1.5.tgz",
+				"sha256": "0c8e0b9e13b75e4329e1c89d35378c8c01f7178437fa50f6f623c352973431da",
+				"size": 16579
 			},
 			"pluginId": "generative-ui",
 			"title": "Generative UI",
 			"icon": "grid",
 			"description": "Generative UI: the assistant shows you a designed interface (a trip plan, a comparison, a checklist, a schedule, a summary with numbers) instead of a wall of text. A closed palette of blocks, drawn in your theme, with buttons that answer back.",
-			"version": "0.1.4",
+			"version": "0.1.5",
 			"author": {
 				"name": "Dimension"
 			},
@@ -2007,12 +2007,12 @@
 			},
 			"newer": [
 				{
-					"version": "0.8.3",
+					"version": "0.8.4",
 					"release": {
 						"source": "release",
-						"url": "https://github.com/insodimension/dimension-community/releases/download/swiss-knife-v0.8.3/swiss-knife-0.8.3.tgz",
-						"sha256": "8896f4d5d61fccc6b81a7dfc53bf080e60bf650c8124f37e7745c8c6dcd85fec",
-						"size": 2202372
+						"url": "https://github.com/insodimension/dimension-community/releases/download/swiss-knife-v0.8.4/swiss-knife-0.8.4.tgz",
+						"sha256": "fa265414ee96511788599f105dd331867ed48a1218de3d26ca45e2be02d57892",
+						"size": 2203491
 					},
 					"requires": {
 						"dimension": ">=0.12.37"
