@@ -208,7 +208,7 @@ function createReadFileTool(): ToolDefinition<typeof readFileSchema> {
 				throw new Error(`Drive file content fetch failed: ${payload?.error?.message ?? contentRes.statusText}`);
 			}
 			const mimeType = exportMimeType ?? meta.mimeType;
-			const path = await saveToDisk(contentRes, localFileName(meta.name, mimeType), signal);
+			const path = await saveToDisk(contentRes, localFileName(meta.name, mimeType, exportMimeType !== undefined), signal);
 			const name = exportMimeType ? `${meta.name} [exported from ${meta.mimeType}]` : meta.name;
 			return { content: await describeSavedFile({ path, name, mimeType }, signal) };
 		},

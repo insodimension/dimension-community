@@ -18,7 +18,7 @@ const MIN_SCAN_IMAGE_BYTES = 8_000;
 const SAVE_ROOT = join(tmpdir(), "dimension-drive-files");
 const PRIVATE_FOLDER_MODE = 0o700;
 const PRIVATE_FILE_MODE = 0o600;
-const NAME_CHARS = 120;
+const NAME_CHARS = 80;
 
 const EXTENSION_BY_MIME: Readonly<Record<string, string>> = {
 	"application/pdf": ".pdf",
@@ -40,7 +40,7 @@ export interface SavedFile {
 	readonly mimeType: string;
 }
 
-export function localFileName(name: string, mimeType: string): string {
+export function localFileName(name: string, mimeType: string, exported: boolean): string {
 	const safe =
 		name
 			.replace(/[^\p{L}\p{M}\p{N} ._()-]/gu, "_")
@@ -50,7 +50,7 @@ export function localFileName(name: string, mimeType: string): string {
 	const extension = EXTENSION_BY_MIME[mimeType];
 	if (extension === undefined) return safe;
 	const current = extname(safe).toLowerCase();
-	const alreadyNamed = current === extension || (mimeType.startsWith("text/") && current !== "");
+	const alreadyNamed = current === extension || (!exported && mimeType.startsWith("text/") && current !== "");
 	return alreadyNamed || (extension === ".jpg" && current === ".jpeg") ? safe : `${safe}${extension}`;
 }
 
@@ -119,14 +119,16 @@ function embeddedJpegs(pdf: Buffer): Buffer[] {
 
 async function scannedPages(pdf: Buffer, pages: readonly number[]): Promise<ReadContent> {
 	const images = embeddedJpegs(pdf);
-	const missing = `No extractable text on page ${pages.join(", ")}.`;
+	const missing = `Text may be missing on page ${pages.join(", ")}: it is mostly or wholly a picture.`;
 	if (images.length === 0) return [text(`${missing} The scan is stored in a form this tool cannot show.`)];
 	const shown = images.slice(0, MAX_SCAN_IMAGES);
 	const resized = await Promise.all(shown.map(bytes => resizeImage({ bytes, mimeType: "image/jpeg" })));
-	const count = shown.length < images.length ? `${shown.length} of ${images.length}` : `${shown.length}`;
+	const decoded = resized.filter(image => !image.decodeFailed);
+	if (decoded.length === 0) return [text(`${missing} The scan cannot be shown: its images are damaged.`)];
+	const count = decoded.length < images.length ? `${decoded.length} of ${images.length}` : `${decoded.length}`;
 	return [
 		text(`${missing} Scanned images in the file (${count}, in file order):`),
-		...resized.map((image): ImageContent => ({ type: "image", data: image.data, mimeType: image.mimeType })),
+		...decoded.map((image): ImageContent => ({ type: "image", data: image.data, mimeType: image.mimeType })),
 	];
 }
 
