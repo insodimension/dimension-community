@@ -3,7 +3,7 @@
 // person taps one. Nothing typed is kept: the field is emptied whenever it is left.
 import { Icon } from "@fraym/ui/icons";
 import { usePointer } from "@fraym/ui/lib/form-factor";
-import { forwardRef, type KeyboardEvent, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { type FormEvent, forwardRef, type KeyboardEvent, type RefObject, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { type EditableField, MAX_INPUT_TEXT } from "../../src/contracts";
 import type { PageInputEvent } from "../../src/input";
 import type { Point } from "./geometry";
@@ -80,12 +80,13 @@ interface SoftKeyboardProps {
 
 export const SoftKeyboard = forwardRef<SoftKeyboardHandle, SoftKeyboardProps>(function SoftKeyboard({ confirming, onInput, field, fields = NO_FIELDS, onField, onOpen }, ref) {
 	const touchScreen = usePointer() === "coarse";
-	const proxy = useRef<HTMLInputElement | null>(null);
+	const plain = useRef<HTMLInputElement | null>(null);
+	const secret = useRef<HTMLInputElement | null>(null);
+	const focused = useRef<HTMLInputElement | null>(null);
 	const sent = useRef(DELETABLE_PADDING);
 	const [open, setOpen] = useState(false);
 	const [pasting, setPasting] = useState(false);
-	/** What the field is dressed as. React writes `type` again on every render, so it has to know too. */
-	const [type, setType] = useState("password");
+	const [secretDressed, setSecretDressed] = useState(false);
 	const pasteField = useRef<HTMLTextAreaElement | null>(null);
 	const tappedAt = useRef(Number.NEGATIVE_INFINITY);
 	/** While the keyboard is up: whether the page has said, since it was raised, that a field has the focus. */
@@ -96,26 +97,27 @@ export const SoftKeyboard = forwardRef<SoftKeyboardHandle, SoftKeyboardProps>(fu
 		tappedAt.current = Number.NEGATIVE_INFINITY;
 	};
 
-	const restorePadding = () => {
-		if (proxy.current !== null) proxy.current.value = DELETABLE_PADDING;
+	const restorePadding = (input: HTMLInputElement) => {
+		input.value = DELETABLE_PADDING;
 		sent.current = DELETABLE_PADDING;
 	};
 	const dress = (target: EditableField) => {
-		const input = proxy.current;
-		if (input === null) return;
-		const kind = target.type === "password" ? "password" : "text";
+		const hidden = target.type === "password";
+		const input = (hidden ? secret : plain).current;
+		if (input === null) return null;
+		setSecretDressed(hidden);
 		const inputMode = target.inputMode || TYPE_KEYBOARDS[target.type] || "";
 		const autocomplete = target.autocomplete || "off";
-		input.type = kind;
-		setType(kind);
 		if (input.inputMode !== inputMode) input.inputMode = inputMode;
 		if (input.getAttribute("autocomplete") !== autocomplete) input.setAttribute("autocomplete", autocomplete);
+		return input;
 	};
+	const inputFor = (target: EditableField | undefined) => (target === undefined ? plain.current : dress(target));
 	const raise = (target: EditableField) => {
-		dress(target);
+		const input = dress(target);
 		// A keyboard the person put away leaves the field focused, and focusing it again would not bring it back.
-		proxy.current?.blur();
-		proxy.current?.focus({ preventScroll: true });
+		input?.blur();
+		input?.focus({ preventScroll: true });
 		spendTap();
 		onField?.(target);
 	};
@@ -131,26 +133,29 @@ export const SoftKeyboard = forwardRef<SoftKeyboardHandle, SoftKeyboardProps>(fu
 	// The page's own word: a field a tap reached that no list named (an iframe's) raises the keyboard, one the page let go of puts it away.
 	useEffect(() => {
 		if (field === undefined) {
-			if (raised.current?.answered) proxy.current?.blur();
+			if (raised.current?.answered) focused.current?.blur();
 			return;
 		}
-		if (open) dress(field);
-		else if (performance.now() - tappedAt.current < TAP_ANSWER_MS) raise(field);
+		if (open) {
+			const input = dress(field);
+			if (input !== focused.current) input?.focus({ preventScroll: true });
+		} else if (performance.now() - tappedAt.current < TAP_ANSWER_MS) raise(field);
 		if (raised.current !== null) raised.current.answered = true;
 	}, [fieldKey]);
 	const typing = open || pasting;
 	useLayoutEffect(() => onOpen?.(typing), [typing]);
 	if (!touchScreen) return null;
 
-	const changeOpen = (next: boolean) => {
-		restorePadding();
+	const changeOpen = (input: HTMLInputElement, next: boolean) => {
+		focused.current = next ? input : null;
+		restorePadding(input);
 		setOpen(next);
 	};
-	const forwardEdit = () => {
-		const value = proxy.current?.value ?? "";
+	const forwardEdit = ({ currentTarget }: FormEvent<HTMLInputElement>) => {
+		const { value } = currentTarget;
 		for (const event of keyboardEdits(sent.current, value)) onInput(event);
 		sent.current = value;
-		if (value.length < DELETABLE_PADDING.length) restorePadding();
+		if (value.length < DELETABLE_PADDING.length) restorePadding(currentTarget);
 	};
 	const forwardKey = (event: KeyboardEvent<HTMLInputElement>) => {
 		const passed = PASSED_KEYS[event.key];
@@ -158,11 +163,11 @@ export const SoftKeyboard = forwardRef<SoftKeyboardHandle, SoftKeyboardProps>(fu
 		event.preventDefault();
 		if (confirming && (event.key === "Tab" || event.key === "Enter")) return;
 		for (const stroke of keyStroke(event.key, passed.keyCode, passed.text)) onInput(stroke);
-		restorePadding();
+		restorePadding(event.currentTarget);
 	};
 	const closePaste = () => {
 		// The keyboard stays up for the page's field, inside the person's own tap.
-		proxy.current?.focus({ preventScroll: true });
+		inputFor(field)?.focus({ preventScroll: true });
 		setPasting(false);
 	};
 	const paste = (text: string) => {
@@ -170,31 +175,37 @@ export const SoftKeyboard = forwardRef<SoftKeyboardHandle, SoftKeyboardProps>(fu
 		closePaste();
 	};
 
+	const hiddenInput = (input: RefObject<HTMLInputElement | null>, type: "text" | "password") => (
+		<input
+			key={type}
+			ref={input}
+			type={type}
+			className="bx-soft-keyboard-field"
+			aria-label="Type on the page"
+			tabIndex={-1}
+			autoComplete="off"
+			autoCapitalize="none"
+			autoCorrect="off"
+			spellCheck={false}
+			enterKeyHint="enter"
+			defaultValue={DELETABLE_PADDING}
+			onFocus={({ currentTarget }) => {
+				raised.current = { answered: field !== undefined };
+				changeOpen(currentTarget, true);
+			}}
+			onBlur={({ currentTarget }) => {
+				raised.current = null;
+				changeOpen(currentTarget, false);
+			}}
+			onInput={forwardEdit}
+			onKeyDown={forwardKey}
+		/>
+	);
+
 	return (
 		<div className="bx-soft-keyboard">
-			<input
-				ref={proxy}
-				type={type}
-				className="bx-soft-keyboard-field"
-				aria-label="Type on the page"
-				tabIndex={-1}
-				autoComplete="off"
-				autoCapitalize="none"
-				autoCorrect="off"
-				spellCheck={false}
-				enterKeyHint="enter"
-				defaultValue={DELETABLE_PADDING}
-				onFocus={() => {
-					raised.current = { answered: field !== undefined };
-					changeOpen(true);
-				}}
-				onBlur={() => {
-					raised.current = null;
-					changeOpen(false);
-				}}
-				onInput={forwardEdit}
-				onKeyDown={forwardKey}
-			/>
+			{(secretDressed || field?.type === "password" || fields.some(entry => entry.type === "password")) && hiddenInput(secret, "password")}
+			{hiddenInput(plain, "text")}
 			{pasting ? (
 				<div className="bx-paste">
 					{/* A sandboxed View may not read the clipboard: the person pastes, here. */}
@@ -247,9 +258,8 @@ export const SoftKeyboard = forwardRef<SoftKeyboardHandle, SoftKeyboardProps>(fu
 						onMouseDown={event => event.preventDefault()}
 						onClick={() => {
 							spendTap();
-							if (open) return proxy.current?.blur();
-							if (field !== undefined) dress(field);
-							proxy.current?.focus({ preventScroll: true });
+							if (open) return focused.current?.blur();
+							inputFor(field)?.focus({ preventScroll: true });
 						}}
 					>
 						<Icon name="keyboard" size={18} strokeWidth={2} aria-hidden="true" />

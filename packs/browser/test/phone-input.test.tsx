@@ -251,6 +251,86 @@ describe("a keyboard raised by a tap", () => {
 	});
 });
 
+const numberField: EditableField = { box: { x: 10, y: 60, width: 200, height: 30 }, type: "text", inputMode: "numeric", autocomplete: "one-time-code" };
+const passwordField: EditableField = { box: { x: 10, y: 110, width: 200, height: 30 }, type: "password", inputMode: "", autocomplete: "current-password" };
+
+/** Chromium gives an input that was ever `password` the password keyboard for good, so what each one has been is kept. */
+async function kinds(fields: readonly EditableField[]) {
+	screen(true);
+	const handle = createRef<SoftKeyboardHandle>();
+	const element = (next: EditableField | undefined) => <SoftKeyboard ref={handle} confirming={false} onInput={() => {}} field={next} fields={fields} />;
+	const dom = await mount(element(undefined));
+	const inputs = () => dom.find("input") as HTMLInputElement[];
+	const everSecret = new Set<Element>();
+	const note = () => {
+		for (const input of inputs()) if (input.type === "password") everSecret.add(input);
+	};
+	note();
+	let focused: HTMLInputElement | null = null;
+	const prototype = window.HTMLInputElement.prototype;
+	prototype.focus = function focus(this: HTMLInputElement) {
+		if (focused === this) return;
+		focused?.blur();
+		focused = this;
+		note();
+		Object.assign(this, { attachEvent: () => {}, detachEvent: () => {} });
+		this.dispatchEvent(new window.Event("focusin", { bubbles: true }));
+	};
+	prototype.blur = function blur(this: HTMLInputElement) {
+		if (focused !== this) return;
+		focused = null;
+		this.dispatchEvent(new window.Event("focusout", { bubbles: true }));
+	};
+	return {
+		passwordInputs: () => inputs().filter(input => input.type === "password").length,
+		tap: async ({ box }: EditableField) => {
+			await dom.act(() => handle.current?.tap({ x: box.x + 1, y: box.y + 1 }));
+			note();
+		},
+		report: async (next: EditableField) => {
+			await dom.rerender(element(next));
+			note();
+		},
+		keyboard: () => {
+			if (focused === null) throw new Error("no input has the keyboard");
+			return { type: focused.type, inputMode: focused.inputMode, autocomplete: focused.getAttribute("autocomplete"), hasBeenPassword: everSecret.has(focused) };
+		},
+	};
+}
+
+describe("the kind of keyboard each field gets", () => {
+	test("is the number pad for a code field, from an input that was never a password", async () => {
+		const view = await kinds([numberField]);
+		expect(view.passwordInputs()).toBe(0);
+
+		await view.tap(numberField);
+
+		expect(view.keyboard()).toEqual({ type: "text", inputMode: "numeric", autocomplete: "one-time-code", hasBeenPassword: false });
+	});
+
+	test("stays right on a sign-in page, moving between the password and the code both ways", async () => {
+		const view = await kinds([numberField, passwordField]);
+		await view.tap(passwordField);
+		expect(view.keyboard()).toMatchObject({ type: "password", autocomplete: "current-password" });
+
+		await view.tap(numberField);
+		expect(view.keyboard()).toMatchObject({ type: "text", inputMode: "numeric", hasBeenPassword: false });
+
+		await view.report(passwordField);
+		expect(view.keyboard()).toMatchObject({ type: "password" });
+		await view.report(numberField);
+		expect(view.keyboard()).toMatchObject({ type: "text", hasBeenPassword: false });
+	});
+
+	test("is a password keyboard for a password field no list named", async () => {
+		const view = await kinds([]);
+		await view.tap(passwordField);
+		await view.report(passwordField);
+
+		expect(view.keyboard()).toMatchObject({ type: "password", autocomplete: "current-password" });
+	});
+});
+
 interface Finger {
 	down(x: number, y: number, id?: number): Promise<void>;
 	move(x: number, y: number, id?: number): Promise<void>;
