@@ -292,7 +292,7 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
   const server = new McpServer({ name: "dimension-community-browser", version: "0.1.0" });
   const hostSessions = new HostSessions(async reference => {
     if (server.server.getClientCapabilities()?.extensions?.[ARTIFACTORY_HOST_CONTEXT_EXTENSION_ID] === undefined) return undefined;
-    const context = await server.server.request({ method: ARTIFACTORY_HOST_CONTEXT_READ_METHOD, params: reference }, hostContextSchema, { timeout: HOST_CONTEXT_TIMEOUT_MS });
+    const context = await server.server.request({ method: ARTIFACTORY_HOST_CONTEXT_READ_METHOD, params: { ...reference } }, hostContextSchema, { timeout: HOST_CONTEXT_TIMEOUT_MS });
     return context.activity;
   });
   if (runtime instanceof BrowserRuntime) runtime.hostSessions = hostSessions;

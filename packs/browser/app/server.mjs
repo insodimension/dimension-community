@@ -17936,7 +17936,7 @@ var Room = class {
     if (this.#sampling) return;
     this.#sampling = true;
     try {
-      const state = await this.source.liveState(this.browserId, this.session, this.clients.values().some((client) => client.remote));
+      const state = await this.source.liveState(this.browserId, this.session, [...this.clients].some((client) => client.remote));
       const json = JSON.stringify(state);
       if (this.#last !== void 0 && json === this.#last.json) return;
       const message = encode2(KIND_STATE, state);
@@ -18513,7 +18513,7 @@ async function createBrowserServer(options = {}) {
   const server2 = new McpServer({ name: "dimension-community-browser", version: "0.1.0" });
   const hostSessions = new HostSessions(async (reference) => {
     if (server2.server.getClientCapabilities()?.extensions?.[ARTIFACTORY_HOST_CONTEXT_EXTENSION_ID] === void 0) return void 0;
-    const context = await server2.server.request({ method: ARTIFACTORY_HOST_CONTEXT_READ_METHOD, params: reference }, hostContextSchema, { timeout: HOST_CONTEXT_TIMEOUT_MS });
+    const context = await server2.server.request({ method: ARTIFACTORY_HOST_CONTEXT_READ_METHOD, params: { ...reference } }, hostContextSchema, { timeout: HOST_CONTEXT_TIMEOUT_MS });
     return context.activity;
   });
   if (runtime instanceof BrowserRuntime) runtime.hostSessions = hostSessions;

@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import type { NativePicker } from "../src/contracts";
+import { createRef } from "react";
+import type { EditableField, NativePicker, Viewport } from "../src/contracts";
 import type { PageInputEvent } from "../src/input";
 import { PageView } from "../app/view/page-view";
-import { keyboardEdits, SoftKeyboard } from "../app/view/soft-keyboard";
+import { keyboardEdits, SoftKeyboard, type SoftKeyboardHandle } from "../app/view/soft-keyboard";
 import { type Dom, mount, unmountAll } from "./dom-harness";
 
 const restores: Array<() => void> = [];
@@ -131,6 +132,108 @@ describe("the phone's keyboard", () => {
 	});
 });
 
+const addressField: EditableField = { box: { x: 10, y: 10, width: 200, height: 30 }, type: "text", inputMode: "", autocomplete: "" };
+const sameField = (): EditableField => ({ ...addressField, box: { ...addressField.box } });
+
+async function phone(field: EditableField | undefined, fields: readonly EditableField[]) {
+	screen(true);
+	const handle = createRef<SoftKeyboardHandle>();
+	const element = (next: EditableField | undefined) => <SoftKeyboard ref={handle} confirming={false} onInput={() => {}} field={next} fields={fields} />;
+	const dom = await mount(element(field));
+	const proxy = dom.find("input")[0] as Element;
+	let focused = false;
+	let raised = 0;
+	const blur = () => {
+		if (!focused) return;
+		focused = false;
+		proxy.dispatchEvent(new window.Event("focusout", { bubbles: true }));
+	};
+	Object.assign(proxy, {
+		attachEvent: () => {},
+		detachEvent: () => {},
+		focus: () => {
+			if (focused) return;
+			focused = true;
+			raised += 1;
+			proxy.dispatchEvent(new window.Event("focusin", { bubbles: true }));
+		},
+		blur,
+	});
+	return {
+		dom,
+		timesRaised: () => raised,
+		toggle: () => dom.find("button[aria-pressed]")[0] as Element,
+		tap: (x: number, y: number) => dom.act(() => handle.current?.tap({ x, y })),
+		report: (next: EditableField | undefined) => dom.rerender(element(next)),
+		click: (label: string) => dom.click(dom.find("button").find(button => button.textContent === label) as Element),
+		loseFocus: () => dom.act(blur),
+	};
+}
+
+describe("a keyboard the person put away", () => {
+	test("stays away after Hide keyboard while the page keeps reporting the tapped field, even once it moves", async () => {
+		const view = await phone(addressField, [addressField]);
+		await view.tap(20, 20);
+		await view.click("Hide keyboard");
+
+		await view.report(sameField());
+		await view.report({ ...addressField, box: { ...addressField.box, y: 200 } });
+
+		expect(view.timesRaised()).toBe(1);
+		expect(view.toggle().textContent).toBe("Keyboard");
+	});
+
+	test("does not take the focus back from the Paste box", async () => {
+		const view = await phone(addressField, [addressField]);
+		await view.tap(20, 20);
+		await view.click("Paste");
+		await view.loseFocus();
+
+		await view.report(sameField());
+
+		expect(view.timesRaised()).toBe(1);
+		expect(view.dom.find("textarea")).toHaveLength(1);
+	});
+
+	test("stays away after a tap outside every field", async () => {
+		const view = await phone(addressField, [addressField]);
+		await view.tap(20, 20);
+		await view.click("Hide keyboard");
+
+		await view.tap(700, 500);
+		await view.report(sameField());
+
+		expect(view.timesRaised()).toBe(1);
+		expect(view.toggle().textContent).toBe("Keyboard");
+	});
+});
+
+describe("a keyboard raised by a tap", () => {
+	test("goes away when the page lets go of a field it had already reported before the tap", async () => {
+		const view = await phone(addressField, [addressField]);
+		await view.tap(20, 20);
+
+		await view.report(undefined);
+
+		expect(view.toggle().textContent).toBe("Keyboard");
+	});
+
+	test("comes up once for a field no list named, leaves with it, and does not return without another tap", async () => {
+		const view = await phone(undefined, []);
+		await view.tap(20, 20);
+		await view.report(addressField);
+		await view.report(sameField());
+		expect(view.timesRaised()).toBe(1);
+		expect(view.toggle().textContent).toBe("Hide keyboard");
+
+		await view.report(undefined);
+		expect(view.toggle().textContent).toBe("Keyboard");
+
+		await view.report(sameField());
+		expect(view.timesRaised()).toBe(1);
+	});
+});
+
 interface Finger {
 	down(x: number, y: number, id?: number): Promise<void>;
 	move(x: number, y: number, id?: number): Promise<void>;
@@ -138,11 +241,14 @@ interface Finger {
 	cancel(x: number, y: number, id?: number): Promise<void>;
 }
 
-async function page(picker: NativePicker | null = null): Promise<{ sent: PageInputEvent[]; finger: Finger; wait: (ms: number) => Promise<void>; dom: Dom }> {
+async function page(
+	picker: NativePicker | null = null,
+	viewport: Viewport = { width: 1600, height: 1200 },
+): Promise<{ sent: PageInputEvent[]; finger: Finger; wait: (ms: number) => Promise<void>; dom: Dom }> {
 	screen(false);
 	const sent: PageInputEvent[] = [];
 	const dom = await mount(
-		<PageView picture={{ viewport: { width: 1600, height: 1200 } }} canvas={() => {}} viewport={{ width: 1600, height: 1200 }} mode="live" picker={picker} label="page" onInput={event => sent.push(event)} onResize={() => {}} />,
+		<PageView picture={{ viewport }} canvas={() => {}} viewport={viewport} mode="live" picker={picker} label="page" onInput={event => sent.push(event)} onResize={() => {}} />,
 	);
 	Object.assign(window.HTMLElement.prototype, { setPointerCapture() {} });
 	const advance = clock();
@@ -219,6 +325,21 @@ describe("a finger on the page", () => {
 		await wait(5_000);
 
 		expect(sent).toEqual([]);
+	});
+
+	test.each([
+		{ name: "steps of 0.4 of a page pixel", pageWidth: 800, step: 0.4, moves: 200, scrolled: 80 },
+		{ name: "steps of a third of a page pixel, as under a 3x zoom", pageWidth: 800 / 3, step: 1, moves: 100, scrolled: 100 / 3 },
+	])("a slow drag in $name scrolls the whole distance", async ({ pageWidth, step, moves, scrolled }) => {
+		const { sent, finger } = await page(null, { width: pageWidth, height: pageWidth * 0.75 });
+		await finger.down(400, 300);
+		await finger.move(400, 290);
+		sent.length = 0;
+
+		for (let count = 1; count <= moves; count += 1) await finger.move(400, 290 - step * count);
+
+		const total = sent.reduce((sum, event) => sum + (event.kind === "wheel" ? event.deltaY : 0), 0);
+		expect(Math.abs(total - scrolled)).toBeLessThanOrEqual(1);
 	});
 
 	test("a tap beside an open list closes it instead of clicking what is under the finger", async () => {

@@ -1,6 +1,18 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import {
+	closeSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	openSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	truncateSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { zipSync } from "fflate";
@@ -16,7 +28,7 @@ const CUT = 50_000;
 const sandbox = mkdtempSync(join(tmpdir(), "drive-read-test-"));
 const home = join(sandbox, "home");
 const temp = join(sandbox, "temp");
-const saveRoot = join(temp, "dimension-drive-files");
+const saveRoot = join(home, ".cache", "dimension-google-drive", "files");
 const ENV: Record<string, string> = {
 	HOME: home,
 	USERPROFILE: home,
@@ -34,6 +46,7 @@ interface ReadTool {
 interface Served {
 	name: string;
 	mimeType: string;
+	size?: string;
 	body: (fetchSignal: AbortSignal | null | undefined) => Uint8Array | ReadableStream<Uint8Array>;
 }
 
@@ -51,6 +64,7 @@ beforeAll(async () => {
 		JSON.stringify({ access: TOKEN, refresh: "r", expires: Date.now() + 86_400_000, clientId: "c" }),
 	);
 	Object.assign(process.env, ENV);
+	if (homedir() !== home) throw new Error(`the tool would write under ${homedir()}, not the temporary home`);
 	const extension = (await import("../index")).default;
 	const tools = new Map<string, ReadTool>();
 	await extension({
@@ -79,8 +93,10 @@ beforeEach(() => {
 		}
 		if (!url.startsWith("https://www.googleapis.com/drive/v3/files/")) throw new Error(`unexpected fetch ${url}`);
 		requested.push(url);
-		if (url.includes("?fields=")) {
-			return Response.json({ id: "f", name: served.name, mimeType: served.mimeType });
+		const fields = new URL(url).searchParams.get("fields");
+		if (fields !== null) {
+			const size = fields.split(",").includes("size") ? served.size : undefined;
+			return Response.json({ id: "f", name: served.name, mimeType: served.mimeType, size });
 		}
 		return new Response(served.body(init?.signal));
 	}) as typeof fetch);
@@ -407,25 +423,30 @@ describe("saved file names", () => {
 	}
 });
 
+async function expectNothingLeft(
+	file: { name: string; mimeType: string },
+	body: (controller: AbortController, fetchSignal: AbortSignal | null | undefined) => ReadableStream<Uint8Array>,
+	message: RegExp,
+): Promise<void> {
+	const before = savedFolders();
+	const controller = new AbortController();
+	served = { ...file, body: signal => body(controller, signal) };
+	const failure = await readTool.execute("call", { fileId: "f" }, controller.signal).then(
+		() => "the download was reported as complete",
+		(error: Error) => error.message,
+	);
+	expect(failure).toMatch(message);
+	expect(savedFolders()).toEqual(before);
+}
+
+const HALF = { name: "half.bin", mimeType: "application/octet-stream" };
+
 describe("a download that does not finish", () => {
-	async function expectNothingLeft(
-		body: (controller: AbortController, fetchSignal: AbortSignal | null | undefined) => ReadableStream<Uint8Array>,
-		message: RegExp,
-	): Promise<void> {
-		const before = savedFolders();
-		const controller = new AbortController();
-		served = { name: "half.bin", mimeType: "application/octet-stream", body: signal => body(controller, signal) };
-		const failure = await readTool.execute("call", { fileId: "f" }, controller.signal).then(
-			() => "the download was reported as complete",
-			(error: Error) => error.message,
-		);
-		expect(failure).toMatch(message);
-		expect(savedFolders()).toEqual(before);
-	}
 
 	test("a connection that drops midway leaves no folder", async () => {
 		let pulls = 0;
 		await expectNothingLeft(
+			HALF,
 			() =>
 				new ReadableStream({
 					pull(stream) {
@@ -440,6 +461,7 @@ describe("a download that does not finish", () => {
 	test("an abort midway leaves no folder", async () => {
 		let pulls = 0;
 		await expectNothingLeft(
+			HALF,
 			(controller, fetchSignal) =>
 				new ReadableStream({
 					start(stream) {
@@ -453,4 +475,129 @@ describe("a download that does not finish", () => {
 			/abort/i,
 		);
 	});
+});
+
+const LIMIT = 200 * 1024 * 1024;
+
+describe("the 200 MiB download limit", () => {
+	test("a file Drive reports as one byte over is refused before its content is asked for", async () => {
+		served = { ...HALF, size: String(LIMIT + 1), body: () => utf8("payload") };
+		await expect(readTool.execute("call", { fileId: "f" })).rejects.toThrow(/is over 200/);
+		expect(requested).toHaveLength(1);
+		expect(requested[0]).toContain("?fields=");
+	});
+
+	test("a file Drive reports as exactly the limit is downloaded", async () => {
+		served = { ...HALF, size: String(LIMIT), body: () => utf8("payload") };
+		await readTool.execute("call", { fileId: "f" });
+		expect(requested.at(-1)).toEndWith("?alt=media");
+	});
+
+	test("a Google export, which reports no size, is stopped while streaming and leaves no folder", async () => {
+		const mebibyte = new Uint8Array(1024 * 1024);
+		let sent = 0;
+		await expectNothingLeft(
+			{ name: "Huge notes", mimeType: DOC },
+			() =>
+				new ReadableStream({
+					pull(stream) {
+						if (sent++ < 260) stream.enqueue(mebibyte);
+						else stream.close();
+					},
+				}),
+			/is over 200/,
+		);
+	}, 60_000);
+});
+
+describe("the saved files folder", () => {
+	const HOUR_MS = 60 * 60 * 1000;
+
+	beforeEach(() => {
+		rmSync(saveRoot, { recursive: true, force: true });
+	});
+
+	function plant(label: string, bytes: number, hoursOld: number): void {
+		const folder = join(saveRoot, label);
+		const file = join(folder, "kept.bin");
+		mkdirSync(folder, { recursive: true });
+		writeFileSync(file, "");
+		truncateSync(file, bytes);
+		const then = new Date(Date.now() - hoursOld * HOUR_MS);
+		utimesSync(file, then, then);
+		utimesSync(folder, then, then);
+	}
+
+	test("reading an unchanged file again keeps one copy; changed content is saved beside it", async () => {
+		const first = await read("note.txt", "text/plain", utf8("one"));
+		const again = await read("note.txt", "text/plain", utf8("one"));
+		expect(again.path).toBe(first.path);
+		expect(savedFolders()).toEqual([basename(dirname(first.path))]);
+
+		const changed = await read("note.txt", "text/plain", utf8("two"));
+		expect(changed.path).not.toBe(first.path);
+		expect(readFileSync(first.path, "utf8")).toBe("one");
+		expect(readFileSync(changed.path, "utf8")).toBe("two");
+		expect(savedFolders()).toHaveLength(2);
+	});
+
+	test("reading an unchanged file again works while the saved copy is open for reading", async () => {
+		const first = await read("open.txt", "text/plain", utf8("still being read"));
+		const held = openSync(first.path, "r");
+		try {
+			const again = await read("open.txt", "text/plain", utf8("still being read"));
+			expect(again.path).toBe(first.path);
+			expect(readFileSync(held, "utf8")).toBe("still being read");
+			expect(savedFolders()).toEqual([basename(dirname(first.path))]);
+		} finally {
+			closeSync(held);
+		}
+	});
+
+	test("a file over a week old is removed by the next read, a younger one is kept", async () => {
+		plant("planted-8-days", 10, 8 * 24);
+		plant("planted-2-days", 10, 2 * 24);
+		await read("other.txt", "text/plain", utf8("x"));
+		expect(savedFolders().filter(name => name.startsWith("planted-"))).toEqual(["planted-2-days"]);
+	});
+
+	const overTheTotal: { label: string; files: [string, number, number][]; kept: string[] }[] = [
+		{
+			label: "removes only the oldest when that brings the total under 1 GB",
+			files: [
+				["planted-a-newer", 500_000_000, 2 * 24],
+				["planted-b-oldest", 400_000_000, 3 * 24],
+				["planted-c-recent", 400_000_000, 1],
+			],
+			kept: ["planted-a-newer", "planted-c-recent"],
+		},
+		{
+			label: "removes nothing at exactly 1 GB",
+			files: [
+				["planted-a", 600_000_000, 3 * 24],
+				["planted-b", 400_000_000, 2 * 24],
+			],
+			kept: ["planted-a", "planted-b"],
+		},
+		{
+			label: "removes every old file but never one under a day old, even when that one alone is over 1 GB",
+			files: [
+				["planted-old-a", 100_000_000, 3 * 24],
+				["planted-old-b", 100_000_000, 2 * 24],
+				["planted-recent", 1_100_000_000, 23],
+			],
+			kept: ["planted-recent"],
+		},
+	];
+	for (const item of overTheTotal) {
+		test(`the total size bound ${item.label}`, async () => {
+			for (const [label, bytes, hoursOld] of item.files) plant(label, bytes, hoursOld);
+			try {
+				await read("other.txt", "text/plain", utf8("x"));
+				expect(savedFolders().filter(name => name.startsWith("planted-"))).toEqual(item.kept);
+			} finally {
+				rmSync(saveRoot, { recursive: true, force: true });
+			}
+		}, 60_000);
+	}
 });

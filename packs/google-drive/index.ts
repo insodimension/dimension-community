@@ -10,7 +10,13 @@ import { join } from "node:path";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import type { ToolDefinition } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { type } from "arktype";
-import { describeSavedFile, localFileName, saveToDisk } from "./content";
+import {
+	describeSavedFile,
+	localFileName,
+	MAX_DOWNLOAD_BYTES,
+	overDownloadLimit,
+	saveToDisk,
+} from "./content";
 
 // MUST match `connect.configTarget` in fraym.plugin.json — the connect flow
 // (packages/engine/src/plugin-oauth.ts) writes the credential there; this is
@@ -198,6 +204,8 @@ function createReadFileTool(): ToolDefinition<typeof readFileSchema> {
 				"files.get",
 				{ signal },
 			);
+			// Google's own documents report no size: the download counts their bytes.
+			if (Number(meta.size ?? 0) > MAX_DOWNLOAD_BYTES) throw overDownloadLimit(meta.name);
 			const exportMimeType = EXPORT_MIME_TYPE[meta.mimeType];
 			const contentPath = exportMimeType
 				? `/files/${encodeURIComponent(params.fileId)}/export?mimeType=${encodeURIComponent(exportMimeType)}`

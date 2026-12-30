@@ -315,7 +315,7 @@ class Room {
 		if (this.#sampling) return;
 		this.#sampling = true;
 		try {
-			const state = await this.source.liveState(this.browserId, this.session, this.clients.values().some((client) => client.remote));
+			const state = await this.source.liveState(this.browserId, this.session, [...this.clients].some((client) => client.remote));
 			const json = JSON.stringify(state);
 			if (this.#last !== undefined && json === this.#last.json) return;
 			const message = encode(KIND_STATE, state);

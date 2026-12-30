@@ -25,6 +25,9 @@ interface Gesture {
 	readonly startY: number;
 	lastX: number;
 	lastY: number;
+	/** The part of a page pixel the finger has moved and the page has not been sent yet. */
+	restX: number;
+	restY: number;
 	/** `pinching`: a second finger came down; the page gets nothing more from this touch. */
 	phase: "pressed" | "panning" | "dragging" | "pinching";
 	holdTimer: number;
@@ -59,8 +62,12 @@ export function useTouchInput(options: TouchInputOptions): TouchInput {
 			if (page === null || at === null) return;
 			const left = latest.current.zoom.pan(clientX - gesture.lastX, clientY - gesture.lastY);
 			const scale = viewportPixelsPerSeatPixel(page.getBoundingClientRect(), latest.current.viewport);
-			const deltaX = Math.round((0 - left.x) * scale);
-			const deltaY = Math.round((0 - left.y) * scale);
+			gesture.restX -= left.x * scale;
+			gesture.restY -= left.y * scale;
+			const deltaX = Math.round(gesture.restX);
+			const deltaY = Math.round(gesture.restY);
+			gesture.restX -= deltaX;
+			gesture.restY -= deltaY;
 			if (deltaX !== 0 || deltaY !== 0) latest.current.onInput({ kind: "wheel", ...at, deltaX, deltaY });
 		};
 		const release = (event: PointerEvent<HTMLElement>): Gesture | null => {
@@ -91,7 +98,7 @@ export function useTouchInput(options: TouchInputOptions): TouchInput {
 					return;
 				}
 				if (!latest.current.live) return;
-				const gesture: Gesture = { pointerId, startX: clientX, startY: clientY, lastX: clientX, lastY: clientY, phase: "pressed", holdTimer: 0, second: null };
+				const gesture: Gesture = { pointerId, startX: clientX, startY: clientY, lastX: clientX, lastY: clientY, restX: 0, restY: 0, phase: "pressed", holdTimer: 0, second: null };
 				gesture.holdTimer = window.setTimeout(() => {
 					gesture.phase = "dragging";
 					press("move", clientX, clientY, 0);

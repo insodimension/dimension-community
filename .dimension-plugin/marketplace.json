@@ -192,8 +192,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/browser-v0.9.34/browser-0.9.34.tgz",
-				"sha256": "3344c892499a1f294835f38c602768c3808858db5d62d256e4a36648363a7815",
-				"size": 2048268
+				"sha256": "06d8fc62fe558484a4fb9142cd98b2c8fea4582b7c72c093477e107e5f5c4594",
+				"size": 2049799
 			},
 			"pluginId": "browser",
 			"title": "Browser",
@@ -1158,8 +1158,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/google-drive-v0.1.8/google-drive-0.1.8.tgz",
-				"sha256": "033ee7a314492aa830ae9b4a648cced940a7afcb30f2066b75ec648b154c976e",
-				"size": 19749
+				"sha256": "ba7bfa73759fb7192da3909bee33d0961dcadb5ed80e68ba0b5e219b586ce830",
+				"size": 22393
 			},
 			"pluginId": "google-drive",
 			"title": "Google Drive",

@@ -91,6 +91,11 @@ export const SoftKeyboard = forwardRef<SoftKeyboardHandle, SoftKeyboardProps>(fu
 	/** While the keyboard is up: whether the page has said, since it was raised, that a field has the focus. */
 	const raised = useRef<{ answered: boolean } | null>(null);
 
+	/** One tap raises the keyboard once, and no more once the person has put it away or opened Paste. */
+	const spendTap = () => {
+		tappedAt.current = Number.NEGATIVE_INFINITY;
+	};
+
 	const restorePadding = () => {
 		if (proxy.current !== null) proxy.current.value = DELETABLE_PADDING;
 		sent.current = DELETABLE_PADDING;
@@ -111,7 +116,7 @@ export const SoftKeyboard = forwardRef<SoftKeyboardHandle, SoftKeyboardProps>(fu
 		// A keyboard the person put away leaves the field focused, and focusing it again would not bring it back.
 		proxy.current?.blur();
 		proxy.current?.focus({ preventScroll: true });
-		raised.current = { answered: false };
+		spendTap();
 		onField?.(target);
 	};
 	useImperativeHandle(ref, () => ({
@@ -121,6 +126,8 @@ export const SoftKeyboard = forwardRef<SoftKeyboardHandle, SoftKeyboardProps>(fu
 			if (target !== undefined) raise(target);
 		},
 	}));
+	// Every state the page sends is a new object: only another field, or one that moved, is news.
+	const fieldKey = JSON.stringify(field);
 	// The page's own word: a field a tap reached that no list named (an iframe's) raises the keyboard, one the page let go of puts it away.
 	useEffect(() => {
 		if (field === undefined) {
@@ -130,7 +137,7 @@ export const SoftKeyboard = forwardRef<SoftKeyboardHandle, SoftKeyboardProps>(fu
 		if (open) dress(field);
 		else if (performance.now() - tappedAt.current < TAP_ANSWER_MS) raise(field);
 		if (raised.current !== null) raised.current.answered = true;
-	}, [field]);
+	}, [fieldKey]);
 	const typing = open || pasting;
 	useLayoutEffect(() => onOpen?.(typing), [typing]);
 	if (!touchScreen) return null;
@@ -220,7 +227,15 @@ export const SoftKeyboard = forwardRef<SoftKeyboardHandle, SoftKeyboardProps>(fu
 			) : (
 				<>
 					{(open || field !== undefined) && (
-						<button type="button" className="bx-soft-keyboard-toggle" onPointerDown={event => event.preventDefault()} onClick={() => setPasting(true)}>
+						<button
+							type="button"
+							className="bx-soft-keyboard-toggle"
+							onPointerDown={event => event.preventDefault()}
+							onClick={() => {
+								spendTap();
+								setPasting(true);
+							}}
+						>
 							<Icon name="copy" size={18} strokeWidth={2} aria-hidden="true" />
 							Paste
 						</button>
@@ -231,6 +246,7 @@ export const SoftKeyboard = forwardRef<SoftKeyboardHandle, SoftKeyboardProps>(fu
 						aria-pressed={open}
 						onPointerDown={event => event.preventDefault()}
 						onClick={() => {
+							spendTap();
 							if (open) return proxy.current?.blur();
 							if (field !== undefined) dress(field);
 							proxy.current?.focus({ preventScroll: true });

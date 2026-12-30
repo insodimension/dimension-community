@@ -11,7 +11,7 @@ access level chosen at connect time:
 **Always (read-only scope, the default):**
 
 - `google_drive_list_files({ query?, pageSize? })` — list/search files, newest-modified first.
-- `google_drive_read_file({ fileId })` — read a file's content as text.
+- `google_drive_read_file({ fileId })` — read a file: its text or image, and a local copy.
 
 **Only with a full-access connection** (the "Full access" choice in the
 connect dialog — `drive` scope):
@@ -58,14 +58,20 @@ Quote the exact `fileId` from a list result before reading it — never guess on
 
 ## Reading files
 
-`google_drive_read_file` handles both cases transparently:
+`google_drive_read_file` saves the file on this computer and answers with its path and what it holds:
 
-- **Plain files** (PDFs, text, code, images-as-bytes) — downloaded raw.
-- **Native Google Docs/Sheets/Slides** have no raw bytes; they're auto-**exported**
-  (Docs/Slides → plain text, Sheets → CSV) so the content is always readable text.
+- **Text and code** — the text itself.
+- **PDF and Office files** — the extracted text (none from a file over 50MB). PDF pages that are scans come back
+  as images, at most 5.
+- **Images** — returned as images.
+- **Anything else** (video, archives) — only the saved path; no content is shown.
+- **Native Google Docs/Sheets/Slides/Drawings** have no raw bytes; they are **exported** first (Docs/Slides →
+  plain text, Sheets → CSV, Drawings → PNG).
 
-Content over ~200KB is truncated — say so if you hit the limit and the user
-needs the rest (there's no partial-range read yet; note it as a known gap).
+Text is cut at 50KB. The note at the cut names what to pass to `read` to go on from there (the saved path and line);
+use it when the answer needs the rest. A file over 200MB is not downloaded.
+
+The saved copy is temporary: after a day it may be removed. If the path is gone, read the file from Drive again.
 
 ## Safety / privacy
 

@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, mkdtemp, readdir, rename, rm, stat, utimes } from "node:fs/promises";
+import { homedir } from "node:os";
 import { extname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { ImageContent, TextContent } from "@oh-my-pi/pi-ai";
@@ -15,7 +16,14 @@ const MAX_EXTRACT_BYTES = 50_000_000;
 const MAX_SCAN_IMAGES = 5;
 const MIN_SCAN_IMAGE_BYTES = 8_000;
 
-const SAVE_ROOT = join(tmpdir(), "dimension-drive-files");
+// Under the home folder, so no other account of the computer can reach it, as one can in a shared /tmp.
+const SAVE_ROOT = join(homedir(), ".cache", "dimension-google-drive", "files");
+export const MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024;
+// A saved file is dated by the last read that wrote it. Younger than a day it is never removed, since a session may
+// still be reading it; older, it goes after a week, or sooner, oldest first, while the folder holds over 1 GB.
+const KEEP_ALWAYS_MS = 24 * 60 * 60 * 1000;
+const KEEP_AT_MOST_MS = 7 * KEEP_ALWAYS_MS;
+const MAX_SAVED_BYTES = 1_000_000_000;
 const PRIVATE_FOLDER_MODE = 0o700;
 const PRIVATE_FILE_MODE = 0o600;
 const NAME_CHARS = 80;
@@ -54,19 +62,84 @@ export function localFileName(name: string, mimeType: string, exported: boolean)
 	return alreadyNamed || (extension === ".jpg" && current === ".jpeg") ? safe : `${safe}${extension}`;
 }
 
+interface SavedFolder {
+	readonly path: string;
+	readonly writtenAt: number;
+	readonly bytes: number;
+}
+
+async function measure(path: string): Promise<SavedFolder | undefined> {
+	try {
+		const entries = [path, ...(await readdir(path)).map(name => join(path, name))];
+		const [folder, ...files] = await Promise.all(entries.map(entry => stat(entry)));
+		return {
+			path,
+			writtenAt: Math.max(folder!.mtimeMs, ...files.map(file => file.mtimeMs)),
+			bytes: files.reduce((sum, file) => sum + file.size, 0),
+		};
+	} catch {
+		// Another session moved or removed it meanwhile.
+		return undefined;
+	}
+}
+
+async function sweepSaved(): Promise<void> {
+	const names = await readdir(SAVE_ROOT);
+	const folders = (await Promise.all(names.map(name => measure(join(SAVE_ROOT, name)))))
+		.filter(folder => folder !== undefined)
+		.sort((a, b) => a.writtenAt - b.writtenAt);
+	let held = folders.reduce((sum, folder) => sum + folder.bytes, 0);
+	for (const folder of folders) {
+		const age = Date.now() - folder.writtenAt;
+		if (age <= KEEP_ALWAYS_MS || (age <= KEEP_AT_MOST_MS && held <= MAX_SAVED_BYTES)) return;
+		// A file held open elsewhere cannot be removed: it stays until a later read.
+		await rm(folder.path, { recursive: true, force: true }).catch(() => {});
+		held -= folder.bytes;
+	}
+}
+
+export function overDownloadLimit(name: string): Error {
+	return new Error(`${name} is over ${formatBytes(MAX_DOWNLOAD_BYTES)}, the most this tool downloads.`);
+}
+
+/** Saves the download in a folder named for its name and content, so reading an unchanged file again keeps one copy. */
 export async function saveToDisk(response: Response, fileName: string, signal?: AbortSignal): Promise<string> {
 	await mkdir(SAVE_ROOT, { recursive: true, mode: PRIVATE_FOLDER_MODE });
-	const folder = await mkdtemp(join(SAVE_ROOT, "file-"));
-	const path = join(folder, fileName);
+	await sweepSaved();
+	const download = await mkdtemp(join(SAVE_ROOT, "download-"));
+	const partial = join(download, fileName);
+	const digest = createHash("sha256").update(`${fileName}\0`);
+	let received = 0;
 	try {
-		await pipeline(response.body ?? [], createWriteStream(path, { flags: "wx", mode: PRIVATE_FILE_MODE }), {
-			signal,
-		});
-	} catch (error) {
-		await rm(folder, { recursive: true, force: true });
-		throw error;
+		await pipeline(
+			response.body ?? [],
+			async function* (chunks: AsyncIterable<Uint8Array>) {
+				for await (const chunk of chunks) {
+					received += chunk.byteLength;
+					if (received > MAX_DOWNLOAD_BYTES) throw overDownloadLimit(fileName);
+					digest.update(chunk);
+					yield chunk;
+				}
+			},
+			createWriteStream(partial, { flags: "wx", mode: PRIVATE_FILE_MODE }),
+			{ signal },
+		);
+		const folder = join(SAVE_ROOT, digest.digest("hex").slice(0, 32));
+		await mkdir(folder, { recursive: true, mode: PRIVATE_FOLDER_MODE });
+		const path = join(folder, fileName);
+		try {
+			await rename(partial, path);
+		} catch (error) {
+			// Windows cannot replace a file someone has open. The copy there has this same content, so it stays, dated now.
+			const now = new Date();
+			await utimes(path, now, now).catch(() => {
+				throw error;
+			});
+		}
+		return path;
+	} finally {
+		await rm(download, { recursive: true, force: true });
 	}
-	return path;
 }
 
 function text(value: string): TextContent {
