@@ -192,8 +192,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/browser-v0.9.34/browser-0.9.34.tgz",
-				"sha256": "368fc52d3839f1ad94e5cca6a15ab7ec3a40b3b55ee25bd624979e542c959f40",
-				"size": 2051073
+				"sha256": "ceec478dbd15c1ce62d3f48d4a8370bea16779d6864680a6fa546574d412497d",
+				"size": 2052100
 			},
 			"pluginId": "browser",
 			"title": "Browser",
@@ -2011,8 +2011,8 @@
 					"release": {
 						"source": "release",
 						"url": "https://github.com/insodimension/dimension-community/releases/download/swiss-knife-v0.8.4/swiss-knife-0.8.4.tgz",
-						"sha256": "fa265414ee96511788599f105dd331867ed48a1218de3d26ca45e2be02d57892",
-						"size": 2203491
+						"sha256": "b0560b8304c55a6cbc0a95ecde1726328cd4ca6b7ddd08cd0fa99633ecd4e168",
+						"size": 2203589
 					},
 					"requires": {
 						"dimension": ">=0.12.37"

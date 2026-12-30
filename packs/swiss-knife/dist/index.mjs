@@ -187,7 +187,7 @@ var INSO_METHODS = {
   // binds that session to, so no parameter can say who posts. --------------
   /** `{ sessionId }` → `{ work: { roomId, memberId, scopeRoot } | null }` — is this a room work session? */
   roomWork: wireMethod("room/work"),
-  /** `{ sessionId, text, threadRoot?, room?, kind?, attach? }` → the post's `{ ok, entryId, postedIn?, … }` or the store's refusal `{ ok: false, code, message }`. `room` names another room the session's member belongs to; the host posts there as that member, never as a parameter. */
+  /** `{ sessionId, text, threadRoot?, room?, kind?, attach? }` → the post's `{ ok, entryId, postedIn?, sentTo?, … }` or the store's refusal `{ ok: false, code, message }`. `room` naming the session's own room posts at its top level (`postedIn`); naming another room posts in no room and sends the words privately to the members mentioned there, or to its lead (`sentTo`). */
   roomPost: wireMethod("room/post"),
   /** `{ sessionId, target, reaction, op }` → `{ ok, changed, entryId? }` or the store's refusal `{ ok: false, code, message }` — the work session reacts to a post of its own room as its own member; never routes, never wakes. `op` is `add` or `remove`. */
   roomReact: wireMethod("room/react"),
