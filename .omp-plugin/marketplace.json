@@ -281,14 +281,14 @@
 			"source": "./packs/chat",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/chat-v0.2.12/chat-0.2.12.tgz",
-				"sha256": "7b0568476af9e68cc69be31c228b9fe7a0850bf8730c4d219e47dcae3a29f1c3",
-				"size": 786302
+				"url": "https://github.com/insodimension/dimension-community/releases/download/chat-v0.2.13/chat-0.2.13.tgz",
+				"sha256": "9ebe59952811f0be9cc2f872ebaa2290d8b3061ddfcf1547717b25aa46b650b3",
+				"size": 786288
 			},
 			"pluginId": "chat",
 			"title": "Chat",
 			"description": "A calm space for talking to Aether, with no code or branches in sight, your past sessions listed and a viewer for the documents, slides and images it makes.",
-			"version": "0.2.12",
+			"version": "0.2.13",
 			"author": {
 				"name": "Dimension"
 			},
@@ -400,7 +400,21 @@
 			],
 			"requires": {
 				"dimension": ">=0.11.23"
-			}
+			},
+			"newer": [
+				{
+					"version": "0.2.0",
+					"release": {
+						"source": "release",
+						"url": "https://github.com/insodimension/dimension-community/releases/download/chat-rail-v0.2.0/chat-rail-0.2.0.tgz",
+						"sha256": "34e4d8e3c22cc12591c4001b5582d515380e8d0fa65f0b961f169bcbbc7150ce",
+						"size": 48178
+					},
+					"requires": {
+						"dimension": ">=0.12.45"
+					}
+				}
+			]
 		},
 		{
 			"name": "chat-thread",

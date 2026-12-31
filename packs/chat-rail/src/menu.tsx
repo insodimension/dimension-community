@@ -49,6 +49,7 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 const ITEM_SELECTOR = '[role^="menuitem"]:not(:disabled)';
+const ARROW_STEPS: Readonly<Record<string, 1 | -1>> = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 };
 
 export function MenuShell({
 	anchor,
@@ -89,8 +90,11 @@ export function MenuShell({
 		closeRef.current = onClose;
 	});
 
+	const openerRef = useRef<Element | null>(null);
 	useEffect(() => {
-		const opener = document.activeElement;
+		// Once: StrictMode runs this again with the menu's own item focused.
+		openerRef.current ??= document.activeElement;
+		const opener = openerRef.current;
 		const menu = ref.current;
 		menu?.querySelector<HTMLElement>(`${ITEM_SELECTOR}, input`)?.focus({ preventScroll: true });
 		const close = (): void => closeRef.current();
@@ -133,7 +137,8 @@ export function MenuShell({
 			onClose();
 			return;
 		}
-		const move = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+		if (event.target instanceof HTMLInputElement && event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+		const move = ARROW_STEPS[event.key] ?? 0;
 		const edge = event.key === "Home" ? 0 : event.key === "End" ? -1 : undefined;
 		if (move === 0 && edge === undefined) return;
 		const items = [...event.currentTarget.querySelectorAll<HTMLElement>(ITEM_SELECTOR)];
@@ -165,6 +170,7 @@ export function MenuShell({
 export function MenuItem({
 	icon,
 	checked,
+	accent,
 	tone,
 	onSelect,
 	children,
@@ -172,6 +178,7 @@ export function MenuItem({
 	readonly icon?: ComponentProps<typeof Icon>["name"];
 	/** Present ⇒ a choice among siblings, drawn with a tick when it is the one. */
 	readonly checked?: boolean;
+	readonly accent?: string;
 	readonly tone?: "danger";
 	/** Receives the click, because "More actions" hands it to the host's own row
 	 *  menu, which opens where the pointer is. */
@@ -185,12 +192,14 @@ export function MenuItem({
 			aria-checked={checked}
 			className="erm-item"
 			data-tone={tone}
+			data-accent={accent}
 			onClick={onSelect}
 		>
 			<span className="erm-glyph" aria-hidden="true">
-				{checked ? <Icon name="check" size={13} strokeWidth={2} /> : icon ? <Icon name={icon} size={13} strokeWidth={1.8} /> : null}
+				{icon ? <Icon name={icon} size={13} strokeWidth={1.8} /> : null}
 			</span>
 			<span className="erm-label">{children}</span>
+			{checked ? <Icon name="check" size={13} strokeWidth={2} aria-hidden="true" /> : null}
 		</button>
 	);
 }
