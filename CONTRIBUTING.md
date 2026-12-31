@@ -5,18 +5,13 @@ review is the taste check.** No pack merges red.
 
 ## The pipeline
 
-1. **Read the guide.** The end-to-end walkthrough (contracts, scaffolding,
-   partition of concerns, conformance, registration) is maintained in the
-   Dimension repository as `docs/guides/building-a-custom-space.md`. Start
-   there; this file only adds the marketplace mechanics.
-2. **Scaffold your pack** under `packs/<your-pack>/` mirroring
-   `packs/independent-thread/`: `package.json` (name it under your own npm
-   scope) with a `dimension` block, `dimension.plugin.json`, `src/`, `vite.config.ts`
-   declaring the four granted externals, and a committed `dist/`. That pack
-   builds byte-identically from a bare directory with vite and nothing else —
-   copy it if you want your pack to stay portable. If you instead need in-repo
-   typechecking, add a `tsconfig.json` and be aware it couples your pack to the
-   monorepo layout.
+1. **Start in Dimension.** Ask it to build the pack: its `create-dimension-plugin`
+   skill has the guide and a template for each kind of pack. This file only adds
+   the marketplace mechanics.
+2. **Put your pack** under `packs/<your-pack>/`: `plugin.json`, and `package.json`
+   with the same name and version and a `dimension` block. A pack with code also
+   has its source and the committed build, `dist/`: users do not build.
+   Dependencies are published versions, never `workspace:`, `link:` or a path.
    Give it a `README.md` at the pack root: CI fails a new pack without one, and the
    five headings are under [Document it: README.md](https://github.com/insodimension/dimension/blob/main/docs/plugins/authoring.md#document-it-readmemd)
    in the Dimension repository.
@@ -25,7 +20,8 @@ review is the taste check.** No pack merges red.
    out). It holds no session state and talks to no engine. If you find
    yourself needing a capability the contract lacks, that is a FINDING: open
    an issue naming it.
-4. **Prove it.** For pure logic, tests in-pack (`packs/reddit/test/`
+4. **Prove it.** `plugins {"op":"check","name":"<folder>"}` in Dimension must say
+   `ok: true` with no warnings, and you must have seen every part working. For pure logic, tests in-pack (`packs/reddit/test/`
    is the shape; run from the Dimension monorepo if your pack takes workspace
    deps). For a slot fill claiming parity with a shipped surface, the gate is a
    live structural + behavioral comparison against that surface — the portable
@@ -48,10 +44,10 @@ review is the taste check.** No pack merges red.
    |---|---|
    | `name` · `source` | your pack's directory name (`source` is `./packs/<name>`) |
    | `release` | your pack's release build: `{ "source": "release", "url", "sha256", "size" }` (see "How your pack becomes a release build" below) |
-   | `pluginId` · `title` · `icon` · `requires` · `spaces` · `providers` | `dimension.plugin.json` |
+   | `pluginId` · `title` · `icon` · `requires` · `spaces` · `providers` | `plugin.json`: `name`, and the fields under `extensions["ai.insodimension.dimension"]` |
    | `description` | `plugin.json` top-level `description`, else `package.json`'s top-level one. This is your store copy: plain words, one or two short sentences on what the pack does for the person. The Dimension monorepo's `--words` gate refuses doc numbers, tool or op names, backticks, file names, config keys and internal terms. |
    | `newer` | later builds that stable cannot take yet (see "Two rings, one entry" below) |
-   | `category` · `tags` | `package.json` → `dimension` block (`category`, `keywords`), else its top-level fields |
+   | `category` · `tags` | `plugin.json`: `category` in the inner object, `keywords` at the top level; else `package.json` |
    | `version` · `author` · `license` · `repository` | `package.json` (license/repository default to this repo's) |
 
    Each space's listing carries its `showcase` (`tagline`, `summary`,
@@ -85,10 +81,10 @@ review is the taste check.** No pack merges red.
    `validate-marketplace.mjs` refuses a catalog whose `providers` differ from
    the pack's manifest.
 6. **Declare a platform floor if you need one.** A pack that requires a recent
-   Dimension says so top-level in `dimension.plugin.json`:
+   Dimension says so in the inner object of `plugin.json`:
 
    ```json
-   { "requires": { "dimension": ">=0.9.89" } }
+   "requires": { "dimension": ">=0.9.89" }
    ```
 
    The generator lifts it into your catalog entry, so the Store gates your card
@@ -191,52 +187,29 @@ your entry's `release` pins.
 
 ## Your first space
 
-1. **Install the SDK.**
+1. **Copy the space template.** In Dimension:
+   `cp -r skill://create-dimension-plugin/templates/space <folder>`. It holds two
+   packs ready to build: the space, and the components it shows. Every id starts
+   with `my-`; rename them all, in file and folder names too.
+2. **Fill in `plugin.json`.** `name`, `version` and `description` are at the top
+   level; the description is your store copy, so say in plain words what the pack
+   does for the person. The rest goes under
+   `extensions["ai.insodimension.dimension"]`:
+   - a component pack has `"type": "component"`, `entry` (`"dist/index.mjs"`) and
+     `components`, each with an `id`, a `slot` and an `export`;
+   - a space pack has `spaces`, with a `showcase` of real screenshots, and lists
+     every other pack it uses in `requires.plugins`.
+
+   `packs/build` is a space with a layout of its own; most spaces need none.
+3. **Build and check.** Libraries come from npm:
 
    ```sh
-   npm i -D @dimension/sdk
+   npm i -D @insodimension/ui @insodimension/sdk
    ```
 
-   Honest status: `@dimension/sdk` is **not on npm yet** — the publish lane is
-   built, but the publish itself is pending the owner's `npm login`, so that
-   command 404s today. Until it lands, an author working inside the Dimension
-   monorepo takes the workspace dependency instead:
-   `"@dimension/sdk": "workspace:*"`.
-2. **Copy a template.** `packs/build` is the LAYOUT template (it declares
-   its own slots and ships the `build` space); `packs/mochi-mark` is the
-   COMPONENT template (it fills one slot). `build` is a real product pack
-   rather than a stripped example, so copy its `plugin` / `type` / `slots` /
-   `spaces[]` shape and DROP what your space does not need: `preview`,
-   `widgets`, `workspace.sections` / `workspace.startCopy` and
-   `requires.dimension` are decoration, and five ids in its
-   `requires.plugins` (`board`, `analytics`, `workbench`, `session-tools`,
-   `general-chat`) are host-bundled plugins with no directory under `packs/`
-   — do not go looking for them. A copy must edit, at minimum:
-   - `package.json` — `name` and the `dimension` block (`name`, `category`,
-     `keywords`); `omp` is the pre-rename spelling of the same block and is
-     still read.
-   - `plugin.json` — `description`: the store copy the generated catalog entry
-     quotes and the plugin card shows. Write what the pack does for the person
-     in plain words.
-   - `dimension.plugin.json` — see below.
-   - `src/index.ts` — for a component its **default** export is what the host
-     loads as the component; `mochi-mark/src/index.ts` says so in a comment.
-   - component packs only: `vite.config.ts` and the committed `dist/`.
-3. **Fill in `dimension.plugin.json`.** Both real manifests share `plugin`
-   (the id the host resolves), `contractVersion` (`1`), `title` and `type`.
-   Then they diverge:
-   - `"type": "component"` (mochi-mark) adds `entry` (`"dist/index.mjs"`) and
-     `slot` (`"mark"`) — the slot contract it fills.
-   - `"type": "layout"` (build) adds `slots`, each with an `id`
-     (`"ca-switcher"`, `"ca-rail"`, `"ca-workspace"`, `"ca-dock"`) and a
-     `contract` (`"switcher"`, `"rail"`, `"workspace"`, `"dock"`), plus an
-     optional `items`.
-   - A layout may also ship `spaces`, and an entry there IS the space:
-     `specVersion`, `id`, `label`, `icon`, `order`, `description`, `mark`
-     (`fill` / `accent` / `label`), `layout`, `components` (slot id → plugin
-     id), `rail`, `workspace` (`surfaces`, `start`, `session`,
-     `switchPolicy`), `generalAgents`, and `requires.plugins` — every plugin
-     your space names in `components` or `mark.fill` belongs in that list.
+   Build the component pack, then check both together:
+   `plugins {"op":"check","name":"<space folder>","with":["<ui folder>"]}`. Link
+   them and open the space, in light and in dark.
 4. **Regenerate and validate before you push.**
 
    ```sh
