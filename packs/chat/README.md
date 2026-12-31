@@ -29,4 +29,4 @@ Anyone on Dimension 0.11.19 or later, on either release ring (`requires.dimensio
 
 - The space requires every pack it names, and its own pack floors Dimension at 0.11.19, the build that carries the whole set, so an older build gets no space at all (see Who can use it) rather than one that opens without what a skipped pack filled.
 - Talking opens the microphone and sends audio to the voice profile's provider; see the Face's README for exactly what is sent and where.
-- The space stores nothing itself: sessions live where every other space keeps them, scoped to the `inso-personal` workspace. The one exception is `chat-rail`, which keeps Collections in the webview's `localStorage` (see its README).
+- The space stores nothing itself: sessions live where every other space keeps them, scoped to the `inso-personal` workspace. The engine keeps the collections `chat-rail` draws, for this space (see its README).
