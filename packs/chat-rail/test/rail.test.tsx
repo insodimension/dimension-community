@@ -63,7 +63,8 @@ mock.module("@fraym/ui", () => ({
 								"data-active": item.active ? "" : undefined,
 								onClick: () => rail.onSessionClick?.(item),
 								onContextMenu: (event: unknown) => rail.onSessionContextMenu(item, event),
-								onDoubleClick: (event: unknown) => rail.onSessionMultiContextMenu(item, group.items, event),
+								onDoubleClick: (event: unknown) =>
+									rail.onSessionMultiContextMenu(item, rail.groups.flatMap(each => each.items), event),
 							},
 							item.title,
 						),
@@ -363,18 +364,31 @@ describe("collections", () => {
 		expect(titles()).toEqual(["Taxes", "Lisbon plans"]);
 	});
 
+	async function openSelectionMenu(title: string) {
+		await act(async () => {
+			row(title)?.dispatchEvent(
+				Object.assign(new (globalThis as unknown as { Event: typeof Event }).Event("dblclick", { bubbles: true }), { clientX: 40, clientY: 60 }),
+			);
+		});
+	}
+
 	test("several selected chats are filed in one change", async () => {
 		rootRows = [session("a", "Lisbon plans", 2), session("b", "Porto plans", 1)];
 		const { actions, calls } = actionsOffering();
 		await mountLive(actions, saved({}));
-		await act(async () => {
-			row("Porto plans")?.dispatchEvent(
-				Object.assign(new (globalThis as unknown as { Event: typeof Event }).Event("dblclick", { bubbles: true }), { clientX: 40, clientY: 60 }),
-			);
-		});
+		await openSelectionMenu("Porto plans");
 		expect(menuItem("Rename")).toBeUndefined();
 		await click(menuItem("Trips"));
 		expect(calls.changeCollections).toEqual([[{ kind: "file", sessions: ["b", "a"], collection: "trips" }]]);
+	});
+
+	test("a selection with any filed chat can be taken out of its collections, all in one change", async () => {
+		rootRows = [session("a", "Lisbon plans", 2), session("b", "Porto plans", 1)];
+		const { actions, calls } = actionsOffering();
+		await mountLive(actions, saved({ a: "trips" }));
+		await openSelectionMenu("Porto plans");
+		await click(menuItem("Remove from collection"));
+		expect(calls.changeCollections).toEqual([[{ kind: "file", sessions: ["b", "a"], collection: null }]]);
 	});
 
 	test("picking an icon takes the picture off, or the choice would not show", async () => {

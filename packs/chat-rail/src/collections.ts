@@ -159,8 +159,9 @@ export async function importLegacyCollections(storage: BrowserStorage, change: C
 	const legacy = parseLegacy(raw);
 	if (legacy === undefined) return;
 	await change(legacy);
-	storage.setItem(IMPORTED_COLLECTIONS_KEY, raw);
+	// Removed first: a full storage may refuse the copy, and an import that runs again brings back deleted collections.
 	storage.removeItem(LEGACY_COLLECTIONS_KEY);
+	storage.setItem(IMPORTED_COLLECTIONS_KEY, raw);
 }
 
 export function browserStorage(): BrowserStorage | undefined {

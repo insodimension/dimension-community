@@ -7,6 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Collection } from "../src/collections";
 import {
+	chainsOf,
 	collectionKey,
 	type Desk,
 	type DeskRow,
@@ -112,6 +113,41 @@ describe("railItemsOf", () => {
 		expect(row).toMatchObject({ title: "a", plain: true });
 		for (const badge of ["tag", "harnessLabel", "project", "metadata"] as const) expect(row?.[badge]).toBeUndefined();
 	});
+
+	const ref = (sessionId: string) => ({ workspaceId: "inso-personal", sessionId });
+	const link = (id: string, title: string, over: { from?: string; into?: string; archived?: boolean }) => ({
+		ref: ref(id),
+		title,
+		continuedFrom: over.from,
+		continuedInto: over.into === undefined ? undefined : { toSessionId: over.into },
+		archivedAt: over.archived ? "2026-09-30T00:00:00.000Z" : undefined,
+	});
+	const kitRow = (id: string, title: string, archived: boolean) => item(id, { title, sessionRef: ref(id), archived });
+
+	test("an archived handoff chain is one row, named by its first session and standing for every member", () => {
+		const chains = chainsOf([
+			link("c", "Third", { from: "b", archived: true }),
+			link("a", "Trip plan", { into: "b", archived: true }),
+			link("b", "Second", { from: "a", into: "c", archived: true }),
+		]);
+		const items = [kitRow("c", "Third", true), kitRow("b", "Second", true), kitRow("a", "Trip plan", true)];
+
+		const rows = railItemsOf([{ items }], chains);
+
+		expect(rows.map(row => [row.id, row.title])).toEqual([["c", "Trip plan"]]);
+		expect(rows[0]?.lineage).toMatchObject({ refs: [ref("a"), ref("b"), ref("c")] });
+	});
+
+	test("a chain whose first session is still archived keeps that session's collection key", () => {
+		const chains = chainsOf([
+			link("a", "Trip plan", { into: "b", archived: true }),
+			link("b", "Second", { from: "a" }),
+		]);
+
+		const rows = railItemsOf([{ items: [kitRow("b", "Second", false)] }], chains);
+
+		expect(rows.map(collectionKey)).toEqual(["a"]);
+	});
 });
 
 describe("foldRail", () => {
@@ -147,7 +183,7 @@ describe("foldRail", () => {
 		expect(fold.sections.map(section => section.id)).toEqual([UNFILED_ID]);
 	});
 
-	test("groups by collection in creation order, then Unfiled, each newest first", () => {
+	test("puts Unfiled first, then the collections in order, each newest first", () => {
 		const filed: Record<string, string> = { a: "trips", c: "trips", d: "taxes" };
 		const fold = foldRail([session("a", 4), session("b", 1), session("c", 2), session("d", 3)], {
 			collections: [collection("trips"), collection("taxes")],
@@ -157,9 +193,9 @@ describe("foldRail", () => {
 		});
 		expect(fold.grouped).toBe(true);
 		expect(fold.sections.map(section => [section.id, ids(section.items)])).toEqual([
+			[UNFILED_ID, ["b"]],
 			["trips", ["c", "a"]],
 			["taxes", ["d"]],
-			[UNFILED_ID, ["b"]],
 		]);
 	});
 
@@ -172,15 +208,15 @@ describe("foldRail", () => {
 			...VIEW,
 		});
 		expect(fold.sections.map(section => [section.id, ids(section.items)])).toEqual([
-			["trips", ["kept"]],
 			[UNFILED_ID, ["orphan"]],
+			["trips", ["kept"]],
 		]);
 	});
 
 	test("browsing shows an empty collection; searching drops it", () => {
 		const input = { collections: [collection("empty"), collection("trips")], collectionOf: () => null, query: "", ...VIEW };
 		const browsing = foldRail([session("a", 1)], input);
-		expect(browsing.sections.map(section => section.id)).toEqual(["empty", "trips", UNFILED_ID]);
+		expect(browsing.sections.map(section => section.id)).toEqual([UNFILED_ID, "empty", "trips"]);
 
 		const searching = foldRail([session("a", 1)], { ...input, query: "session a" });
 		expect(searching.sections.map(section => section.id)).toEqual([UNFILED_ID]);
@@ -210,8 +246,8 @@ describe("foldRail", () => {
 		});
 		expect(fold.total).toBe(2);
 		expect(fold.sections.map(section => [section.id, ids(section.items)])).toEqual([
-			["trips", ["a"]],
 			[UNFILED_ID, ["b"]],
+			["trips", ["a"]],
 		]);
 	});
 

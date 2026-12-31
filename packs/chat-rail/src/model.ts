@@ -6,7 +6,7 @@
 //                                same rule the host's `scopeSessionCatalog`
 //                                applies to a workspace-scoped space
 //   in what order and where    → {@link foldRail}: newest first, grouped by the
-//                                user's collections, the rest under Unfiled
+//                                user's collections, the unfiled ones first
 //
 // Typed STRUCTURALLY, for the reason every pack here is: the kit's `SessionItem`
 // and the driver's `SessionSnapshot` grow on the host's schedule, so each field a
@@ -90,6 +90,8 @@ export interface RailItem {
 	readonly sessionRef?: { readonly sessionId: string };
 	/** Present when the row stands for a `/handoff` chain rather than one session. */
 	readonly lineage?: { readonly rootRef: { readonly sessionId: string }; readonly text: string };
+	/** The first session of the row's handoff chain, archived ones counted. */
+	readonly chainRoot?: string;
 	readonly archived?: boolean;
 	readonly askOnly?: true;
 	readonly kind?: string;
@@ -111,17 +113,64 @@ interface ItemGroup<Item extends RailItem> {
 	readonly searchOnly?: boolean;
 }
 
+/** The raw row fields a handoff chain is read from. */
+export interface ChainRow {
+	readonly ref: { readonly workspaceId: string; readonly sessionId: string };
+	readonly title: string;
+	readonly archivedAt?: string;
+	readonly continuedFrom?: string;
+	readonly continuedInto?: { readonly toSessionId: string };
+}
+
+/** Every session of a handoff chain, keyed by each member's session id, root first. The kit folds
+ *  only the sessions out of the archive; a chat keeps its collection while part of it is archived,
+ *  so its root is read from all of them. */
+export function chainsOf<Row extends ChainRow>(rows: readonly Row[]): ReadonlyMap<string, readonly Row[]> {
+	const byId = new Map(rows.map(row => [row.ref.sessionId, row]));
+	const successorOf = new Map<Row, Row>();
+	for (const row of rows) {
+		const from = row.continuedFrom === undefined ? undefined : byId.get(row.continuedFrom);
+		if (from?.continuedInto?.toSessionId === row.ref.sessionId && from.ref.workspaceId === row.ref.workspaceId)
+			successorOf.set(from, row);
+	}
+	const continued = new Set(successorOf.values());
+	const chains = new Map<string, readonly Row[]>();
+	for (const root of successorOf.keys()) {
+		if (continued.has(root)) continue;
+		const chain = [root];
+		for (let next = successorOf.get(root); next; next = successorOf.get(next)) chain.push(next);
+		for (const { ref } of chain) chains.set(ref.sessionId, chain);
+	}
+	return chains;
+}
+
+/** An archived chain as the one row it was before: its newest session, under the name of its first.
+ *  Undefined for the members that row stands for. */
+function archivedChainRow<Item extends RailItem>(item: Item, chain: readonly ChainRow[]): Item | undefined {
+	const archived = chain.filter(row => row.archivedAt);
+	const [first] = archived;
+	if (!first || archived.at(-1)?.ref.sessionId !== item.sessionRef?.sessionId) return undefined;
+	const refs = archived.map(({ ref }) => ref);
+	const lineage = { count: refs.length, text: archived.map(({ title }) => title).join(" "), rootRef: first.ref, refs };
+	return { ...item, title: first.title, lineage };
+}
+
 /** The rows a person would call "my sessions" out of the kit's grouped fold.
  *  The kit lists a room's seat only to carry an ask, and parks unregistered-folder rows in a
  *  search-only bucket — neither belongs on this rail. A chat's row is its title and
  *  time: the tag, project and engine badges a coding row wears are taken off. */
-export function railItemsOf<Item extends RailItem>(groups: readonly ItemGroup<Item>[]): Item[] {
+export function railItemsOf<Item extends RailItem>(
+	groups: readonly ItemGroup<Item>[],
+	chains: ReadonlyMap<string, readonly ChainRow[]> = new Map(),
+): Item[] {
 	const out: Item[] = [];
 	for (const group of groups) {
 		if (group.searchOnly) continue;
 		for (const item of group.items) {
 			if (item.askOnly || item.kind === "room") continue;
-			out.push({ ...item, ...PLAIN });
+			const chain = chains.get(item.sessionRef?.sessionId ?? "");
+			const row = chain && item.archived ? archivedChainRow(item, chain) : item;
+			if (row) out.push({ ...row, ...PLAIN, chainRoot: chain?.[0]?.ref.sessionId });
 		}
 	}
 	return out;
@@ -145,7 +194,7 @@ export function activeSessionOf<Ref>(
  *  (which changes the row's live session id) does not drop it out of its
  *  collection. */
 export function collectionKey(item: RailItem): string {
-	return item.lineage?.rootRef.sessionId ?? item.sessionRef?.sessionId ?? item.id;
+	return item.chainRoot ?? item.lineage?.rootRef.sessionId ?? item.sessionRef?.sessionId ?? item.id;
 }
 
 // ── The fold ────────────────────────────────────────────────────────────────
@@ -158,10 +207,9 @@ export interface RailSection<Item extends RailItem = RailItem> {
 }
 
 export interface RailFold<Item extends RailItem = RailItem> {
-	/** Collections in creation order, then Unfiled. */
+	/** Unfiled first, because a new chat starts there; then the collections in their saved order. */
 	readonly sections: readonly RailSection<Item>[];
-	/** Whether to draw group headers: only once a collection exists. Before that
-	 *  the rail is one flat list, not a lone "Unfiled" heading over everything. */
+	/** Whether any collection exists. Until one does, the only list may be longer. */
 	readonly grouped: boolean;
 	/** Rows that survived the search, across every section. */
 	readonly total: number;
@@ -176,6 +224,8 @@ export interface FoldInput {
 	readonly show: "active" | "archived";
 	readonly sort: "recent" | "name";
 }
+
+const TITLES = new Intl.Collator(undefined, { numeric: true });
 
 function itemTime(item: RailItem): number {
 	const time = Date.parse(item.updatedAt ?? "");
@@ -214,7 +264,7 @@ export function foldRail<Item extends RailItem>(items: readonly Item[], input: F
 		.map(item => ({ item, time: itemTime(item) }))
 		// Equal times fall back to the id so two rows never swap between renders.
 		.sort((a, b) => {
-			const byName = input.sort === "name" ? a.item.title.localeCompare(b.item.title, undefined, { numeric: true }) : 0;
+			const byName = input.sort === "name" ? TITLES.compare(a.item.title, b.item.title) : 0;
 			return byName || b.time - a.time || compareIds(a.item.id, b.item.id);
 		})
 		.map(entry => entry.item);
@@ -234,11 +284,11 @@ export function foldRail<Item extends RailItem>(items: readonly Item[], input: F
 	}
 
 	const sections: RailSection<Item>[] = [];
+	if (unfiled.length > 0) sections.push({ id: UNFILED_ID, collection: null, items: unfiled });
 	for (const collection of input.collections) {
 		const rows = byCollection.get(collection.id) ?? [];
 		if ((needle !== "" || input.show === "archived") && rows.length === 0) continue;
 		sections.push({ id: collection.id, collection, items: rows });
 	}
-	if (unfiled.length > 0) sections.push({ id: UNFILED_ID, collection: null, items: unfiled });
 	return { sections, grouped: input.collections.length > 0, total: ranked.length };
 }

@@ -49,6 +49,7 @@ import {
 import { anchorOf, type MenuAnchor, MenuHeading, MenuItem, MenuRule, MenuShell } from "./menu";
 import {
 	activeSessionOf,
+	chainsOf,
 	collectionKey,
 	type DeskRow,
 	type DeskSpace,
@@ -57,7 +58,6 @@ import {
 	type RailItem,
 	railItemsOf,
 	resolveDesk,
-	UNFILED_ID,
 } from "./model";
 import { PICTURE_TYPES, pictureOf } from "./picture";
 import { ensureStyles } from "./styles";
@@ -176,23 +176,21 @@ function useMinute(): number {
 // ── Inline editor ───────────────────────────────────────────────────────────
 
 function InlineInput({
-	initial,
 	label,
 	placeholder,
-	maxLength = 120,
+	maxLength,
 	onCommit,
 	onCancel,
 	lead,
 }: {
-	readonly initial: string;
 	readonly label: string;
 	readonly placeholder?: string;
-	readonly maxLength?: number;
+	readonly maxLength: number;
 	readonly onCommit: (value: string) => void;
 	readonly onCancel: () => void;
 	readonly lead: ReactNode;
 }) {
-	const [value, setValue] = useState(initial);
+	const [value, setValue] = useState("");
 	const doneRef = useRef(false);
 	const finish = (commit: boolean): void => {
 		if (doneRef.current) return;
@@ -211,7 +209,6 @@ function InlineInput({
 				value={value}
 				maxLength={maxLength}
 				onChange={event => setValue(event.target.value)}
-				onFocus={event => event.currentTarget.select()}
 				onClick={event => event.stopPropagation()}
 				onKeyDown={event => {
 					event.stopPropagation();
@@ -236,6 +233,7 @@ function SessionMenu({
 	items,
 	book,
 	current,
+	anyFiled,
 	actions,
 	onClose,
 	onRename,
@@ -245,6 +243,8 @@ function SessionMenu({
 	readonly book: CollectionBook;
 	/** The collection this row is filed in, or null. */
 	readonly current: string | null;
+	/** Whether any of the rows is in a collection. */
+	readonly anyFiled: boolean;
 	readonly actions: RailActions;
 	readonly onClose: () => void;
 	readonly onRename: (item: RailRow) => void;
@@ -315,7 +315,7 @@ function SessionMenu({
 							{collection.name}
 						</MenuItem>
 					))}
-					{current !== null ? <MenuItem onSelect={file(null)}>Remove from collection</MenuItem> : null}
+					{anyFiled ? <MenuItem onSelect={file(null)}>Remove from collection</MenuItem> : null}
 					<MenuItem icon="plus" onSelect={() => setNaming(true)}>
 						New collection…
 					</MenuItem>
@@ -451,7 +451,7 @@ export const ChatRailSection = memo(function ChatRailSection({ rail, actions, ca
 	const activeId = activeRef ? `${activeRef.workspaceId}\u0000${activeRef.sessionId}` : "";
 	const minute = useMinute();
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `activeId` is the ref's value; `minute` refreshes the relative times
-	const items = useMemo(() => railItemsOf<RailRow>(sessionGroupsFromCatalog(scoped, activeRef)), [scoped, activeId, minute]);
+	const items = useMemo(() => railItemsOf<RailRow>(sessionGroupsFromCatalog(scoped, activeRef), chainsOf(scoped)), [scoped, activeId, minute]);
 	const [view, setView] = useRailView();
 	const { show, sort, rows: rowsShown } = view;
 	const archive = show === "archived";
@@ -464,7 +464,7 @@ export const ChatRailSection = memo(function ChatRailSection({ rail, actions, ca
 		const page = rowsShown === "all" ? Number.POSITIVE_INFINITY : Number(rowsShown);
 		const browsing = fold.grouped ? page : ROWS_SHOWN_UNGROUPED;
 		const limit = searching ? Number.POSITIVE_INFINITY : browsing;
-		const drawn = fold.sections.map(({ id, collection, items: rows }) => {
+		return fold.sections.map(({ id, collection, items: rows }) => {
 			const base = { branch: id, dot: "", items: rows, collapseAfter: limit };
 			if (!collection) return { ...base, repo: archive ? "Archived" : "Recents", icon: archive ? "archive" : "chat" };
 			const { color, icon } = styleOf(collection);
@@ -477,8 +477,6 @@ export const ChatRailSection = memo(function ChatRailSection({ rail, actions, ca
 				listed: true,
 			};
 		}) as RailGroup[];
-		// A new chat starts unfiled, so what is unfiled leads.
-		return [...drawn.filter(({ branch }) => branch === UNFILED_ID), ...drawn.filter(({ branch }) => branch !== UNFILED_ID)];
 	}, [fold, searching, rowsShown, archive]);
 
 	const sessionPresence = useRailSessionPresence(facts.presence);
@@ -667,7 +665,6 @@ export const ChatRailSection = memo(function ChatRailSection({ rail, actions, ca
 					<>
 						{creating ? (
 							<InlineInput
-								initial=""
 								label="New collection"
 								maxLength={MAX_COLLECTION_NAME_LENGTH}
 								placeholder="Name this collection"
@@ -701,8 +698,10 @@ export const ChatRailSection = memo(function ChatRailSection({ rail, actions, ca
 				footer={
 					<>
 						{book.problem !== undefined ? (
-							<div className="er-problem" role="status">
-								That change was not saved. {book.problem}
+							<div className="er-problem-anchor">
+								<div className="er-problem" role="status">
+									That change was not saved. {book.problem}
+								</div>
 							</div>
 						) : null}
 						<FraymRailFooter
@@ -723,6 +722,7 @@ export const ChatRailSection = memo(function ChatRailSection({ rail, actions, ca
 					items={menu.items}
 					book={book}
 					current={menu.items.length === 1 ? collectionOf(collectionKey(menu.items[0])) : null}
+					anyFiled={menu.items.some(item => collectionOf(collectionKey(item)) !== null)}
 					actions={actions}
 					onClose={closeMenu}
 					onRename={item => setRenamingId(item.id)}

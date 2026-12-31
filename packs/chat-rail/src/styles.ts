@@ -71,8 +71,14 @@ const CHAT_RAIL_CSS = `
 	font-weight: 500;
 	color: var(--fr-text-2);
 }
+/* Over the list's lower edge, so a message that comes and goes moves nothing. */
+[data-slot="chat-rail"] .er-problem-anchor {
+	position: relative;
+	z-index: 1;
+}
 [data-slot="chat-rail"] .er-problem {
-	margin: 0 10px 8px;
+	position: absolute;
+	inset: auto 10px 8px;
 	padding: 8px 10px;
 	border: 1px solid var(--fr-del-line);
 	border-radius: calc(var(--fr-r) - 2px);

@@ -110,8 +110,8 @@ async function importLegacyCollections(storage, change) {
 	const legacy = parseLegacy(raw);
 	if (legacy === void 0) return;
 	await change(legacy);
-	storage.setItem(IMPORTED_COLLECTIONS_KEY, raw);
 	storage.removeItem(LEGACY_COLLECTIONS_KEY);
+	storage.setItem(IMPORTED_COLLECTIONS_KEY, raw);
 }
 function browserStorage() {
 	try {
@@ -575,19 +575,61 @@ var PLAIN = {
 	harnessIcon: void 0,
 	metadata: void 0
 };
+/** Every session of a handoff chain, keyed by each member's session id, root first. The kit folds
+*  only the sessions out of the archive; a chat keeps its collection while part of it is archived,
+*  so its root is read from all of them. */
+function chainsOf(rows) {
+	const byId = new Map(rows.map((row) => [row.ref.sessionId, row]));
+	const successorOf = /* @__PURE__ */ new Map();
+	for (const row of rows) {
+		const from = row.continuedFrom === void 0 ? void 0 : byId.get(row.continuedFrom);
+		if (from?.continuedInto?.toSessionId === row.ref.sessionId && from.ref.workspaceId === row.ref.workspaceId) successorOf.set(from, row);
+	}
+	const continued = new Set(successorOf.values());
+	const chains = /* @__PURE__ */ new Map();
+	for (const root of successorOf.keys()) {
+		if (continued.has(root)) continue;
+		const chain = [root];
+		for (let next = successorOf.get(root); next; next = successorOf.get(next)) chain.push(next);
+		for (const { ref } of chain) chains.set(ref.sessionId, chain);
+	}
+	return chains;
+}
+/** An archived chain as the one row it was before: its newest session, under the name of its first.
+*  Undefined for the members that row stands for. */
+function archivedChainRow(item, chain) {
+	const archived = chain.filter((row) => row.archivedAt);
+	const [first] = archived;
+	if (!first || archived.at(-1)?.ref.sessionId !== item.sessionRef?.sessionId) return void 0;
+	const refs = archived.map(({ ref }) => ref);
+	const lineage = {
+		count: refs.length,
+		text: archived.map(({ title }) => title).join(" "),
+		rootRef: first.ref,
+		refs
+	};
+	return {
+		...item,
+		title: first.title,
+		lineage
+	};
+}
 /** The rows a person would call "my sessions" out of the kit's grouped fold.
 *  The kit lists a room's seat only to carry an ask, and parks unregistered-folder rows in a
 *  search-only bucket — neither belongs on this rail. A chat's row is its title and
 *  time: the tag, project and engine badges a coding row wears are taken off. */
-function railItemsOf(groups) {
+function railItemsOf(groups, chains = /* @__PURE__ */ new Map()) {
 	const out = [];
 	for (const group of groups) {
 		if (group.searchOnly) continue;
 		for (const item of group.items) {
 			if (item.askOnly || item.kind === "room") continue;
-			out.push({
-				...item,
-				...PLAIN
+			const chain = chains.get(item.sessionRef?.sessionId ?? "");
+			const row = chain && item.archived ? archivedChainRow(item, chain) : item;
+			if (row) out.push({
+				...row,
+				...PLAIN,
+				chainRoot: chain?.[0]?.ref.sessionId
 			});
 		}
 	}
@@ -604,9 +646,10 @@ function activeSessionOf(groups) {
 *  (which changes the row's live session id) does not drop it out of its
 *  collection. */
 function collectionKey(item) {
-	return item.lineage?.rootRef.sessionId ?? item.sessionRef?.sessionId ?? item.id;
+	return item.chainRoot ?? item.lineage?.rootRef.sessionId ?? item.sessionRef?.sessionId ?? item.id;
 }
 var UNFILED_ID = "unfiled";
+var TITLES = new Intl.Collator(void 0, { numeric: true });
 function itemTime(item) {
 	const time = Date.parse(item.updatedAt ?? "");
 	return Number.isFinite(time) ? time : 0;
@@ -639,7 +682,7 @@ function foldRail(items, input) {
 		item,
 		time: itemTime(item)
 	})).sort((a, b) => {
-		return (input.sort === "name" ? a.item.title.localeCompare(b.item.title, void 0, { numeric: true }) : 0) || b.time - a.time || compareIds(a.item.id, b.item.id);
+		return (input.sort === "name" ? TITLES.compare(a.item.title, b.item.title) : 0) || b.time - a.time || compareIds(a.item.id, b.item.id);
 	}).map((entry) => entry.item);
 	const known = new Set(input.collections.map((collection) => collection.id));
 	const byCollection = /* @__PURE__ */ new Map();
@@ -653,6 +696,11 @@ function foldRail(items, input) {
 		} else unfiled.push(item);
 	}
 	const sections = [];
+	if (unfiled.length > 0) sections.push({
+		id: UNFILED_ID,
+		collection: null,
+		items: unfiled
+	});
 	for (const collection of input.collections) {
 		const rows = byCollection.get(collection.id) ?? [];
 		if ((needle !== "" || input.show === "archived") && rows.length === 0) continue;
@@ -662,11 +710,6 @@ function foldRail(items, input) {
 			items: rows
 		});
 	}
-	if (unfiled.length > 0) sections.push({
-		id: UNFILED_ID,
-		collection: null,
-		items: unfiled
-	});
 	return {
 		sections,
 		grouped: input.collections.length > 0,
@@ -759,8 +802,14 @@ var CHAT_RAIL_CSS = `
 	font-weight: 500;
 	color: var(--fr-text-2);
 }
+/* Over the list's lower edge, so a message that comes and goes moves nothing. */
+[data-slot="chat-rail"] .er-problem-anchor {
+	position: relative;
+	z-index: 1;
+}
 [data-slot="chat-rail"] .er-problem {
-	margin: 0 10px 8px;
+	position: absolute;
+	inset: auto 10px 8px;
 	padding: 8px 10px;
 	border: 1px solid var(--fr-del-line);
 	border-radius: calc(var(--fr-r) - 2px);
@@ -1089,8 +1138,8 @@ function useMinute() {
 	}, []);
 	return minute;
 }
-function InlineInput({ initial, label, placeholder, maxLength = 120, onCommit, onCancel, lead }) {
-	const [value, setValue] = useState(initial);
+function InlineInput({ label, placeholder, maxLength, onCommit, onCancel, lead }) {
+	const [value, setValue] = useState("");
 	const doneRef = useRef(false);
 	const finish = (commit) => {
 		if (doneRef.current) return;
@@ -1110,7 +1159,6 @@ function InlineInput({ initial, label, placeholder, maxLength = 120, onCommit, o
 			value,
 			maxLength,
 			onChange: (event) => setValue(event.target.value),
-			onFocus: (event) => event.currentTarget.select(),
 			onClick: (event) => event.stopPropagation(),
 			onKeyDown: (event) => {
 				event.stopPropagation();
@@ -1126,7 +1174,7 @@ function InlineInput({ initial, label, placeholder, maxLength = 120, onCommit, o
 		})]
 	});
 }
-function SessionMenu({ anchor, items, book, current, actions, onClose, onRename }) {
+function SessionMenu({ anchor, items, book, current, anyFiled, actions, onClose, onRename }) {
 	const [naming, setNaming] = useState(false);
 	const [name, setName] = useState("");
 	const [item] = items;
@@ -1188,7 +1236,7 @@ function SessionMenu({ anchor, items, book, current, actions, onClose, onRename 
 					onSelect: file(collection.id),
 					children: collection.name
 				}, collection.id)),
-				current !== null ? /* @__PURE__ */ jsx(MenuItem, {
+				anyFiled ? /* @__PURE__ */ jsx(MenuItem, {
 					onSelect: file(null),
 					children: "Remove from collection"
 				}) : null,
@@ -1290,7 +1338,7 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 	]);
 	const scoped = useMemo(() => narrowToDesk(root.sessions ?? NO_RAW, desk), [root.sessions, desk]);
 	const activeRef = facts.activeSession ?? activeSessionOf(facts.sessions);
-	const items = useMemo(() => railItemsOf(sessionGroupsFromCatalog(scoped, activeRef)), [
+	const items = useMemo(() => railItemsOf(sessionGroupsFromCatalog(scoped, activeRef), chainsOf(scoped)), [
 		scoped,
 		activeRef ? `${activeRef.workspaceId}\u0000${activeRef.sessionId}` : "",
 		useMinute()
@@ -1317,7 +1365,7 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 		const page = rowsShown === "all" ? Number.POSITIVE_INFINITY : Number(rowsShown);
 		const browsing = fold.grouped ? page : ROWS_SHOWN_UNGROUPED;
 		const limit = searching ? Number.POSITIVE_INFINITY : browsing;
-		const drawn = fold.sections.map(({ id, collection, items: rows }) => {
+		return fold.sections.map(({ id, collection, items: rows }) => {
 			const base = {
 				branch: id,
 				dot: "",
@@ -1342,7 +1390,6 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 				listed: true
 			};
 		});
-		return [...drawn.filter(({ branch }) => branch === UNFILED_ID), ...drawn.filter(({ branch }) => branch !== UNFILED_ID)];
 	}, [
 		fold,
 		searching,
@@ -1519,7 +1566,6 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 					] })
 				}),
 				notice: /* @__PURE__ */ jsxs(Fragment, { children: [creating ? /* @__PURE__ */ jsx(InlineInput, {
-					initial: "",
 					label: "New collection",
 					maxLength: 60,
 					placeholder: "Name this collection",
@@ -1549,10 +1595,13 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 				sessionPresence,
 				renamingItemId: renamingId,
 				onRenameItem: onRenamed,
-				footer: /* @__PURE__ */ jsxs(Fragment, { children: [book.problem !== void 0 ? /* @__PURE__ */ jsxs("div", {
-					className: "er-problem",
-					role: "status",
-					children: ["That change was not saved. ", book.problem]
+				footer: /* @__PURE__ */ jsxs(Fragment, { children: [book.problem !== void 0 ? /* @__PURE__ */ jsx("div", {
+					className: "er-problem-anchor",
+					children: /* @__PURE__ */ jsxs("div", {
+						className: "er-problem",
+						role: "status",
+						children: ["That change was not saved. ", book.problem]
+					})
 				}) : null, /* @__PURE__ */ jsx(FraymRailFooter, {
 					userName: identity.userName,
 					userAvatarUrl: identity.userAvatarUrl,
@@ -1575,6 +1624,7 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 				items: menu.items,
 				book,
 				current: menu.items.length === 1 ? collectionOf(collectionKey(menu.items[0])) : null,
+				anyFiled: menu.items.some((item) => collectionOf(collectionKey(item)) !== null),
 				actions,
 				onClose: closeMenu,
 				onRename: (item) => setRenamingId(item.id)
