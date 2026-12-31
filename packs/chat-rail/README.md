@@ -10,7 +10,7 @@ One component, `chat-rail`, filling the `rail` slot (`dist/index.mjs`). No tools
 
 ## Who can use it
 
-Anyone on Dimension 0.12.44 or later, on either release ring (`requires.dimension` `>=0.12.44`), on by default. It loads in the Chat space, which requires it.
+Anyone on Dimension 0.12.45 or later, on either release ring (`requires.dimension` `>=0.12.45`), on by default. It loads in the Chat space, which requires it.
 
 ## Limits and risks
 

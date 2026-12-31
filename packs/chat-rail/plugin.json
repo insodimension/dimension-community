@@ -16,7 +16,7 @@
 	"extensions": {
 		"ai.insodimension.dimension": {
 			"contractVersion": 1,
-			"requires": { "dimension": ">=0.12.44" },
+			"requires": { "dimension": ">=0.12.45" },
 			"title": "Chat Rail",
 			"icon": "panel",
 			"category": "component",
