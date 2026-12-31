@@ -18,13 +18,13 @@ export interface PoolOptions {
 
 export interface Place {
 	readonly person: boolean;
-	readonly session: string | undefined;
+	session: string | undefined;
 	readonly since: number;
 	readonly until: number;
 }
 
 export class BrowserPool {
-	readonly waitMs: number;
+	readonly #waitMs: number;
 	readonly #open: () => number;
 	readonly #starting: () => number;
 	readonly #limit: number | undefined;
@@ -38,15 +38,21 @@ export class BrowserPool {
 		this.#starting = starting;
 		this.#limit = options.limit;
 		this.#freeBytes = options.freeBytes ?? (() => process.availableMemory());
-		this.waitMs = options.waitMs ?? LONGEST_WAIT_IN_LINE_MS;
+		this.#waitMs = options.waitMs ?? LONGEST_WAIT_IN_LINE_MS;
 	}
 
 	limit(): number {
 		if (this.#limit !== undefined) return this.#limit;
-		const starting = this.#starting();
-		const free = this.#freeBytes() - Math.max(LEAST_BYTES_LEFT_FOR_THE_MACHINE, totalmem() * SHARE_LEFT_FOR_THE_MACHINE) - starting * ASSUMED_BYTES_PER_BROWSER;
-		const fits = this.#open() + starting + Math.floor(free / ASSUMED_BYTES_PER_BROWSER);
-		return Math.min(MAX_BROWSERS, Math.max(MIN_BROWSERS, fits));
+		return Math.min(MAX_BROWSERS, Math.max(MIN_BROWSERS, this.#open() + this.#starting() + this.#moreThatFit()));
+	}
+
+	get memoryIsShort(): boolean {
+		return this.#moreThatFit() < 1;
+	}
+
+	#moreThatFit(): number {
+		const free = this.#freeBytes() - Math.max(LEAST_BYTES_LEFT_FOR_THE_MACHINE, totalmem() * SHARE_LEFT_FOR_THE_MACHINE) - this.#starting() * ASSUMED_BYTES_PER_BROWSER;
+		return Math.floor(free / ASSUMED_BYTES_PER_BROWSER);
 	}
 
 	admits(person: boolean, place?: Place, extra = person): boolean {
@@ -60,7 +66,7 @@ export class BrowserPool {
 		for (const [key, kept] of this.#kept) if (kept.until <= now) this.#kept.delete(key);
 		const since = (session === undefined ? undefined : this.#kept.get(session)?.since) ?? now;
 		if (session !== undefined) this.#kept.delete(session);
-		const place: Place = { person, session, since, until: now + this.waitMs };
+		const place: Place = { person, session, since, until: now + this.#waitMs };
 		const behind = this.#line.findIndex((other) => (person === other.person ? other.since > since : person));
 		this.#line.splice(behind < 0 ? this.#line.length : behind, 0, place);
 		return place;
@@ -93,8 +99,12 @@ export class BrowserPool {
 		return true;
 	}
 
-	position(place: Place): number {
-		return this.#line.indexOf(place) + 1;
+	continued(previous: string, successor: string): void {
+		for (const place of this.#line) if (place.session === previous) place.session = successor;
+		const kept = this.#kept.get(previous);
+		if (kept === undefined) return;
+		this.#kept.delete(previous);
+		if (!this.#kept.has(successor)) this.#kept.set(successor, kept);
 	}
 
 	leave(place: Place): void {

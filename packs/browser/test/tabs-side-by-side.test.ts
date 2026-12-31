@@ -101,6 +101,19 @@ describe("chats on one browser", () => {
 		expect(s.driver.closed).toBe(true);
 	});
 
+	test("two chats that close at the same moment: the last one ends the browser, only after the other's tabs are gone", async () => {
+		const s = await shared();
+		await s.runtime.close(s.browserId, "model", undefined, as("c"));
+		const tabsGone = Promise.withResolvers<void>();
+		s.driver.leavingHeldBy = tabsGone.promise;
+		const both = Promise.all(["a", "b"].map((chat) => s.runtime.close(s.browserId, "model", undefined, as(chat))));
+		await settle();
+		expect(s.driver.closed).toBe(false);
+		tabsGone.resolve();
+		expect(await soon("both closes", both)).toEqual([false, true]);
+		expect(s.driver.calls.slice(-2)).toEqual(["a:left", "browser:closed"]);
+	});
+
 	test("a chat that goes on in a new session keeps its place: its next step waits for the one under way", async () => {
 		const s = await shared();
 		const slow = forText(s, "a");

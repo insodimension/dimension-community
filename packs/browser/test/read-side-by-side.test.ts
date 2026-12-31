@@ -4,7 +4,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { PageReader, ReadOutcome } from "../src/engines/types";
-import { READS_AT_ONCE } from "../src/shared-reader";
+import { READS_AT_ONCE, READS_AT_ONCE_WHEN_MEMORY_IS_SHORT } from "../src/shared-reader";
 import type { BrowserRuntime } from "../src/runtime";
 import { createBrowserServer } from "../src/server";
 import { createRoot, newRuntime, teardown, waitUntil } from "./fixture";
@@ -55,12 +55,13 @@ interface Rig {
 	readers: StandInReader[];
 }
 
-async function rig(launched: () => Promise<void> = async () => undefined): Promise<Rig> {
+async function rig(launched: () => Promise<void> = async () => undefined, freeBytes = (): number => Number.MAX_SAFE_INTEGER): Promise<Rig> {
 	const loads: Load[] = [];
 	const readers: StandInReader[] = [];
 	const rootDir = await createRoot();
 	const runtime = newRuntime(rootDir, {
 		allowPrivateReadHosts: HOSTS,
+		testPool: { freeBytes },
 		testLaunchers: {
 			reader: async () => {
 				await launched();
@@ -101,6 +102,27 @@ describe("browser_read side by side", () => {
 		for (const load of r.loads) load.finish();
 		await Promise.all(all);
 		expect(r.loads.slice(READS_AT_ONCE).map((load) => load.url)).toEqual(HOSTS.slice(READS_AT_ONCE).map((_, n) => url(n + READS_AT_ONCE)));
+	});
+
+	test("fewer load at once while memory is short, and the full number again once it is free", async () => {
+		let free = 0;
+		const r = await rig(undefined, () => free);
+		const all = HOSTS.map((_, n) => r.runtime.read({ url: url(n) }));
+		await loading(r, READS_AT_ONCE_WHEN_MEMORY_IS_SHORT);
+		await settle();
+		expect(r.loads).toHaveLength(READS_AT_ONCE_WHEN_MEMORY_IS_SHORT);
+		free = Number.MAX_SAFE_INTEGER;
+		r.loads[0]?.finish();
+		await loading(r, READS_AT_ONCE + 1);
+		free = 0;
+		r.loads[1]?.finish();
+		await settle();
+		expect(r.loads).toHaveLength(READS_AT_ONCE + 1);
+		free = Number.MAX_SAFE_INTEGER;
+		const finishing = setInterval(() => { for (const load of r.loads) load.finish(); }, 5);
+		await Promise.all(all);
+		clearInterval(finishing);
+		expect(r.loads.map((load) => load.url)).toEqual(HOSTS.map((_, n) => url(n)));
 	});
 
 	test("closing the reader waits for every read in progress, and a read asked for meanwhile gets a new browser", async () => {

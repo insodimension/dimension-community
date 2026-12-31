@@ -1,10 +1,12 @@
 import type { PageReader } from "./engines/types.js";
 
 export const READS_AT_ONCE = 6;
+export const READS_AT_ONCE_WHEN_MEMORY_IS_SHORT = 2;
 
 export class SharedReader {
 	readonly #launch: () => Promise<PageReader>;
 	readonly #idleMs: number;
+	readonly #atOnce: () => number;
 	#reader: PageReader | null = null;
 	#turn: Promise<unknown> = Promise.resolve();
 	#admitted = 0;
@@ -13,9 +15,10 @@ export class SharedReader {
 	#quiet: PromiseWithResolvers<void> | undefined;
 	#idle: NodeJS.Timeout | undefined;
 
-	constructor(launch: () => Promise<PageReader>, idleMs: number) {
+	constructor(launch: () => Promise<PageReader>, idleMs: number, atOnce: () => number) {
 		this.#launch = launch;
 		this.#idleMs = idleMs;
+		this.#atOnce = atOnce;
 	}
 
 	async use<T>(work: (reader: PageReader) => Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -49,16 +52,13 @@ export class SharedReader {
 
 	async #admission(signal: AbortSignal | undefined): Promise<void> {
 		signal?.throwIfAborted();
-		if (this.#admitted < READS_AT_ONCE) {
-			this.#admitted += 1;
-			return;
-		}
 		const { promise, resolve, reject } = Promise.withResolvers<void>();
 		const giveUp = (): void => {
 			if (this.#line.delete(resolve)) reject(signal?.reason);
 		};
 		this.#line.add(resolve);
 		signal?.addEventListener("abort", giveUp, { once: true });
+		this.#admit();
 		try {
 			await promise;
 		} finally {
@@ -66,13 +66,18 @@ export class SharedReader {
 		}
 	}
 
-	#leave(): void {
+	#admit(): void {
 		for (const next of this.#line) {
+			if (this.#admitted >= this.#atOnce()) return;
 			this.#line.delete(next);
+			this.#admitted += 1;
 			next();
-			return;
 		}
+	}
+
+	#leave(): void {
 		this.#admitted -= 1;
+		this.#admit();
 		if (this.#admitted > 0 || this.#reader === null) return;
 		this.#idle = setTimeout(() => void this.close().catch((error: unknown) => console.error("browser_read reader close failed:", error instanceof Error ? error.message : String(error))), this.#idleMs);
 		this.#idle.unref();

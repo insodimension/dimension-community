@@ -1,4 +1,4 @@
-import type { EngineDriver, EngineOptions, EngineSeat, EngineState, WaitCondition } from "../src/engines/types";
+import type { EngineDriver, EngineOptions, EngineSeat, EngineState, UnsavedInput, WaitCondition } from "../src/engines/types";
 
 export interface HeldWait {
 	seat: string;
@@ -11,6 +11,8 @@ export class StandInDriver implements EngineDriver {
 	readonly options: EngineOptions;
 	readonly calls: string[] = [];
 	readonly waits: HeldWait[] = [];
+	unsent: UnsavedInput[] = [];
+	leavingHeldBy: Promise<void> | undefined;
 	closed = false;
 	readonly #seats = new Map<string, EngineSeat>();
 
@@ -36,7 +38,7 @@ export class StandInDriver implements EngineDriver {
 			state,
 			activeTabId: () => `tab-${key}`,
 			logs: () => [],
-			unsaved: async () => [],
+			unsaved: async () => this.unsent,
 			snapshot: async () => {
 				said("snapshot");
 				return `page of ${key}`;
@@ -66,6 +68,7 @@ export class StandInDriver implements EngineDriver {
 		return undefined;
 	}
 	async dropSeat(key: string): Promise<void> {
+		await this.leavingHeldBy;
 		this.calls.push(`${key}:left`);
 		this.#seats.delete(key);
 	}

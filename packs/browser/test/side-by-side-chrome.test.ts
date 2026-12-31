@@ -69,6 +69,26 @@ async function browserCommand(runtime: BrowserRuntime, browserId: string, method
 	return () => socket.close();
 }
 
+async function fewestPages(runtime: BrowserRuntime, browserId: string): Promise<() => number> {
+	const socket = new WebSocket(runtime.codeSeam().require(browserId).driver.cdpEndpoint());
+	const pages = new Set<string>();
+	const listed = Promise.withResolvers<void>();
+	let fewest = Number.POSITIVE_INFINITY;
+	socket.onmessage = (event) => {
+		const { id, method, params } = JSON.parse(String(event.data)) as { id?: number; method?: string; params?: { targetId?: string; targetInfo?: { targetId: string; type: string } } };
+		if (id === 1) listed.resolve();
+		if (method === "Target.targetCreated" && params?.targetInfo?.type === "page") pages.add(params.targetInfo.targetId);
+		if (method === "Target.targetDestroyed" && pages.delete(params?.targetId ?? "")) fewest = Math.min(fewest, pages.size);
+	};
+	socket.onerror = () => listed.reject(new Error("the browser's DevTools socket failed"));
+	socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "Target.setDiscoverTargets", params: { discover: true } }));
+	await listed.promise;
+	return () => {
+		socket.close();
+		return fewest;
+	};
+}
+
 const evaluated = async (runtime: BrowserRuntime, browserId: string, chat: string, expression: string): Promise<string | undefined> => {
 	const [step] = (await runtime.actMany(browserId, [{ kind: "eval", expression }], "model", chat)).steps;
 	if (step?.status !== "completed") throw new Error(`${chat}: ${step?.error}`);
@@ -156,6 +176,37 @@ describeWithChrome("agents side by side in a real Chrome", () => {
 			}
 			expect(a.colours.filter((picture) => b.colours.includes(picture))).toEqual([]);
 			expect(new Set([...a.colours, ...b.colours]).size).toBeGreaterThan(2);
+		},
+		BROWSER_TEST_TIMEOUT_MS,
+	);
+
+	test(
+		"two chats that close their only tabs, then leave, at the same moment never leave Chrome without a page",
+		async () => {
+			const runtime = newRuntime(await createRoot(), { launchArgs: [...QUIET.launchArgs, "--disable-gpu"] });
+			const { browserId } = await runtime.open({ profile: "work", create: true }, as("a"));
+			await runtime.open({ profile: "work" }, as("b"));
+			const { url } = site();
+			for (const chat of ["a", "b"]) await go(runtime, browserId, chat, url(`/tab/${chat}`));
+			const only = await Promise.all(["a", "b"].map(async (chat) => ({ chat, tabId: (await runtime.state(browserId, undefined, chat)).activeTabId })));
+			const whileClosing = await fewestPages(runtime, browserId);
+			await Promise.all(only.map(({ chat, tabId }) => runtime.tab(browserId, { op: "close", tabId }, "model", chat)));
+			await Bun.sleep(300);
+			expect(whileClosing()).toBe(1);
+			for (const { chat, tabId } of only) {
+				const { tabs } = await go(runtime, browserId, chat, url(`/tab/${chat}`));
+				expect(tabs.map((tab) => tab.id)).not.toContain(tabId);
+				expect(tabs.map((tab) => new URL(tab.url).pathname)).toEqual([`/tab/${chat}`]);
+			}
+
+			const whileLeaving = await fewestPages(runtime, browserId);
+			await Promise.all(["a", "b"].map((chat) => runtime.endProfileSession(chat)));
+			await Bun.sleep(300);
+			expect(whileLeaving()).toBe(1);
+			const next = await runtime.open({ profile: "work" }, as("c"));
+			expect(next.browserId).toBe(browserId);
+			const { tabs } = await go(runtime, browserId, "c", url("/tab/c"));
+			expect(tabs.map((tab) => new URL(tab.url).pathname)).toEqual(["/tab/c"]);
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);

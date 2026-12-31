@@ -540,7 +540,7 @@ last chat closed it while a View was watching: it is closed once it has had no
 call for 5 minutes (`DIMENSION_BROWSER_UNHELD_IDLE_MS`; the shorter of that and
 the browser's own limit applies, and a persisted cell browser is no exception,
 since `persist` is a promise to a holder). A saved profile is closed politely when it
-idles: its logins and its folder stay, its lock is released once its Chrome has
+idles, never to make room: its logins and its folder stay, its lock is released once its Chrome has
 exited, and the chat that comes back is told so (`its sign-ins are kept`). A
 browser with a task or a call running, and one a View has joined, are never
 closed for being quiet, and neither is the Private browser a person opened from
@@ -553,9 +553,14 @@ is deleted.
 **How many can be open.** Each browser is a Chrome of its own, so the limit is
 what fits in the memory that is free now, at 400 MB each, with 2 GB or a tenth of
 the machine (whichever is more) left alone: never fewer than 4, never more than
-32. Nobody's browser is closed to make room. At the limit an open waits in line
-for up to 15 s and takes the next place that comes free, first come first served;
-then it is refused (`too_many_browsers`), naming the browsers the asking chat
+32. At the limit an open takes back a throwaway nobody has used past
+its idle limit, the one quiet longest, even when a page of it still holds typed
+text (its chat is told what went with it). It never takes one that was used more
+recently, has a call or a task running, is joined by a View or taken over by the
+person, was opened with `persist`, or whose chat is running a turn or waiting on
+the person; a Private browser the person opened goes only when no chat's can. When
+there is none, the open waits in line for up to 15 s and takes the next place that
+comes free, first come first served; then it is refused (`too_many_browsers`), naming the browsers the asking chat
 holds and only those, and a chat that asks again within 2 minutes keeps its place.
 A caller that cancels leaves the line. The person's own opens go before the
 agents' and have one place more. A throwaway every chat has left is closed as soon
@@ -743,8 +748,9 @@ launches:
   The address Chrome actually connected to is checked again, so a DNS answer
   that changes after the check is refused too.
 
-Up to six reads load at once, from any number of chats, each in a context of
-its own; more wait in the order they were asked. A caller that cancels its read
+Up to six reads load at once, or two when the free memory fits no further browser,
+from any number of chats, each in a context of its own; more wait in the order they
+were asked. A caller that cancels its read
 gives up its place, or stops the page it was loading.
 
 A read keeps one tab: Chrome's popup blocker stays on and any other page
