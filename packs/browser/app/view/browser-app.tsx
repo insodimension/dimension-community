@@ -695,6 +695,8 @@ export function BrowserApp({ app, toolState }: BrowserAppProps) {
 						label={label}
 						confirming={publish?.status === "awaiting-confirmation" && publish.tabId === state?.activeTabId}
 						picker={stream.state?.picker}
+						field={stream.state?.field}
+						fields={stream.state?.fields}
 					>
 						{taskRunning && <span className="bx-drive" aria-hidden="true" />}
 						{floats}

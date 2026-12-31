@@ -1,4 +1,4 @@
-import type { BrowserRegion, ElementInspection, NativePickerOption, PageElement, PageElements, PageScroll } from "../contracts.js";
+import type { BrowserRegion, EditableField, ElementInspection, NativePickerOption, PageElement, PageElements, PageScroll } from "../contracts.js";
 import type { ReportedIdentity } from "./launch.js";
 import type { FieldRead, PageRead } from "./types.js";
 /**
@@ -303,10 +303,15 @@ const FRAME_INSET_SCRIPT = (el: Element): { x: number; y: number } => {
 
 type OpenPickerRead =
 	| null
+	| ({ kind: "field" } & EditableField)
 	| { kind: "frame"; x: number; y: number }
 	| { kind: "select"; id: number; box: BrowserRegion; options: NativePickerOption[]; selected: number; truncated: boolean };
 
-const OPEN_PICKER_SCRIPT = (maxOptions: number, maxLabel: number): OpenPickerRead => {
+/**
+ * What the page has focused that the View answers with a control of its own: an open `<select>` list, or a field that takes
+ * text (its box and keyboard hints, never its value). An iframe is followed by the caller.
+ */
+const OPEN_PICKER_SCRIPT = (maxOptions: number, maxLabel: number, textless: readonly string[], maxHint: number): OpenPickerRead => {
 	let focused: Element | null = document.activeElement;
 	while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
 	if (focused === null) return null;
@@ -314,6 +319,19 @@ const OPEN_PICKER_SCRIPT = (maxOptions: number, maxLabel: number): OpenPickerRea
 		const rect = focused.getBoundingClientRect();
 		const style = getComputedStyle(focused);
 		return { kind: "frame", x: rect.left + focused.clientLeft + (parseFloat(style.paddingLeft) || 0), y: rect.top + focused.clientTop + (parseFloat(style.paddingTop) || 0) };
+	}
+	const input = focused.localName === "input" ? (focused as HTMLInputElement) : null;
+	if (input !== null || focused.localName === "textarea" || (focused as HTMLElement).isContentEditable) {
+		if (input !== null && textless.includes(input.type)) return null;
+		if (focused.matches(":disabled, :read-only")) return null;
+		const rect = focused.getBoundingClientRect();
+		return {
+			kind: "field",
+			box: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
+			type: input?.type ?? "text",
+			inputMode: (focused as HTMLElement).inputMode.slice(0, maxHint),
+			autocomplete: (focused.getAttribute("autocomplete") ?? "").slice(0, maxHint),
+		};
 	}
 	if (focused.localName !== "select") return null;
 	const select = focused as HTMLSelectElement;
@@ -344,6 +362,83 @@ const OPEN_PICKER_SCRIPT = (maxOptions: number, maxLabel: number): OpenPickerRea
 	}
 	const rect = select.getBoundingClientRect();
 	return { kind: "select", id, box: { x: rect.left, y: rect.top, width: rect.width, height: rect.height }, options, selected: select.selectedIndex, truncated };
+};
+
+/**
+ * The text fields showing in the main document, at most `limit`: boxes and keyboard hints, never a value. One in an iframe or a
+ * shadow root is not listed (this runs several times a second); the View learns of it when the page reports the focus.
+ */
+const EDITABLE_FIELDS_SCRIPT = (limit: number, textless: readonly string[], maxHint: number): EditableField[] => {
+	const fields: EditableField[] = [];
+	for (const element of document.querySelectorAll<HTMLElement>("input, textarea, [contenteditable]")) {
+		if (fields.length >= limit) break;
+		const type = element.localName === "input" ? (element as HTMLInputElement).type : "text";
+		if (textless.includes(type) || element.matches(":disabled, :read-only")) continue;
+		const rect = element.getBoundingClientRect();
+		if (rect.width === 0 || rect.height === 0 || rect.bottom <= 0 || rect.right <= 0 || rect.top >= innerHeight || rect.left >= innerWidth) continue;
+		if (!element.checkVisibility({ visibilityProperty: true })) continue;
+		fields.push({
+			box: { x: Math.round(rect.left), y: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height) },
+			type,
+			inputMode: element.inputMode.slice(0, maxHint),
+			autocomplete: (element.getAttribute("autocomplete") ?? "").slice(0, maxHint),
+		});
+	}
+	return fields;
+};
+
+/**
+ * The fields of this document that hold something typed or chosen and not submitted: up to `limit` labels, and how many more.
+ * Labels only: no value leaves the page. A field counts when it differs from what the page came with. A framework that writes the
+ * value back as the default (React) hides that difference, so a field the person or an agent has edited (`:user-valid`,
+ * `:user-invalid`) or is still in counts while it holds anything.
+ */
+const UNSAVED_INPUT_SCRIPT = (limit: number, maxLabel: number): { fields: string[]; more: number } => {
+	const fields: string[] = [];
+	let more = 0;
+	const nameOf = (element: HTMLElement): string => {
+		const labels = "labels" in element ? (element as HTMLInputElement).labels : null;
+		const words = [element.getAttribute("aria-label"), labels?.[0]?.textContent, element.getAttribute("placeholder"), element.getAttribute("name"), element.id, element.localName];
+		for (const candidate of words) {
+			const label = candidate?.replace(/\s+/g, " ").trim();
+			if (label) return label.slice(0, maxLabel);
+		}
+		return element.localName;
+	};
+	const unsent = (element: HTMLElement, active: Element | null): boolean => {
+		const edited = element === active || element.matches(":user-valid, :user-invalid");
+		if (element.localName === "select") {
+			const options = Array.from((element as HTMLSelectElement).options);
+			if (options.some((option) => option.defaultSelected)) return options.some((option) => option.selected !== option.defaultSelected);
+			return (element as HTMLSelectElement).selectedIndex > 0;
+		}
+		if (element.localName === "input") {
+			const input = element as HTMLInputElement;
+			if (["hidden", "submit", "button", "reset", "image"].includes(input.type)) return false;
+			if (input.type === "file") return (input.files?.length ?? 0) > 0;
+			if (input.type === "checkbox" || input.type === "radio") return input.checked !== input.defaultChecked;
+			return input.value !== "" && (edited || input.value !== input.defaultValue);
+		}
+		if (element.localName === "textarea") {
+			const area = element as HTMLTextAreaElement;
+			return area.value !== "" && (edited || area.value !== area.defaultValue);
+		}
+		return element.isContentEditable && element.parentElement?.isContentEditable !== true && element.innerText.trim() !== "";
+	};
+	const roots: Array<Document | ShadowRoot> = [document];
+	for (const root of roots) {
+		for (const element of root.querySelectorAll<HTMLElement>("input, textarea, select, [contenteditable]")) {
+			if (element.matches(":disabled") || !element.checkVisibility({ visibilityProperty: true }) || !unsent(element, root.activeElement)) continue;
+			if (fields.length < limit) fields.push(nameOf(element));
+			else more += 1;
+		}
+		const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+		for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+			const shadow = (node as Element).shadowRoot;
+			if (shadow) roots.push(shadow);
+		}
+	}
+	return { fields, more };
 };
 
 const FOCUSED_FRAME_SCRIPT = (): Element | null => {
@@ -534,6 +629,8 @@ export {
 	FOCUSED_LEAF_SCRIPT,
 	FRAME_INSET_SCRIPT,
 	OPEN_PICKER_SCRIPT,
+	EDITABLE_FIELDS_SCRIPT,
+	UNSAVED_INPUT_SCRIPT,
 	FOCUSED_FRAME_SCRIPT,
 	READ_FIELD_SCRIPT,
 	ELEMENT_TEXT_SCRIPT,

@@ -2,9 +2,10 @@
 // every call a standard `tools/call` proxied by the host (`App.callServerTool`).
 // Nothing here knows about the runtime, the host window, or any private API —
 // the shapes and engine identifiers come from the pack's own contracts module.
+import { VIEW_LOOPBACK_REACHABLE_CONTEXT_KEY } from "@dimension/sdk/artifactory";
 import type { App } from "@modelcontextprotocol/ext-apps";
 import type { CallToolResult, ContentBlock } from "@modelcontextprotocol/sdk/types.js";
-import { BROWSER_APPS, BROWSER_ENGINES, DIALOG_TYPES, MAX_ELEMENT_ID_CHARS, MAX_ELEMENT_LABEL_CHARS, MAX_ELEMENT_TAG_CHARS, MAX_ELEMENTS_PER_REGION, MAX_PICKER_LABEL_CHARS, MAX_PICKER_OPTIONS, PUBLISH_STATUSES } from "../../src/contracts";
+import { BROWSER_APPS, BROWSER_ENGINES, DIALOG_TYPES, MAX_EDITABLE_FIELDS, MAX_FIELD_HINT_CHARS, MAX_ELEMENT_ID_CHARS, MAX_ELEMENT_LABEL_CHARS, MAX_ELEMENT_TAG_CHARS, MAX_ELEMENTS_PER_REGION, MAX_PICKER_LABEL_CHARS, MAX_PICKER_OPTIONS, PUBLISH_STATUSES } from "../../src/contracts";
 import type {
 	BrowserAction,
 	BrowserAnnotationContext,
@@ -12,6 +13,7 @@ import type {
 	BrowserFrame,
 	BrowserRegion,
 	BrowserState,
+	EditableField,
 	HandledDialog,
 	PublishField,
 	PublishRecord,
@@ -30,7 +32,9 @@ import type {
 	ProfileSiteListing,
 } from "../../src/contracts";
 import { isProfileColour, resolveProfileMeta } from "../../src/profile-meta";
+import type { PageInputEvent } from "../../src/input";
 import { PROFILE_NAME } from "../../src/profile-name";
+import { bytesOf } from "./base64";
 import { isRecord, readNumber, readString } from "./json";
 
 /** What `browser_profiles` tells the View: the saved profiles, and the browsers this chat holds that are not profiles (Private ones, the person's Chrome). */
@@ -236,13 +240,23 @@ function readOpenBrowser(value: unknown): OpenBrowserListing[] {
 	return [{ browserId, kind: value.kind, hold }];
 }
 
+function readBox(value: unknown): BrowserRegion | undefined {
+	if (!isRecord(value)) return undefined;
+	const x = readNumber(value, "x");
+	const y = readNumber(value, "y");
+	const width = readNumber(value, "width");
+	const height = readNumber(value, "height");
+	if (x === undefined || y === undefined || width === undefined || height === undefined) return undefined;
+	return { x, y, width, height };
+}
+
 /** The page's open native list; anything that is not one is no list, so the View never draws options it could not pick. */
 function readPicker(value: unknown): NativePicker | undefined {
-	if (!isRecord(value) || !isRecord(value.box) || !Array.isArray(value.options)) return undefined;
+	if (!isRecord(value) || !Array.isArray(value.options)) return undefined;
 	const id = readString(value, "id");
 	const selected = readNumber(value, "selected");
-	const box = { x: readNumber(value.box, "x"), y: readNumber(value.box, "y"), width: readNumber(value.box, "width"), height: readNumber(value.box, "height") };
-	if (id === undefined || id.length === 0 || selected === undefined || box.x === undefined || box.y === undefined || box.width === undefined || box.height === undefined) return undefined;
+	const box = readBox(value.box);
+	if (id === undefined || id.length === 0 || selected === undefined || box === undefined) return undefined;
 	const options: NativePickerOption[] = [];
 	for (const entry of value.options.slice(0, MAX_PICKER_OPTIONS)) {
 		if (!isRecord(entry)) continue;
@@ -251,7 +265,16 @@ function readPicker(value: unknown): NativePicker | undefined {
 		const group = readString(entry, "group");
 		options.push({ index, label: (readString(entry, "label") ?? "").slice(0, MAX_PICKER_LABEL_CHARS), disabled: entry.disabled === true, group: group === undefined ? null : group.slice(0, MAX_PICKER_LABEL_CHARS) });
 	}
-	return { id, box: { x: box.x, y: box.y, width: box.width, height: box.height }, options, selected, truncated: value.truncated === true || value.options.length > MAX_PICKER_OPTIONS };
+	return { id, box, options, selected, truncated: value.truncated === true || value.options.length > MAX_PICKER_OPTIONS };
+}
+
+/** One text field of the page; anything that is not one is no field, so the keyboard never opens for it. */
+function readField(value: unknown): EditableField[] {
+	if (!isRecord(value)) return [];
+	const box = readBox(value.box);
+	if (box === undefined) return [];
+	const hint = (key: string) => (readString(value, key) ?? "").slice(0, MAX_FIELD_HINT_CHARS);
+	return [{ box, type: hint("type"), inputMode: hint("inputMode"), autocomplete: hint("autocomplete") }];
 }
 
 function readState(tool: string, value: unknown): BrowserState {
@@ -270,6 +293,7 @@ function readState(tool: string, value: unknown): BrowserState {
 	const face = value.look;
 	const drawn = isRecord(face) ? readString(face, "colour") : undefined;
 	const picker = readPicker(value.picker);
+	const [field] = readField(value.field);
 	return {
 		browserId,
 		profile,
@@ -292,6 +316,8 @@ function readState(tool: string, value: unknown): BrowserState {
 		agentActionAt: readNumber(value, "agentActionAt") ?? null,
 		signedInTo: Array.isArray(value.signedInTo) ? value.signedInTo.filter((site): site is string => typeof site === "string") : [],
 		...(picker === undefined ? {} : { picker }),
+		...(field === undefined ? {} : { field }),
+		...(Array.isArray(value.fields) ? { fields: value.fields.slice(0, MAX_EDITABLE_FIELDS).flatMap(readField) } : {}),
 	};
 }
 
@@ -330,10 +356,14 @@ export function mountFromToolResult(result: CallToolResult): MountResult | null 
 	}
 }
 
-/** Where one View reads and writes the live channel: `GET {origin}/s/{token}` and `POST {origin}/i/{token}`. */
-export interface StreamGrant {
-	readonly origin: string;
-	readonly token: string;
+/** Where one View reads and writes the live channel: `GET {origin}/s/{token}` and `POST {origin}/i/{token}`, or the pack's own tools where the View is on another device. */
+export type StreamGrant =
+	| { readonly road: "loopback"; readonly origin: string; readonly token: string }
+	| { readonly road: "tools"; readonly token: string };
+
+interface RemoteChunk {
+	readonly bytes: Uint8Array;
+	readonly ended: boolean;
 }
 
 export interface OpenOptions {
@@ -475,12 +505,30 @@ export class BrowserClient {
 
 	/** Where to read this browser's live pictures and state and send the human's input: the pack's own loopback listener. One call per connection, never per picture. */
 	async stream(browserId: string): Promise<StreamGrant> {
+		if (this.app.getHostContext()?.[VIEW_LOOPBACK_REACHABLE_CONTEXT_KEY] === false) return await this.remoteStream(browserId);
 		const tool = "browser_stream";
 		const payload = await this.call(tool, { browserId });
 		const origin = readString(payload, "origin");
 		const token = readString(payload, "token");
 		if (origin === undefined || token === undefined || !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) throw new BrowserToolError(tool, "the answer did not say where the live picture is");
-		return { origin, token };
+		return { road: "loopback", origin, token };
+	}
+
+	private async remoteStream(browserId: string): Promise<StreamGrant> {
+		const tool = "browser_stream_remote";
+		const token = readString(await this.call(tool, { browserId }), "token");
+		if (token === undefined) throw new BrowserToolError(tool, "the answer carried no token");
+		return { road: "tools", token };
+	}
+
+	async readRemote(browserId: string, token: string, frames: boolean, signal: AbortSignal): Promise<RemoteChunk> {
+		const tool = "browser_stream_read";
+		const payload = await this.call(tool, { browserId, token, frames }, signal);
+		return { bytes: bytesOf(readString(payload, "data") ?? ""), ended: payload.ended === true };
+	}
+
+	async sendRemote(browserId: string, token: string, events: readonly PageInputEvent[], signal: AbortSignal): Promise<void> {
+		await this.call("browser_stream_send", { browserId, token, events }, signal);
 	}
 
 	/** Sizes every tab's viewport (CSS px) so the page fills the seat 1:1, rendered at

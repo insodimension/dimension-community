@@ -90,12 +90,14 @@ export function deviceMetrics(viewport: Viewport, scale: number): Protocol.Emula
  * Give a page `viewport` a screen and a window that agree with it. Call after
  * every `page.setViewport`: puppeteer's override replaces ours, and headless
  * Chrome's own window is 780x580 whatever the page measures. `cdp` is any
- * session on the page.
+ * session on the page. The page's size goes last: a window that changes size
+ * takes the screencast with it, and its inside is never the page's (16 px less,
+ * and never under 500 wide), so a phone's View drew a page its taps missed.
  */
 export async function fitScreen(cdp: CDPSession, viewport: Viewport, scale: number): Promise<void> {
-	await cdp.send("Emulation.setDeviceMetricsOverride", deviceMetrics(viewport, scale));
 	const { windowId } = await cdp.send("Browser.getWindowForTarget");
 	await cdp.send("Browser.setWindowBounds", { windowId, bounds: { left: 0, top: 0, width: viewport.width, height: viewport.height + WINDOW_CHROME_HEIGHT } });
+	await cdp.send("Emulation.setDeviceMetricsOverride", deviceMetrics(viewport, scale));
 }
 
 /**

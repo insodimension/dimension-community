@@ -20,7 +20,7 @@ import { encode, KIND_PICTURE, KIND_STATE, PING, PING_QUERY } from "./wire.js";
 /** What the channel needs of the runtime. The runtime's own `watchFrames`, `liveState` and `input` are exactly these; `session` names whose tabs a View shows and drives. */
 export interface LiveSource {
 	watchFrames(browserId: string, session: string | undefined, onFrame: (frame: LiveFrame) => void, size?: "view" | { maxWidth: 480 | 1280 }): () => void;
-	liveState(browserId: string, session: string | undefined): Promise<BrowserState>;
+	liveState(browserId: string, session: string | undefined, remote?: boolean): Promise<BrowserState>;
 	/** A View is joined to this browser's stream until the returned function is called: the runtime does not give a watched browser up. Throws `unknown_browser`. */
 	viewing(browserId: string, session: string | undefined): () => void;
 	/** Card reader hold: does not enter the human's View or touch wheel ownership. */
@@ -47,6 +47,8 @@ const STATE_INTERVAL_MS = 250;
  * never pinged; and it ticks with the room's timer, not with the state read, so a read stuck on a wedged page does not silence the pings.
  */
 export const HEARTBEAT_MS = 2_000;
+const REMOTE_READ_WAIT_MS = 10_000;
+const REMOTE_READER_IDLE_MS = 5_000;
 const MAX_TOKENS_PER_BROWSER = 16;
 const MAX_CARD_TOKENS = 4;
 const CARD_FRAME_MS = 250;
@@ -64,6 +66,11 @@ const CORS = { "access-control-allow-origin": "*" } as const;
 
 type Parts = readonly [Uint8Array, Uint8Array];
 
+interface RemoteSeat {
+	readonly reader: RemoteReader;
+	leave(): void;
+}
+
 interface Grant {
 	browserId: string;
 	session: string | undefined;
@@ -71,14 +78,79 @@ interface Grant {
 	width?: 480 | 1280;
 	/** A card token permits only one socket; a new GET ends the old one. */
 	card?: CardClient;
+	remote?: RemoteSeat;
 	/** Epoch ms of the last stream open, stream close or input. */
 	lastUsed: number;
 	/** Streams open on this token. */
 	open: number;
 }
 
+interface Viewer {
+	readonly wantsPictures: boolean;
+	/** On another device: its state also says where the page's text fields are. */
+	readonly remote: boolean;
+	offerState(message: Parts): void;
+	offerPicture(message: Parts): void;
+	beat?(now: number): void;
+	end(): void;
+}
+
+export interface LiveRead {
+	bytes: Uint8Array;
+	ended: boolean;
+}
+
+class RemoteReader implements Viewer {
+	readonly remote = true;
+	#state: Parts | undefined;
+	#picture: Parts | undefined;
+	#ended = false;
+	#wake: (() => void) | undefined;
+	#answeredAt: number | undefined = performance.now();
+
+	constructor(readonly wantsPictures: boolean) {}
+
+	offerState(message: Parts): void {
+		this.#state = message;
+		this.#wake?.();
+	}
+
+	offerPicture(message: Parts): void {
+		this.#picture = message;
+		this.#wake?.();
+	}
+
+	end(): void {
+		this.#ended = true;
+		this.#wake?.();
+	}
+
+	idleMs(now: number): number {
+		return this.#answeredAt === undefined ? 0 : now - this.#answeredAt;
+	}
+
+	async read(waitMs: number): Promise<LiveRead> {
+		this.#wake?.();
+		this.#answeredAt = undefined;
+		if (this.#state === undefined && this.#picture === undefined && !this.#ended) {
+			const { promise, resolve } = Promise.withResolvers<void>();
+			const timer = setTimeout(resolve, waitMs);
+			this.#wake = resolve;
+			await promise;
+			clearTimeout(timer);
+			if (this.#wake === resolve) this.#wake = undefined;
+		}
+		const parts = [this.#state, this.#picture].flatMap((message) => message ?? []);
+		this.#state = undefined;
+		this.#picture = undefined;
+		this.#answeredAt = performance.now();
+		return { bytes: Buffer.concat(parts), ended: this.#ended };
+	}
+}
+
 /** One connected View: it is given the newest of each kind, never a backlog. */
-class Client {
+class Client implements Viewer {
+	readonly remote = false;
 	#busy = false;
 	#state: Parts | undefined;
 	#picture: Parts | undefined;
@@ -107,8 +179,8 @@ class Client {
 	}
 
 	/** The heartbeat. A View whose socket is still taking the last write is not idle, so it is not pinged; a ping never waits behind another. */
-	offerPing(): void {
-		if (this.#busy) return;
+	beat(now: number): void {
+		if (this.#busy || !this.wantsPing || now - this.lastWrite < HEARTBEAT_MS) return;
 		this.#ping = true;
 		this.#flush();
 	}
@@ -144,9 +216,9 @@ class Client {
 
 /** Everything the Views of one browser share: one state reader, one picture watcher, the newest of each for a View that joins later. */
 class Room {
-	readonly clients = new Set<Client>();
+	readonly clients = new Set<Viewer>();
 	/** What ends each joined View's hold on the browser (`LiveSource.viewing`). */
-	readonly #leases = new Map<Client, () => void>();
+	readonly #leases = new Map<Viewer, () => void>();
 	#stopWatching: (() => void) | undefined;
 	#timer: ReturnType<typeof setInterval> | undefined;
 	#sampling = false;
@@ -172,7 +244,7 @@ class Room {
 		return true;
 	}
 
-	join(client: Client): void {
+	join(client: Viewer): void {
 		this.clients.add(client);
 		// Joined means watching: from here until it leaves, the runtime will not give this browser up.
 		try {
@@ -191,7 +263,7 @@ class Room {
 		if (client.wantsPictures && this.#lastPicture !== undefined) client.offerPicture(this.#lastPicture);
 	}
 
-	leave(client: Client): void {
+	leave(client: Viewer): void {
 		this.clients.delete(client);
 		this.#leases.get(client)?.();
 		this.#leases.delete(client);
@@ -243,7 +315,7 @@ class Room {
 		if (this.#sampling) return;
 		this.#sampling = true;
 		try {
-			const state = await this.source.liveState(this.browserId, this.session);
+			const state = await this.source.liveState(this.browserId, this.session, [...this.clients].some((client) => client.remote));
 			const json = JSON.stringify(state);
 			if (this.#last !== undefined && json === this.#last.json) return;
 			const message = encode(KIND_STATE, state);
@@ -259,7 +331,7 @@ class Room {
 	/** A View that asked for pings and has been handed nothing for the heartbeat gets one. Not tied to the state read: that can be stuck on a wedged page while this process is perfectly alive. */
 	#beat(): void {
 		const now = performance.now();
-		for (const client of this.clients) if (client.wantsPing && now - client.lastWrite >= HEARTBEAT_MS) client.offerPing();
+		for (const client of this.clients) client.beat?.(now);
 	}
 }
 
@@ -349,13 +421,71 @@ export class LiveChannel {
 	async mint(browserId: string, session: string | undefined): Promise<{ origin: string; token: string }> {
 		await this.#source.liveState(browserId, session);
 		const port = await this.#listen();
+		return { origin: `http://127.0.0.1:${port}`, token: this.#grantView(browserId, session) };
+	}
+
+	async mintRemote(browserId: string, session: string | undefined): Promise<{ token: string }> {
+		await this.#source.liveState(browserId, session);
+		return { token: this.#grantView(browserId, session) };
+	}
+
+	async readRemote(browserId: string, session: string | undefined, token: string, wantsPictures: boolean): Promise<LiveRead> {
+		const grant = this.#remoteGrant(browserId, session, token);
+		if (grant === undefined) return { bytes: new Uint8Array(0), ended: true };
+		grant.lastUsed = Date.now();
+		if (grant.remote !== undefined && grant.remote.reader.wantsPictures !== wantsPictures) grant.remote.leave();
+		grant.remote ??= this.#joinRemote(grant, wantsPictures);
+		return await grant.remote.reader.read(REMOTE_READ_WAIT_MS);
+	}
+
+	async sendRemote(browserId: string, session: string | undefined, token: string, events: unknown): Promise<void> {
+		const grant = this.#remoteGrant(browserId, session, token);
+		if (grant === undefined) throw new BrowserRuntimeError("no_seat", "The live view is not connected any more.");
+		grant.lastUsed = Date.now();
+		try {
+			await this.#source.input(grant.browserId, grant.session, events);
+		} catch (error) {
+			this.#revokeIfOver(grant, error);
+			throw error;
+		}
+	}
+
+	#remoteGrant(browserId: string, session: string | undefined, token: string): Grant | undefined {
+		const grant = this.#grants.get(token);
+		return grant?.kind === "view" && grant.browserId === browserId && grant.session === session ? grant : undefined;
+	}
+
+	#joinRemote(grant: Grant, wantsPictures: boolean): RemoteSeat {
+		const reader = new RemoteReader(wantsPictures);
+		const room = this.#room(grant);
+		const seat: RemoteSeat = {
+			reader,
+			leave: () => {
+				if (grant.remote === seat) grant.remote = undefined;
+				grant.open -= 1;
+				grant.lastUsed = Date.now();
+				reader.end();
+				room.leave(reader);
+			},
+		};
+		grant.open += 1;
+		room.join(reader);
+		return seat;
+	}
+
+	#revokeIfOver(grant: Grant, error: unknown): void {
+		if (isGone(error)) this.#revokeBrowser(grant.browserId);
+		else if (isSeatGone(error)) this.revokeSession(grant.browserId, grant.session);
+	}
+
+	#grantView(browserId: string, session: string | undefined): string {
 		const mine = [...this.#grants].filter(([, grant]) => grant.browserId === browserId && grant.kind === "view");
 		for (const [token] of mine.slice(0, Math.max(0, mine.length - this.#maxTokens + 1))) this.#revoke(token);
 		const token = randomBytes(24).toString("base64url");
 		this.#grants.set(token, { browserId, session, kind: "view", lastUsed: Date.now(), open: 0 });
 		this.#sweeper ??= setInterval(() => this.#sweep(), Math.min(1_000, this.#tokenIdleMs));
 		this.#sweeper.unref();
-		return { origin: `http://127.0.0.1:${port}`, token };
+		return token;
 	}
 	async mintCard(browserId: string, session: string | undefined, width: 480 | 1280): Promise<{ origin: string; token: string } | { code: "busy" }> {
 		await this.#source.liveState(browserId, session);
@@ -383,7 +513,7 @@ export class LiveChannel {
 			room.release();
 		}
 		this.#cardRooms.clear();
-		this.#grants.clear();
+		for (const token of [...this.#grants.keys()]) this.#revoke(token);
 		await this.#shutDown();
 	}
 
@@ -421,6 +551,8 @@ export class LiveChannel {
 	/** Drop every token that has sat idle with no stream; close the listener when none is left. */
 	#sweep(): void {
 		const now = Date.now();
+		const tick = performance.now();
+		for (const { remote } of this.#grants.values()) if (remote !== undefined && remote.reader.idleMs(tick) > REMOTE_READER_IDLE_MS) remote.leave();
 		for (const [token, grant] of this.#grants) if (grant.open === 0 && now - grant.lastUsed > this.#tokenIdleMs) this.#revoke(token);
 		this.#closeIfUnused();
 	}
@@ -430,6 +562,7 @@ export class LiveChannel {
 		if (!grant) return;
 		this.#grants.delete(token);
 		grant.card?.end();
+		grant.remote?.leave();
 	}
 
 	#closeIfUnused(): void {
@@ -517,14 +650,12 @@ export class LiveChannel {
 				}, { maxWidth: grant.width! });
 			} catch (error) {
 				release?.();
-				if (isGone(error)) this.#revokeBrowser(grant.browserId);
-				else if (isSeatGone(error)) this.revokeSession(grant.browserId, grant.session);
+				this.#revokeIfOver(grant, error);
 				return notFound(response, true);
 			}
 			const check = setInterval(() => {
 				void this.#source.liveState(grant.browserId, grant.session).catch(error => {
-					if (isGone(error)) this.#revokeBrowser(grant.browserId);
-					else if (isSeatGone(error)) this.revokeSession(grant.browserId, grant.session);
+					this.#revokeIfOver(grant, error);
 				});
 			}, this.#stateIntervalMs);
 			room = { browserId: grant.browserId, session: grant.session, clients, stop, release, check };
@@ -590,8 +721,7 @@ export class LiveChannel {
 			reply(response, 200, { ok: true });
 		} catch (error) {
 			const code = error instanceof BrowserRuntimeError ? error.code : "input_failed";
-			if (isGone(error)) this.#revokeBrowser(grant.browserId);
-			else if (isSeatGone(error)) this.revokeSession(grant.browserId, grant.session);
+			this.#revokeIfOver(grant, error);
 			reply(response, STATUS_BY_CODE[code] ?? 500, { ok: false, code, error: error instanceof Error ? error.message : String(error) });
 		}
 	}

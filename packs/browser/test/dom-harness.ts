@@ -73,9 +73,13 @@ export async function mount(element: ReactElement): Promise<Dom> {
 		configurable: true,
 		value: () => ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600, x: 0, y: 0 }),
 	});
+	for (const [key, value] of Object.entries({ clientWidth: 800, clientHeight: 600, offsetWidth: 800, offsetHeight: 600 })) {
+		Object.defineProperty(window.HTMLElement.prototype, key, { configurable: true, value });
+	}
 	// A selected tab scrolls itself into view, and the page schedules its mouse moves per display frame; linkedom has neither.
 	Object.assign(window.HTMLElement.prototype, { scrollIntoView() {} });
 	Object.assign(window, { requestAnimationFrame: (callback: (at: number) => void) => setTimeout(() => callback(performance.now()), 16), cancelAnimationFrame: (handle: number) => clearTimeout(handle) });
+	Object.assign(window, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false, addEventListener() {}, removeEventListener() {} })) });
 	// A type-less <input> is a text input. linkedom says `null`, and React removes a type
 	// attribute it was not given on every re-render, so an input that re-renders on focus
 	// (an address bar) would stop being a text input to React's change detection.

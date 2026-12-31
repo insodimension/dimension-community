@@ -239,7 +239,7 @@ class Grants {
 		this.calls += 1;
 		await this.gate;
 		if (this.fail !== undefined) throw new Error(this.fail);
-		return { origin: this.origin, token: this.token };
+		return { road: "loopback" as const, origin: this.origin, token: this.token };
 	};
 }
 
@@ -870,6 +870,7 @@ describe("a View that is torn down", () => {
 function hostOn(loopback: Loopback): { app: App; unexpected: string[] } {
 	const unexpected: string[] = [];
 	const app = {
+		getHostContext: () => undefined,
 		callServerTool: async (request: { name: string }): Promise<CallToolResult> => {
 			if (request.name === "browser_stream") return { content: [], structuredContent: { origin: loopback.origin, token: "t".repeat(32) } };
 			if (request.name === "browser_profiles") return { content: [], structuredContent: { profiles: [] } };

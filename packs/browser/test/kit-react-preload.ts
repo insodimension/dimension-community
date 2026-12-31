@@ -10,12 +10,14 @@ import { fileURLToPath } from "node:url";
 const fromRoot = (path: string): string => fileURLToPath(new URL(`../../../../node_modules/${path}`, import.meta.url));
 
 // Runtime-selected paths: the repository root's install, from this pack's place in it.
-const [react, jsxRuntime, jsxDevRuntime] = await Promise.all([
+const [react, reactDom, jsxRuntime, jsxDevRuntime] = await Promise.all([
 	import(fromRoot("react/cjs/react.development.js")),
+	import(fromRoot("react-dom/cjs/react-dom.development.js")),
 	import(fromRoot("react/jsx-runtime.js")),
 	import(fromRoot("react/jsx-dev-runtime.js")),
 ]);
 
 mock.module(fromRoot("@types/react/index.d.ts"), () => react);
+mock.module(fromRoot("@types/react-dom/index.d.ts"), () => reactDom);
 mock.module(fromRoot("@types/react/jsx-runtime.d.ts"), () => jsxRuntime);
 mock.module(fromRoot("@types/react/jsx-dev-runtime.d.ts"), () => jsxDevRuntime);

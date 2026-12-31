@@ -19,6 +19,7 @@ import {
 import type { App } from "@modelcontextprotocol/ext-apps";
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import type { BrowserFrame } from "../../src/contracts";
+import { bytesOf } from "./base64";
 import type { BrowserClient } from "./browser-client";
 import { captureName, PAGE_DETAIL_KIND, pageAttach, pageEnrich } from "./page-annotation";
 
@@ -32,13 +33,6 @@ export interface AnnotationSeatProps {
 	readonly floats?: ReactNode;
 	/** The human is finished marking. What was staged stays staged; it is theirs to send. */
 	readonly onDone: () => void;
-}
-
-function bytesOf(base64: string): Uint8Array {
-	const text = atob(base64);
-	const bytes = new Uint8Array(text.length);
-	for (let i = 0; i < text.length; i += 1) bytes[i] = text.charCodeAt(i);
-	return bytes;
 }
 
 export function AnnotationSeat({ app, client, browserId, frame, floats, onDone }: AnnotationSeatProps) {

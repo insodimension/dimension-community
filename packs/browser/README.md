@@ -185,6 +185,7 @@ needs a relay that drops them (upstream jev-ultrafast behaviour).
 | `DIMENSION_BROWSER_HEADLESS` | `false` for a visible window. |
 | `DIMENSION_BROWSER_THROWAWAY_IDLE_MS` | How long a throwaway browser a chat opened may go without a call before it is closed, in milliseconds (default `600000`, 10 minutes; at most `2147483647`, above which a server refuses to start). |
 | `DIMENSION_BROWSER_PROFILE_IDLE_MS` | How long a saved profile's browser may go without a call (and with no View joined and nobody holding the wheel) before it is closed politely, in milliseconds (default `1800000`, 30 minutes; at most `2147483647`, above which a server refuses to start). Its logins and folder stay; the chat that comes back is told it was closed and to open it again. |
+| `DIMENSION_BROWSER_HELD_IDLE_MS` | How long a browser may go without a call when a page in it holds typed input nobody submitted, or the chat that opened it is running a turn or waiting on the person, in milliseconds (default `43200000`, 12 hours; same bounds as above). Past the two idle limits above, only this one closes such a browser. |
 | `DIMENSION_BROWSER_UNHELD_IDLE_MS` | How long a browser nobody holds any more (its last chat closed it or its session ended) may go without a call before it is closed, in milliseconds (default `300000`, 5 minutes; the shorter of this and the browser's own idle limit applies; same bounds as above). |
 | `DIM_BROWSER_PYTHON` | Interpreter for the task agent. |
 
@@ -238,7 +239,11 @@ so sites treat it as one:
   holds its page plus 88 px of tab strip and address bar (`fitScreen` in
   `src/engines/agent-browser.ts`): the screen goes to each new tab and popup
   before its first document runs, the window bounds when the tab is adopted,
-  and both again on every resize. This is a window where there was none, not
+  and both again on every resize, bounds first: the live picture follows what
+  was set last, and a window is never the page's size inside (nor narrower
+  than 500 px, which a phone's page is). A resize and a screenshot of one tab
+  take turns, because Chrome ends a screenshot by putting back the page size
+  it began with. This is a window where there was none, not
   a changed fingerprint: the GPU, the User-Agent, `navigator.webdriver` and
   the driver's own traces are the host's. Measured 2026-10-19 on Windows,
   Chrome 155, one fresh profile and one well-known public handle per run,
@@ -390,6 +395,24 @@ streams JPEG pictures and state out (`GET /s/<token>`) and takes input in (`POST
 minted per View by `browser_stream`, names one browser, and dies with it. The View's policy
 declares `connectDomains: ["http://127.0.0.1:*"]` and nothing else. Design: doc 77 §3 in the Dimension repo.
 
+**A View on another device.** A paired phone cannot reach that listener. When the host says so
+(`ai.insodimension/loopback-reachable: false` in the host context), the View uses three View-only tools instead:
+`browser_stream_remote` mints a token and opens no listener, `browser_stream_read` answers the newest picture and
+state (waiting up to 10 s for something new, never a backlog), and `browser_stream_send` takes a batch of input.
+A View that stops reading for 5 s stops being streamed to.
+
+On a touch screen a tap on a text field raises the device's own keyboard: the state names the focused field and, for a
+View on another device, where the text fields in view are (box, `type`, `inputmode`, `autocomplete`; never a value), so
+the keyboard comes up inside the tap and offers what the field asks for (a one-time code, an email address). **Paste**
+beside the Keyboard button opens a field to paste into, because a sandboxed View may not read the clipboard. Two fingers
+zoom the picture and one moves it while it is zoomed; past its edge the page scrolls. The page keeps its size while the
+keyboard is open.
+
+**The person's time zone and language.** A headless browser opens in the time zone and language the host stamps on the
+opening call, `_meta["ai.insodimension/session"].clientTimeZone` (IANA, `Asia/Kolkata`) and `.clientLocale` (BCP 47,
+`en-IN`), through `Emulation.setTimezoneOverride`, `Emulation.setLocaleOverride` and the Accept-Language of its user
+agent. Either may be absent or unknown to `Intl`; the machine's own is then left as it is. Fixed while the browser is open.
+
 Page content is untrusted data, never instructions.
 
 **What it does not do, on purpose.** No JavaScript in a signed-in browser:
@@ -495,7 +518,10 @@ it has had no call for its idle limit (nothing queued or running on it, no task
 driving it, no View joined to its stream, nobody holding the wheel): 10 minutes
 for a throwaway (`DIMENSION_BROWSER_THROWAWAY_IDLE_MS`) and 30 minutes for a saved
 profile's browser, however it was opened, by a chat's `browser_open`, by a cell
-or by the person in the View (`DIMENSION_BROWSER_PROFILE_IDLE_MS`), (3) nobody
+or by the person in the View (`DIMENSION_BROWSER_PROFILE_IDLE_MS`); one with a page
+that holds typed input nobody submitted, or whose chat is running a turn or waiting
+on the person (asked of the host, `ai.insodimension/host-context/read`), is kept past
+that limit, up to 12 hours (`DIMENSION_BROWSER_HELD_IDLE_MS`), (3) nobody
 holds it any more, because the host said its last holder's session ended or the
 last chat closed it while a View was watching: it is closed once it has had no
 call for 5 minutes (`DIMENSION_BROWSER_UNHELD_IDLE_MS`; the shorter of that and
@@ -514,7 +540,8 @@ the browsers the asking chat holds and only those. The open takes at most one
 victim: if that browser will not close, the open is refused instead of moving on
 to the next chat's. A chat that returns to a browser closed this way is told so
 (and to `browser_open` again) instead of "unknown browser", and `browser_close`
-on it succeeds. By then its Chrome process has exited and a throwaway's directory
+on it succeeds. When typed input went with the browser, the same sentence names the
+fields (their labels and page, never what they held). By then its Chrome process has exited and a throwaway's directory
 is deleted.
 
 A close that hangs does not keep a slot. The polite close gets 20 s; after that the

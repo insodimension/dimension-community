@@ -191,15 +191,15 @@
 			"source": "./packs/browser",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/browser-v0.9.33/browser-0.9.33.tgz",
-				"sha256": "336b847553e40b079c2140571d0cd5958ce5e6b6c8381344861493c9d6053c66",
-				"size": 2011928
+				"url": "https://github.com/insodimension/dimension-community/releases/download/browser-v0.9.34/browser-0.9.34.tgz",
+				"sha256": "ceec478dbd15c1ce62d3f48d4a8370bea16779d6864680a6fa546574d412497d",
+				"size": 2052100
 			},
 			"pluginId": "browser",
 			"title": "Browser",
 			"icon": "globe",
 			"description": "A real browser beside your chat that your agent drives while you watch. Tabs, persistent logged-in profiles, circle-to-annotate, and an optional fast task agent (jev).",
-			"version": "0.9.33",
+			"version": "0.9.34",
 			"author": {
 				"name": "Dimension"
 			},
@@ -1029,15 +1029,15 @@
 			"source": "./packs/generative-ui",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/generative-ui-v0.1.4/generative-ui-0.1.4.tgz",
-				"sha256": "3d8da88f91818ad5c25ae129bd89390306c47b38c812fd82d2a19a5c1d3921a6",
-				"size": 16561
+				"url": "https://github.com/insodimension/dimension-community/releases/download/generative-ui-v0.1.5/generative-ui-0.1.5.tgz",
+				"sha256": "0c8e0b9e13b75e4329e1c89d35378c8c01f7178437fa50f6f623c352973431da",
+				"size": 16579
 			},
 			"pluginId": "generative-ui",
 			"title": "Generative UI",
 			"icon": "grid",
 			"description": "Generative UI: the assistant shows you a designed interface (a trip plan, a comparison, a checklist, a schedule, a summary with numbers) instead of a wall of text. A closed palette of blocks, drawn in your theme, with buttons that answer back.",
-			"version": "0.1.4",
+			"version": "0.1.5",
 			"author": {
 				"name": "Dimension"
 			},
@@ -1157,15 +1157,15 @@
 			"source": "./packs/google-drive",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/google-drive-v0.1.7/google-drive-0.1.7.tgz",
-				"sha256": "02c62aeaec90b373c17e9e3c8664a8d51d70fbef4532de0496fef5547b3af7dd",
-				"size": 11330
+				"url": "https://github.com/insodimension/dimension-community/releases/download/google-drive-v0.1.8/google-drive-0.1.8.tgz",
+				"sha256": "0786c67ef6584544eb118a52ee629887d5f9e54d737b1a0ea88ad1ff31285bf8",
+				"size": 22381
 			},
 			"pluginId": "google-drive",
 			"title": "Google Drive",
 			"icon": "packs/google-drive/assets/icon.svg",
 			"description": "Let your agent list, search and read the files in your Google Drive.",
-			"version": "0.1.7",
+			"version": "0.1.8",
 			"author": {
 				"name": "Dimension"
 			},
@@ -2007,12 +2007,12 @@
 			},
 			"newer": [
 				{
-					"version": "0.8.3",
+					"version": "0.8.4",
 					"release": {
 						"source": "release",
-						"url": "https://github.com/insodimension/dimension-community/releases/download/swiss-knife-v0.8.3/swiss-knife-0.8.3.tgz",
-						"sha256": "8896f4d5d61fccc6b81a7dfc53bf080e60bf650c8124f37e7745c8c6dcd85fec",
-						"size": 2202372
+						"url": "https://github.com/insodimension/dimension-community/releases/download/swiss-knife-v0.8.4/swiss-knife-0.8.4.tgz",
+						"sha256": "b0560b8304c55a6cbc0a95ecde1726328cd4ca6b7ddd08cd0fa99633ecd4e168",
+						"size": 2203589
 					},
 					"requires": {
 						"dimension": ">=0.12.37"

@@ -360,7 +360,7 @@ describeWithChrome("what a full pool never gives up", () => {
 			for (let n = 1; n <= 4; n += 1) {
 				const browser = await openThrowaway(runtime, rootDir, `s${n}`);
 				four.push(browser);
-				const { origin, token } = await channel.mint(browser.browserId, undefined);
+				const { origin, token } = await channel.mint(browser.browserId, browser.session);
 				const abort = new AbortController();
 				streams.push(abort);
 				aborts.push(abort);
@@ -558,7 +558,7 @@ describeWithChrome("what a full pool never gives up", () => {
 			const runtime = newRuntime(rootDir);
 			const four: Throwaway[] = [];
 			for (let n = 1; n <= 4; n += 1) four.push(await openThrowaway(runtime, rootDir, `s${n}`));
-			const inFlight = four.map((browser) => runtime.wait(browser.browserId, { text: "__never_on_this_page__", timeoutMs: 4_000 }));
+			const inFlight = four.map((browser) => runtime.wait(browser.browserId, { text: "__never_on_this_page__", timeoutMs: 4_000 }, "model", browser.session));
 
 			const refused = await refusal(() => runtime.open({ viewport: VIEWPORT }, asSession("s5")));
 
@@ -699,7 +699,7 @@ describeWithChrome("a throwaway nobody calls", () => {
 				}
 			})();
 			const waiting = await openThrowaway(runtime, rootDir, "s2");
-			const wait = runtime.wait(waiting.browserId, { text: "__never_on_this_page__", timeoutMs: 8_000 });
+			const wait = runtime.wait(waiting.browserId, { text: "__never_on_this_page__", timeoutMs: 8_000 }, "model", "s2");
 			const shown = await openThrowaway(runtime, rootDir, "s3");
 			watching(runtime, shown);
 			const silent = await openThrowaway(runtime, rootDir, "s4");

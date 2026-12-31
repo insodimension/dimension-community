@@ -18,7 +18,9 @@
  *    the next server if this one died first). It keeps no sign-in, so whatever
  *    needs a saved profile refuses it (`profile_required`). Nobody can be
  *    relied on to close it (the host never says a session ended), so one a
- *    chat opened is also closed after THROWAWAY_IDLE_MS with no call, and the
+ *    chat opened is also closed after THROWAWAY_IDLE_MS with no call (kept up
+ *    to HELD_IDLE_MS while a page holds unsent input or its chat is at work or
+ *    waiting on the person), and the
  *    least recently used one is closed when the pool is full and a slot is
  *    wanted — never a saved profile, a browser a task or a call is working
  *    on, one a View has joined, and the person's own Private browser only
@@ -44,6 +46,7 @@ import { buildProfileList, profileSites, signedInHosts, type HoldFact } from "./
 import { probeFor, readProbe, type SiteProbe, type ProbeVerdict } from "./probes.js";
 import { PROBE_DEBOUNCE_MS, RELOOK_MS, SETTLE_MS } from "./probe-timing.js";
 import { signInWallOf } from "./sign-in-wall.js";
+import type { HostSessions } from "./host-session.js";
 import type {
 	BrowserApp,
 	BrowserOpener,
@@ -104,7 +107,7 @@ import { withTimeout } from "./engines/launch.js";
 import { launchReader, NO_TAB_OF_YOURS } from "./engines/puppeteer.js";
 import { requireLocalFiles } from "./files.js";
 import type { AttachTarget } from "./engines/attach.js";
-import { DEFAULT_SEAT, type EngineDriver, type EngineSeat, type EngineState, type EvalOutcome, type LiveFrame, type PageReader, type PasswordSource, type PerformOutcome, type WaitCondition } from "./engines/types.js";
+import { DEFAULT_SEAT, type EngineDriver, type EngineSeat, type EngineState, type EvalOutcome, type LiveFrame, type PageReader, type PasswordSource, type PerformOutcome, type UnsavedInput, type WaitCondition } from "./engines/types.js";
 import { AnnotationFiles } from "./annotation-file.js";
 import { clampRegion, MAX_FRAME_BYTES } from "./image.js";
 import { type AdmittedInput, admitInput } from "./input.js";
@@ -142,6 +145,14 @@ const READER_IDLE_MS = 60_000;
 const THROWAWAY_IDLE_MS = 10 * 60_000;
 const PROFILE_IDLE_MS = 30 * 60_000;
 const UNHELD_IDLE_MS = 5 * 60_000;
+/**
+ * The end of the wait for a browser its chat still has a use for: a page holds typed input nobody submitted, or the chat is running a
+ * turn or waiting on the person. A person asked a question may be asleep, so half a day; then the browser goes, and the chat is told
+ * what went with it.
+ */
+const HELD_IDLE_MS = 12 * 60 * 60_000;
+/** What a closing browser is given to say what it still held. */
+const UNSAVED_WAIT_MS = 3_000;
 /** The longest delay a timer holds: a larger one fires after 1 ms, which would turn the idle check into a busy loop. */
 const MAX_TIMER_MS = 2_147_483_647;
 /**
@@ -231,6 +242,8 @@ export interface BrowserRuntimeOptions {
 	throwawayIdleMs?: number;
 	profileIdleMs?: number;
 	unheldIdleMs?: number;
+	/** How long one with unsent input, or whose chat is at work or waiting on the person, may; defaults to HELD_IDLE_MS. */
+	heldIdleMs?: number;
 	/** How long a browser the person took over may go with no View joined before the wheel goes back to the agent (a fallback for a View that vanished without handing it back); defaults to VIEW_GONE_MS, at most 2147483647. */
 	viewGoneMs?: number;
 	/**
@@ -470,6 +483,9 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	private readonly idleMs: number;
 	private readonly profileIdleMs: number;
 	private readonly unheldIdleMs: number;
+	private readonly heldIdleMs: number;
+	/** What the host said about the chats that opened browsers here; set by the server that takes their calls. */
+	hostSessions: HostSessions | undefined;
 	/** How long a taken-over browser may have no View joined before the wheel is given back (see VIEW_GONE_MS). */
 	private readonly viewGoneMs: number;
 	/** Why a browser the runtime closed on its own is gone, by id, so the chat that held it is told rather than sent "unknown". */
@@ -490,6 +506,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		this.idleMs = timerMs("throwawayIdleMs", options.throwawayIdleMs, THROWAWAY_IDLE_MS);
 		this.profileIdleMs = timerMs("profileIdleMs", options.profileIdleMs, PROFILE_IDLE_MS);
 		this.unheldIdleMs = timerMs("unheldIdleMs", options.unheldIdleMs, UNHELD_IDLE_MS);
+		this.heldIdleMs = timerMs("heldIdleMs", options.heldIdleMs, HELD_IDLE_MS);
 		this.viewGoneMs = timerMs("viewGoneMs", options.viewGoneMs, VIEW_GONE_MS);
 		this.machineHold = options.machineHold ?? machineHoldReader();
 		this.stopWatchingMachineHold = this.machineHold?.subscribe(
@@ -662,6 +679,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		try {
 			driver = await createEngineDriver(engine, {
 				profileDirectory: directory, viewport, onClosed: release,
+				...(this.hostSessions === undefined ? {} : { region: this.hostSessions.region(opener.session) }),
 				// The passive sign-in look: a saved profile on our own Chrome, never the relay's and never a throwaway.
 				...(profile !== null && engine === "chromium" ? { onPageLoaded: (seat: string) => { if (entry !== undefined) this.schedulePageProbe(entry, seat); } } : {}),
 				...(this.options.headless === undefined ? {} : { headless: this.options.headless }),
@@ -929,13 +947,19 @@ export class BrowserRuntime implements BrowserRuntimePort {
 
 	/**
 	 * Close `entry` for a reason the chat that held it is told on its next call, and return once its Chrome is gone and its directory is
-	 * deleted. One close per browser: a second caller gets the first one's outcome. A close that fails rejects, and `teardown` has by then
-	 * scheduled another try.
+	 * deleted. The reason also names the input that went unsent with it. One close per browser: a second caller gets the first one's
+	 * outcome. A close that fails rejects, and `teardown` has by then scheduled another try.
 	 */
 	private retire(entry: Entry, reason: string): Promise<void> {
 		entry.retiring ??= (async () => {
 			this.remember(entry.browserId, reason);
-			await this.serialize(entry, () => this.teardown(entry), { evenIfClosed: true });
+			await this.serialize(entry, async () => {
+				if (!entry.closed) {
+					const lost = unsavedText(await this.unsavedOf(entry));
+					if (lost !== undefined) this.remember(entry.browserId, this.redact(entry, `${reason}. ${lost}`));
+				}
+				await this.teardown(entry);
+			}, { evenIfClosed: true });
 			await Promise.allSettled(this.removals);
 		})().catch((error: unknown) => {
 			// No longer on its way out, so nobody waits for it; it keeps its slot until a retry stops it.
@@ -1010,6 +1034,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 
 	/** Look at `entry` again after `afterMs`. One timer per idle period, never one per call: a call only stamps `lastUsed`. */
 	private watchIdle(entry: Entry, afterMs: number): void {
+		clearTimeout(entry.idle);
 		entry.idle = setTimeout(() => this.checkIdle(entry), afterMs);
 		entry.idle.unref();
 	}
@@ -1018,20 +1043,52 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		if (entry.closed || entry.retiring !== undefined) return;
 		const quietMs = performance.now() - entry.lastUsed;
 		const idleMs = this.idleOf(entry);
-		const keptByHolder = entry.code?.persist === true && entry.openers.size > 0;
-		const occupied = this.working(entry) || entry.viewers > 0 || entry.takenOver || keptByHolder;
+		const occupied = this.occupied(entry);
 		if (occupied || quietMs < idleMs) {
 			this.watchIdle(entry, occupied ? idleMs : idleMs - quietMs);
 			return;
 		}
+		void this.closeIdle(entry, quietMs, idleMs).catch((error: unknown) => console.error("An idle browser was not closed:", describe(error)));
+	}
+
+	private occupied(entry: Entry): boolean {
+		return this.working(entry) || entry.viewers > 0 || entry.takenOver || (entry.code?.persist === true && entry.openers.size > 0);
+	}
+
+	/** Its idle limit has passed: close it, unless its chat still has a use for it, and then look again each idle period up to `heldIdleMs`. */
+	private async closeIdle(entry: Entry, quietMs: number, idleMs: number): Promise<void> {
+		const usedAt = entry.lastUsed;
+		if (quietMs < this.heldIdleMs && (await this.stillWanted(entry))) {
+			this.watchIdle(entry, Math.min(idleMs, this.heldIdleMs - quietMs));
+			return;
+		}
+		if (entry.closed || entry.retiring !== undefined) return;
+		// A call or a View may have come while the page and the host were asked.
+		if (entry.lastUsed !== usedAt || this.occupied(entry)) {
+			this.watchIdle(entry, idleMs);
+			return;
+		}
 		const what = isSavedProfile(entry) ? `the browser of the saved profile "${entry.profile}" (its sign-ins are kept)` : `a ${entry.code === undefined ? "throwaway" : "code"} browser`;
-		const reason = `it was ${what}, closed after ${idleMs / 1_000} s with no calls; open a new one with ${reopenWith(entry)}`;
-		void this.retire(entry, reason).catch((error: unknown) => console.error("An idle browser was not closed:", describe(error)));
+		const reason = `it was ${what}, closed after ${(quietMs < this.heldIdleMs ? idleMs : Math.max(idleMs, this.heldIdleMs)) / 1_000} s with no calls; open a new one with ${reopenWith(entry)}`;
+		await this.retire(entry, reason);
+	}
+
+	/** Whether a chat that holds it is at work or waiting on the person, or a page holds input nobody submitted. */
+	private async stillWanted(entry: Entry): Promise<boolean> {
+		if (entry.openers.size === 0) return false;
+		const sessions = new Set([...entry.openers.values()].flatMap((opener) => opener.session ?? []));
+		const hosts = this.hostSessions;
+		if (hosts !== undefined && (await Promise.all([...sessions].map((session) => hosts.busy(session)))).includes(true)) return true;
+		return (await this.unsavedOf(entry)).length > 0;
+	}
+
+	private async unsavedOf(entry: Entry): Promise<UnsavedInput[]> {
+		const reads = [...entry.seats.values()].map((seat) => withTimeout(seat.page.unsaved(), UNSAVED_WAIT_MS, "unsaved input").catch(() => []));
+		return (await Promise.all(reads)).flat();
 	}
 
 	private watchUnheld(entry: Entry): void {
 		if (entry.closed || entry.retiring !== undefined || entry.profile === RELAY_PROFILE || this.disposed) return;
-		clearTimeout(entry.idle);
 		this.watchIdle(entry, Math.max(0, this.idleOf(entry) - (performance.now() - entry.lastUsed)));
 	}
 
@@ -1217,12 +1274,13 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		return this.liveSeat(entry, session).page.watchFrames(onFrame, size);
 	}
 
-	async liveState(browserId: string, session: string | undefined): Promise<BrowserState> {
+	async liveState(browserId: string, session: string | undefined, remote = false): Promise<BrowserState> {
 		const entry = this.require(browserId);
 		const seat = this.liveSeat(entry, session);
-		const state = await this.buildState(entry, seat);
+		const [state, fields] = await Promise.all([this.buildState(entry, seat), remote ? seat.page.fields() : []]);
 		const picker = seat.page.picker();
-		return this.redact(entry, picker === null ? state : { ...state, picker });
+		const field = seat.page.field();
+		return this.redact(entry, { ...state, ...(picker === null ? {} : { picker }), ...(field === null ? {} : { field }), ...(remote ? { fields } : {}) });
 	}
 
 	async input(browserId: string, session: string | undefined, events: unknown): Promise<void> {
@@ -3017,6 +3075,16 @@ const TAKEN_OVER_MESSAGES: Record<Tools, string> = {
 	steps: "the person took over this browser in the View, so your actions on it are paused. You can still read it (browser_snapshot, browser_state); ask them to hand it back before you act.",
 	code: "the person took over this browser in the View, so your actions on it are paused. You can still read it (tab.observe(), tab.url()); ask them to hand it back before you act.",
 };
+
+function unsavedText(pages: readonly UnsavedInput[]): string | undefined {
+	if (pages.length === 0) return undefined;
+	const lost = pages.map(({ url, fields, more }) => {
+		const page = URL.canParse(url) ? new URL(url) : undefined;
+		const names = fields.map((field) => JSON.stringify(field)).join(", ");
+		return `${names}${more > 0 ? ` and ${more} more` : ""} at ${page === undefined ? "a page" : `${page.host}${page.pathname}`}`;
+	});
+	return `Input that was not submitted is lost: ${lost.join("; ")}`;
+}
 
 /** The way back to a browser that was given up, in the words of the model that has to say it: the tool its opener used (a code or build model has `browser_view` and not `browser_open`), a cell's `browser.open` for a code browser, and `browser_view` for the person's own, which every space has. */
 function reopenWith(entry: Entry): string {

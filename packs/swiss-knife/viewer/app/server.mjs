@@ -32140,6 +32140,9 @@ function classifyFile(name, head) {
   return BINARY;
 }
 
+// ../../../../fraym/packages/driver/src/file-upload-types.ts
+var FILE_UPLOAD_MAX_BYTES = 200 * 1024 * 1024;
+
 // ../../../../fraym/packages/driver/src/type-guards.ts
 function isRecord2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);

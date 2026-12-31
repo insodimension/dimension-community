@@ -56,7 +56,7 @@ function fakeHost(profiles: ProfileListing[], respond: (call: Call) => CallToolR
 		calls,
 		profiles,
 		browsers: [],
-		// The View touches exactly these three App members; the rest of the host surface is not in play.
+		// The View touches exactly these four App members; the rest of the host surface is not in play.
 		app: {
 			callServerTool: async (request: { name: string; arguments?: Record<string, unknown> }): Promise<CallToolResult> => {
 				const call = { name: request.name, args: request.arguments ?? {} };
@@ -66,6 +66,7 @@ function fakeHost(profiles: ProfileListing[], respond: (call: Call) => CallToolR
 			},
 			getHostCapabilities: () => ({ updateModelContext: { text: {}, image: {} } }),
 			updateModelContext: async () => ({}),
+			getHostContext: () => undefined,
 		} as unknown as App,
 	};
 	return host;
