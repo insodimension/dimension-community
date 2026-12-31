@@ -1542,15 +1542,15 @@
 			"source": "./packs/pr-viewer",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/pr-viewer-v0.1.7/pr-viewer-0.1.7.tgz",
-				"sha256": "9a619c7e2b27f5e4e807738505d6a5175e260ea82eca964e155757af5084a2ad",
-				"size": 60486
+				"url": "https://github.com/insodimension/dimension-community/releases/download/pr-viewer-v0.1.8/pr-viewer-0.1.8.tgz",
+				"sha256": "252405aba1c1d31a013e11e1f144957ee98993d4e42b12c29c442d05f57002a3",
+				"size": 60488
 			},
 			"pluginId": "pr-viewer",
 			"title": "PR Viewer",
 			"icon": "packs/pr-viewer/assets/icon.webp",
 			"description": "See a pull request's review in the right-hand panel; with it installed, review chips open here instead of in your browser.",
-			"version": "0.1.7",
+			"version": "0.1.8",
 			"author": {
 				"name": "Dimension"
 			},
