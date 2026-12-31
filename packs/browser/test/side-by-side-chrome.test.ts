@@ -1,7 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
+import { mkdir, readdir } from "node:fs/promises";
+import { join } from "node:path";
 import type { BrowserOpener, BrowserState } from "../src/contracts";
+import type { LiveFrame } from "../src/engines/types";
 import type { BrowserRuntime } from "../src/runtime";
-import { BROWSER_TEST_TIMEOUT_MS, createRoot, describeWithChrome, newRuntime, teardown } from "./fixture";
+import { BROWSER_TEST_TIMEOUT_MS, createRoot, describeWithChrome, newRuntime, teardown, waitUntil } from "./fixture";
 
 const servers: Array<{ stop(force?: boolean): unknown }> = [];
 afterEach(async () => {
@@ -34,6 +37,8 @@ function site(): { url(path: string): string; asked: string[] } {
 			}
 			if (kind === "set") return html(`<script>localStorage.setItem("who", "${name}"); sessionStorage.setItem("who", "${name}");</script>stored ${name}`, { "set-cookie": `who=${name}; Path=/` });
 			if (kind === "shown") return html(`<p id="seen"></p><script>document.getElementById("seen").textContent = "cookie:" + ${JSON.stringify(request.headers.get("cookie") ?? "none")} + " local:" + (localStorage.getItem("who") ?? "none") + " session:" + (sessionStorage.getItem("who") ?? "none");</script>`);
+			if (kind === "links") return html(`<a id="popup" href="/tab/${name}" target="_blank" style="display:block;padding:40px">popup</a><a id="file" href="/file/${name}" style="display:block;padding:40px">file</a>`);
+			if (kind === "file") return new Response(`file of ${name}`, { headers: { "content-type": "application/octet-stream", "content-disposition": `attachment; filename="${name}.bin"` } });
 			if (kind === "both") {
 				if (asked.filter((path) => path.startsWith("/both/")).length >= 2) both.resolve();
 				await both.promise;
@@ -50,6 +55,23 @@ const go = async (runtime: BrowserRuntime, browserId: string, chat: string, url:
 	const done = await runtime.act(browserId, { kind: "navigate", url }, "model", chat);
 	if (done.status !== "completed") throw new Error(`${chat} could not open ${url}: ${done.error}`);
 	return done.state;
+};
+
+async function browserCommand(runtime: BrowserRuntime, browserId: string, method: string, params: Record<string, unknown>): Promise<() => void> {
+	const socket = new WebSocket(runtime.codeSeam().require(browserId).driver.cdpEndpoint());
+	const answer = Promise.withResolvers<{ error?: { message: string } }>();
+	socket.onmessage = (event) => answer.resolve(JSON.parse(String(event.data)) as { error?: { message: string } });
+	socket.onerror = () => answer.reject(new Error("the browser's DevTools socket failed"));
+	socket.onopen = () => socket.send(JSON.stringify({ id: 1, method, params }));
+	const { error } = await answer.promise;
+	if (error !== undefined) throw new Error(`${method}: ${error.message}`);
+	return () => socket.close();
+}
+
+const evaluated = async (runtime: BrowserRuntime, browserId: string, chat: string, expression: string): Promise<string | undefined> => {
+	const [step] = (await runtime.actMany(browserId, [{ kind: "eval", expression }], "model", chat)).steps;
+	if (step?.status !== "completed") throw new Error(`${chat}: ${step?.error}`);
+	return step.value;
 };
 
 describeWithChrome("agents side by side in a real Chrome", () => {
@@ -171,6 +193,70 @@ describeWithChrome("agents side by side in a real Chrome", () => {
 			expect(reads.map((read) => (read.status === "ok" ? read.text : read.reason))).toEqual(["cookie:none", "cookie:none"]);
 			expect(await runtime.read({ url: url("/both/3") })).toMatchObject({ status: "ok", text: "cookie:none" });
 			expect(asked.filter((path) => path.startsWith("/both/"))).toHaveLength(3);
+		},
+		BROWSER_TEST_TIMEOUT_MS,
+	);
+
+	test(
+		"what one throwaway stores, is allowed or downloads is nowhere in the other",
+		async () => {
+			const root = await createRoot();
+			const runtime = newRuntime(root, QUIET);
+			const { url } = site();
+			const allowed: Array<() => void> = [];
+			const chats = ["s1", "s2"] as const;
+			const open = await Promise.all(chats.map(async (chat) => ({ chat, browserId: (await runtime.open({}, as(chat))).browserId, folder: join(root, `files-${chat}`) })));
+			for (const { chat, browserId, folder } of open) {
+				await mkdir(folder);
+				allowed.push(await browserCommand(runtime, browserId, "Browser.setDownloadBehavior", { behavior: "allow", downloadPath: folder }));
+				await go(runtime, browserId, chat, url(`/links/${chat}`));
+			}
+			const [first, second] = open as [(typeof open)[number], (typeof open)[number]];
+			allowed.push(await browserCommand(runtime, first.browserId, "Browser.grantPermissions", { origin: new URL(url("/")).origin, permissions: ["geolocation", "notifications"] }));
+			await evaluated(runtime, first.browserId, "s1", `(async () => { await new Promise((done, failed) => { const ask = indexedDB.open("s1"); ask.onsuccess = () => { ask.result.close(); done(); }; ask.onerror = failed; }); await (await caches.open("s1")).put("/kept", new Response("s1")); })()`);
+			await Promise.all(open.map(({ chat, browserId }) => runtime.act(browserId, { kind: "click", selector: "#file" }, "model", chat)));
+			for (const { chat, folder } of open) await waitUntil(`${chat}'s download`, () => readdir(folder), (names) => names.length === 1 && names[0] === `${chat}.bin`);
+
+			const holds = `(async () => ({ geolocation: (await navigator.permissions.query({ name: "geolocation" })).state, notifications: (await navigator.permissions.query({ name: "notifications" })).state, databases: (await indexedDB.databases()).map((one) => one.name), caches: await caches.keys() }))()`;
+			expect(JSON.parse((await evaluated(runtime, first.browserId, "s1", holds)) ?? "")).toEqual({ geolocation: "granted", notifications: "granted", databases: ["s1"], caches: ["s1"] });
+			const other = JSON.parse((await evaluated(runtime, second.browserId, "s2", holds)) ?? "") as Record<string, unknown>;
+			console.log("the other throwaway:", JSON.stringify(other));
+			expect(other).toMatchObject({ databases: [], caches: [] });
+			expect([other.geolocation, other.notifications]).not.toContain("granted");
+			for (const end of allowed) end();
+		},
+		BROWSER_TEST_TIMEOUT_MS,
+	);
+
+	test(
+		"a page a link opens goes to the chat that clicked it, while both chats' pictures are watched and both open tabs",
+		async () => {
+			const runtime = newRuntime(await createRoot(), QUIET);
+			const { url } = site();
+			const { browserId } = await runtime.open({ profile: "work", create: true }, as("a"));
+			await runtime.open({ profile: "work" }, as("b"));
+			const watching: Array<() => void> = [];
+			for (const chat of ["a", "b"]) {
+				await go(runtime, browserId, chat, url(`/links/${chat}`));
+				for (const maxWidth of [480, 1280] as const) {
+					const drawn = Promise.withResolvers<LiveFrame>();
+					watching.push(runtime.watchFrames(browserId, chat, drawn.resolve, { maxWidth }));
+					await Promise.race([drawn.promise, Bun.sleep(1_000)]);
+				}
+			}
+			for (let round = 1; round <= 3; round += 1) {
+				await Promise.all(["a", "b"].map(async (chat) => {
+					const links = (await runtime.state(browserId, undefined, chat)).tabs[0];
+					if (links === undefined) throw new Error(`${chat} lost its tab`);
+					await runtime.actMany(browserId, [{ kind: "tab", op: "new" }, { kind: "tab", op: "activate", tabId: links.id }, { kind: "click", selector: "#popup" }], "model", chat);
+				}));
+				for (const [chat, other] of [["a", "b"], ["b", "a"]] as const) {
+					const { tabs } = await waitUntil(`${chat}'s popup ${round}`, () => runtime.state(browserId, undefined, chat), (state) => state.tabs.filter((tab) => tab.url.endsWith(`/tab/${chat}`)).length === round, 5_000);
+					expect(tabs).toHaveLength(1 + 2 * round);
+					expect(tabs.some((tab) => tab.url.endsWith(`/${other}`))).toBe(false);
+				}
+			}
+			for (const stop of watching) stop();
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);

@@ -287,7 +287,7 @@ const binaryIdentities = identityPerBinary({
  * runs (`fitTargetEarly`).
  */
 async function presentAsHeadful(browser: Browser, identity: HeadfulIdentity, shape?: AgentShape, fit?: ScreenFit, region: ClientRegion = {}): Promise<void> {
-	const root = await browser.target().createCDPSession();
+	const root = await attachTo(browser.target());
 	const connection = root.connection();
 	if (!connection) fail("launch_failed", "the browser's DevTools connection is gone");
 	const { timeZone, locale } = region;
@@ -528,7 +528,7 @@ class PuppeteerReader implements PageReader {
 		const page = await context.newPage();
 		primary = page.target();
 		// The session stays attached: a session's emulation is undone when it detaches. It goes with the page when the context closes.
-		if (this.#screen) await fitScreen(await page.createCDPSession(), this.#screen.viewport, this.#screen.scale);
+		if (this.#screen) await fitScreen(await attachTo(page.target()), this.#screen.viewport, this.#screen.scale);
 
 		// Set from event handlers; the cast keeps TypeScript from narrowing it to `null` here.
 		let refusal = null as { url: string; reason: string } | null;
@@ -651,7 +651,7 @@ interface Guarded {
 }
 
 async function prepareTab(page: Page, viewport: Viewport, scale = 1, early?: Guarded, foreign = false, agent?: AgentShape, screen?: ScreenFit): Promise<Tab> {
-	const { cdp, dialogs } = early ?? (await guardPage(await page.createCDPSession(), foreign));
+	const { cdp, dialogs } = early ?? (await guardPage(await attachTo(page.target()), foreign));
 	const tab: Tab = { id: "", documentId: "", page, target: page.target(), cdp, loading: false, navSeq: 0, dialogs, log: [], seat: undefined };
 	// Subscribed before the first read: a commit racing setup is never missed.
 	cdp.on("Page.frameNavigated", ({ frame }) => {
@@ -791,6 +791,15 @@ interface DriverParts {
 
 /** An action that did nothing beyond itself. */
 const NONE: PerformOutcome = Object.freeze({});
+
+const attaching = new WeakMap<Target, Promise<unknown>>();
+
+/** A session of our own on `target`, one at a time per target: puppeteer takes the second of two attached at once for its own, and forgets the target when that session is detached. */
+function attachTo(target: Target): Promise<CDPSession> {
+	const next = (attaching.get(target) ?? Promise.resolve()).then(() => target.createCDPSession());
+	attaching.set(target, next.catch(() => undefined));
+	return next;
+}
 
 /** The id a code worker adopts the tab by: the page's own target id (the main frame's id is the same string, which is why `Tab.id` can stand in). */
 function targetIdOf(tab: Tab): string {
@@ -1057,7 +1066,7 @@ class PuppeteerDriver implements EngineDriver {
 		for (const target of deferred) {
 			if (this.#adopting.has(target)) continue;
 			if (this.#unregisteredOwnedTargets.size > 0) {
-				const probe = await target.createCDPSession().catch(() => null);
+				const probe = await attachTo(target).catch(() => null);
 				if (probe === null) continue;
 				try {
 					const info = await probe.send("Target.getTargetInfo");
@@ -2012,7 +2021,7 @@ class PuppeteerDriver implements EngineDriver {
 					effectsStarted = true;
 					this.#fresh = undefined;
 				} else {
-					root = await this.#browser.target().createCDPSession();
+					root = await attachTo(this.#browser.target());
 					this.#opensInFlight++;
 					creating = true;
 					const admission = guard();
@@ -2025,7 +2034,7 @@ class PuppeteerDriver implements EngineDriver {
 					// Match browser identity, never URL. Each probe owns its session.
 					const target = await this.#browser.waitForTarget(async (candidate) => {
 						if (candidate.type() !== "page") return false;
-						const probe = await candidate.createCDPSession().catch(() => null);
+						const probe = await attachTo(candidate).catch(() => null);
 						if (probe === null) return false;
 						try {
 							const info = await probe.send("Target.getTargetInfo");
@@ -2210,7 +2219,7 @@ class PuppeteerDriver implements EngineDriver {
 					this.#forget(tab);
 					return;
 				}
-				root = await this.#browser.target().createCDPSession();
+				root = await attachTo(this.#browser.target());
 				const info = await tab.cdp.send("Target.getTargetInfo");
 				const closed = Promise.withResolvers<void>();
 				const onClose = (): void => closed.resolve();
@@ -2314,7 +2323,7 @@ class PuppeteerDriver implements EngineDriver {
 	/** Lifetime compensation only: never replay a create, and never drop an unconfirmed owned ID. */
 	async #closeUnregisteredTargets(): Promise<void> {
 		if (this.#unregisteredOwnedTargets.size === 0) return;
-		const root = await this.#browser.target().createCDPSession();
+		const root = await attachTo(this.#browser.target());
 		try {
 			const { targetInfos } = await root.send("Target.getTargets");
 			const live = new Set(targetInfos.map((target) => target.targetId));
@@ -2387,7 +2396,7 @@ class PuppeteerDriver implements EngineDriver {
 		if (known) return known;
 		const work = (async (): Promise<Tab | undefined> => {
 			// Guarded before `target.page()`: a popup that opens a dialog as it loads would block puppeteer's own setup of it forever.
-			const early = await guardPage(await target.createCDPSession(), foreign);
+			const early = await guardPage(await attachTo(target), foreign);
 			// Public asPage initializes a new target without the default viewport:
 			// page() would apply it after hidden awaits, before our native fence.
 			const page = readOnlySetup ? await target.asPage() : await target.page();
@@ -2670,7 +2679,7 @@ class PuppeteerDriver implements EngineDriver {
 					await old.cdp.detach().catch(() => undefined);
 				}
 				if (!wanted || tab === undefined) continue;
-				const cdp = await tab.page.target().createCDPSession();
+				const cdp = await attachTo(tab.page.target());
 				if (this.#closed || seat.active !== tab || seat.viewport !== viewport || !seat.cardWatchers.get(width)?.size) {
 					await cdp.detach().catch(() => undefined);
 					continue;
