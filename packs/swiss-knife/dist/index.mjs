@@ -165,7 +165,7 @@ var INSO_METHODS = {
   /** The General Agents a space admits — `{ space }` → `{ agents?: string[] | "discoverable" }`
    *  (absent = a space no declaration names). The agent fence a CHILD runtime's
    *  `SessionControl` reads (dimension#1048), for sessions and rooms alike. */
-  controlSpaceAgents: wireMethod("control/spaceAgents"),
+  controlDescribeSpace: wireMethod("control/describeSpace"),
   /** `{ roomId, callerSessionId }` → `{ room?: { space?, cwd, workspaceId? } }` — where a room lives, for the invite fence (doc 80 §2). `callerSessionId` must be the session the asking runtime serves. */
   controlDescribeRoom: wireMethod("control/describeRoom"),
   controlRoomStanding: wireMethod("control/roomStanding"),
@@ -174,13 +174,14 @@ var INSO_METHODS = {
   /** Invite one agent into a room as the caller's agent profile (`rooms` lane). */
   controlInviteRoom: wireMethod("control/inviteRoom"),
   controlRemoveRoom: wireMethod("control/removeRoom"),
+  controlArchiveRoom: wireMethod("control/archiveRoom"),
   controlRoomInvitable: wireMethod("control/roomInvitable"),
   controlReleaseExtra: wireMethod("control/releaseExtra"),
-  controlSpaceDefaultAgent: wireMethod("control/spaceDefaultAgent"),
   controlChangeAgent: wireMethod("control/changeAgent"),
   controlUndoChange: wireMethod("control/undoChange"),
   controlEditSpace: wireMethod("control/editSpace"),
   controlCreateWorkspace: wireMethod("control/createWorkspace"),
+  controlEditWorkspaces: wireMethod("control/editWorkspaces"),
   // --- Rooms (doc 80 §3.4, R3) — Sidecar→HOST, served in the host for BOTH
   // transports (`SessionHost.#serveRoom`), never forwarded to a client. The
   // caller names ITS OWN session; the author is whatever member `room_work`
@@ -487,6 +488,8 @@ var INSO_METHODS = {
   workspaceAdd: wireMethod("workspace/addWorkspace"),
   workspaceSetActive: wireMethod("workspace/setActiveWorkspace"),
   workspaceRemove: wireMethod("workspace/removeWorkspace"),
+  /** `{ moves: ProjectRefile[] }` → `{}`: change listed projects, take them off the list or put them back, all or none. */
+  workspaceRefile: wireMethod("workspace/refileWorkspaces"),
   /** Move a registered project one slot up/down in the persisted order. */
   workspaceReorder: wireMethod("workspace/reorderWorkspace"),
   workspaceSwitchBranch: wireMethod("workspace/switchBranch"),
