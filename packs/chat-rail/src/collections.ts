@@ -8,6 +8,7 @@ export interface Collection {
 	readonly name: string;
 	readonly color?: string;
 	readonly icon?: string;
+	readonly image?: string;
 	readonly createdAt: number;
 }
 
@@ -30,6 +31,7 @@ export type CollectionChange =
 			readonly name?: string;
 			readonly color?: string;
 			readonly icon?: string;
+			readonly image?: string | null;
 	  }
 	| { readonly kind: "remove"; readonly id: string }
 	| { readonly kind: "reorder"; readonly ids: readonly string[] }
@@ -173,6 +175,7 @@ export interface CollectionBook {
 	readonly collectionOf: (sessionKey: string) => string | null;
 	readonly change: ((change: CollectionChange) => void) | undefined;
 	readonly problem: string | undefined;
+	readonly report: (problem: string) => void;
 }
 
 export function useCollectionBook(
@@ -206,7 +209,7 @@ export function useCollectionBook(
 	);
 	const collectionOf = useCallback((sessionKey: string) => assignments[sessionKey] ?? null, [assignments]);
 	return useMemo(
-		() => ({ collections, collectionOf, change: changeCollections ? change : undefined, problem }),
+		() => ({ collections, collectionOf, change: changeCollections ? change : undefined, problem, report: setProblem }),
 		[collections, collectionOf, changeCollections, change, problem],
 	);
 }

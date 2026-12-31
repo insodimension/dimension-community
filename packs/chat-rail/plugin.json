@@ -2,7 +2,7 @@
 	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
 	"name": "chat-rail",
 	"version": "0.2.0",
-	"description": "The session list for the Chat space: only your conversations, with search, a New session button and collections with their own color and icon.",
+	"description": "The session list for the Chat space: only your conversations, with search, a New session button and collections with their own picture, or icon and color.",
 	"author": {
 		"name": "Dimension"
 	},

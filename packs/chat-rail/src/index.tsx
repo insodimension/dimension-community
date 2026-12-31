@@ -1,48 +1,30 @@
-// CHAT RAIL — the sessions-only rail of the personal-assistant space.
+// CHAT RAIL — the Code rail's own component, grouped by the person's collections.
 //
-// What it is: your conversations, newest first, and the collections you file
-// them in. What it is not: a project browser. There is no repo grouping, no
-// branch or PR chip, no recap line, no Needs-you strip — the assistant is not a
-// codebase, and the rail says so by leaving every one of those out.
+// The rows, headers, compact mode, multi-select and reorder motion are the kit's
+// `SessionRail`; this pack decides only which chats are listed and how they are
+// grouped. A collection takes the place a project has in Code, with a large mark:
+// its picture, or its icon on its color.
 //
-// It is built the way `triage-rail` is — @fraym/ui primitives and the rail
-// slot's three channels, no shipped rail inside — with one difference that is
-// the point of the pack: it does not read `facts.sessions`. That fold is already
-// windowed by the user's activity filter and grouped by PROJECT for Code
-// (doc 84 §3). This rail reads the raw `sessions/list` rows through the
-// standard root fact, narrows them to its own desk (`./model.ts`), and lets the
-// kit's granted `sessionGroupsFromCatalog` turn them into rows — the one place
-// the row's dot, unread state, handoff folding and relative time are decided,
-// so this rail can never disagree with the shipped one about a session.
-//
-// Parts from @fraym/ui, ALL granted (host-externals.ts):
-//   ActivityDot · Icon · IconButton · Input · Tooltip* · useObservable
-//   sessionGroupsFromCatalog · useRailSessionPresence · useStandardRootFacts
-//
+// It reads the raw `sessions/list` rows rather than `facts.sessions`: that fold is
+// grouped by project and windowed by Code's activity filter.
 import {
-	ActivityDot,
 	FraymRailActions,
 	FraymRailBrand,
 	FraymRailFooter,
 	Icon,
-	IconButton,
-	Input,
+	MiniButton,
+	SessionBar,
+	SessionRail,
 	sessionGroupsFromCatalog,
-	Tooltip,
-	TooltipContent,
-	TooltipProvider,
-	TooltipTrigger,
 	useObservable,
 	useRailActionSet,
 	useRailSessionPresence,
 	useStandardRootFacts,
-	VoicemailMark,
 } from "@fraym/ui";
 import {
 	type ComponentProps,
 	type DragEvent,
 	type FormEvent,
-	isValidElement,
 	type KeyboardEvent,
 	memo,
 	type MouseEvent,
@@ -52,12 +34,9 @@ import {
 	useMemo,
 	useRef,
 	useState,
-	useSyncExternalStore,
 } from "react";
-import { CollectionHead, type LiveState } from "./collection-head";
 import { CollectionMenu } from "./collection-menu";
 import {
-	browserStorage,
 	type ChangeCollections,
 	type Collection,
 	type CollectionBook,
@@ -68,21 +47,20 @@ import {
 	styleOf,
 	useCollectionBook,
 } from "./collections";
-import { anchorOf, MenuHeading, MenuItem, MenuRule, type MenuAnchor, MenuShell } from "./menu";
+import { anchorOf, type MenuAnchor, MenuHeading, MenuItem, MenuRule, MenuShell } from "./menu";
 import {
 	activeSessionOf,
-	clipRows,
 	collectionKey,
 	type DeskRow,
 	type DeskSpace,
 	foldRail,
-	groupByAge,
 	narrowToDesk,
 	type RailItem,
-	type RailSection,
 	railItemsOf,
 	resolveDesk,
+	UNFILED_ID,
 } from "./model";
+import { PICTURE_TYPES, pictureOf } from "./picture";
 import { ensureStyles } from "./styles";
 
 // ── The channels, restated structurally ─────────────────────────────────────
@@ -130,6 +108,7 @@ interface RailFacts {
 		readonly app: string;
 		readonly rail: "expanded" | "compact" | "hidden";
 		readonly activeSurface?: string;
+		readonly pageEntry?: string;
 	};
 	/** The session the shell has open, independent of the host's fold (`sessions`
 	 *  drops rows another space stamped, or a query's ranked search omitted). Read
@@ -139,9 +118,10 @@ interface RailFacts {
 	 *  publishes no `activeSession`. */
 	readonly sessions: readonly { readonly items: readonly RailRow[] }[];
 	readonly spaces: readonly DeskSpace[];
-	readonly search: { readonly value: string };
+	readonly search: { readonly open: boolean; readonly value: string };
 	readonly presence: PresenceFacts;
 	readonly collections?: SpaceCollections;
+	readonly contributedActions?: ComponentProps<typeof FraymRailActions>["actions"];
 }
 
 type Verb<A extends unknown[]> = (...args: A) => void;
@@ -194,10 +174,6 @@ function useMinute(): number {
 
 // ── Inline editor ───────────────────────────────────────────────────────────
 
-/** One text field for every "name this" moment (rename a session, rename a
- *  collection, create a collection): Enter commits, Escape cancels, and a blur
- *  commits what was typed — the shipped rail's rename convention. `doneRef`
- *  stops the blur an Escape-driven unmount fires from committing after all. */
 function InlineInput({
 	initial,
 	label,
@@ -252,207 +228,11 @@ function InlineInput({
 	);
 }
 
-// ── Rows ────────────────────────────────────────────────────────────────────
-
-interface RowProps {
-	readonly item: RailRow;
-	readonly actions: RailActions;
-	/** What the host's presence resolver answered for THIS row (or `null`: the status dot). Resolved by the parent, so the
-	 *  row's memo can ask "does it draw something different?" instead of "is it the same resolver?". */
-	readonly presence: ReactNode;
-	readonly renaming: boolean;
-	readonly menuOpen: boolean;
-	readonly draggable: boolean;
-	readonly onOpenMenu: (item: RailRow, anchor: MenuAnchor) => void;
-	readonly onRenamed: (item: RailRow, value: string | null) => void;
-}
-
-/** One level of `Object.is`, for a prop that is a flat bag the resolver rebuilds on every call (`signals`). */
-function sameBag(a: unknown, b: unknown): boolean {
-	if (Object.is(a, b)) return true;
-	if (typeof a !== "object" || typeof b !== "object" || a === null || b === null || Array.isArray(a) || Array.isArray(b)) return false;
-	const x = a as Record<string, unknown>;
-	const y = b as Record<string, unknown>;
-	const keys = Object.keys(x);
-	return keys.length === Object.keys(y).length && keys.every(key => Object.is(x[key], y[key]));
-}
-
-/** Two resolver answers draw the same thing: both absent, the same element, or elements of one type whose props are equal
- *  (a flat prop bag compared by value). The resolver's own identity moves with the ACTIVE session's live state on every
- *  streamed flush; comparing what a row would draw lets the other rows - all but one - keep their render. */
-function samePresence(a: ReactNode, b: ReactNode): boolean {
-	if (a === b) return true;
-	if (!isValidElement(a) || !isValidElement(b) || a.type !== b.type || a.key !== b.key) return false;
-	const x = a.props as Record<string, unknown>;
-	const y = b.props as Record<string, unknown>;
-	const keys = Object.keys(x);
-	return keys.length === Object.keys(y).length && keys.every(key => sameBag(x[key], y[key]));
-}
-
-/** What the voicemail mark DRAWS from a row: nothing, a message, or a message that needs you. A catalog republish
- *  rebuilds `voicemail` on every fold, so the row's memo compares this, not the object. */
-function mailKey(item: RailRow): 0 | 1 | 2 {
-	const mail = item.voicemail;
-	return mail && mail.unplayed > 0 ? (mail.needsYou ? 2 : 1) : 0;
-}
-
-/** Equal when nothing the row DRAWS or ACTS ON changed. A re-fold hands every
- *  row a fresh object (the kit builds them per call), so identity would defeat
- *  the memo on every minute tick and every catalog change; the fields below are
- *  the ones a handler reads back out of `item` when it fires (`sessionRef` and
- *  `lineage` are what `selectSession`/`renameItem`/`archiveSessions` address). */
-function sameRow(a: RowProps, b: RowProps): boolean {
-	const x = a.item;
-	const y = b.item;
-	return (
-		(x === y ||
-			(x.id === y.id &&
-				x.title === y.title &&
-				x.time === y.time &&
-				x.status === y.status &&
-				x.dotState === y.dotState &&
-				x.active === y.active &&
-				x.unread === y.unread &&
-				mailKey(x) === mailKey(y) &&
-				x.continuedInto?.toSessionId === y.continuedInto?.toSessionId &&
-				x.sessionRef?.sessionId === y.sessionRef?.sessionId &&
-				x.sessionRef?.workspaceId === y.sessionRef?.workspaceId &&
-				x.lineage?.rootRef.sessionId === y.lineage?.rootRef.sessionId &&
-				x.profile === y.profile)) &&
-		a.actions === b.actions &&
-		samePresence(a.presence, b.presence) &&
-		a.renaming === b.renaming &&
-		a.menuOpen === b.menuOpen &&
-		a.draggable === b.draggable &&
-		a.onOpenMenu === b.onOpenMenu &&
-		a.onRenamed === b.onRenamed
-	);
-}
-
-/** The dot slot: the handoff mark for a frozen row, else the host's presence
- *  answer (`useRailSessionPresence`, the only route to the vibr avatar), else the
- *  status dot — `null` from the resolver is how a row falls back to the dot. */
-function Lead({ item, presence }: Pick<RowProps, "item" | "presence">) {
-	if (item.continuedInto) {
-		return (
-			<span className="er-glyph">
-				<Icon name="branch" size={13} strokeWidth={1.8} aria-hidden="true" />
-			</span>
-		);
-	}
-	const live = liveStateOf(item);
-	return (
-		<span className="er-glyph">
-			{presence ??
-				(live ? (
-					<ActivityDot state={live} />
-				) : item.unread ? (
-					<span className="er-unread" role="img" aria-label="Unread" />
-				) : null)}
-		</span>
-	);
-}
-
-const LIVE_STATES: Readonly<Record<string, true>> = { working: true, background: true, "needs-you": true, failed: true };
-
-function liveStateOf(item: Pick<RailRow, "dotState" | "status" | "continuedInto">): LiveState | undefined {
-	const state = item.dotState ?? item.status;
-	return !item.continuedInto && LIVE_STATES[state] === true ? (state as LiveState) : undefined;
-}
-
-const SESSION_DRAG_TYPE = "application/x-dimension-chat-session";
-
-const Row = memo(function Row({ item, actions, presence, renaming, menuOpen, draggable, onOpenMenu, onRenamed }: RowProps) {
-	const ref = item.sessionRef;
-	const onClick = useCallback(() => actions.selectSession?.(item), [actions, item]);
-	const onContextMenu = useCallback(
-		(event: MouseEvent<HTMLButtonElement>) => {
-			event.preventDefault();
-			onOpenMenu(item, anchorOf(event));
-		},
-		[item, onOpenMenu],
-	);
-	const onOptions = useCallback(
-		(event: MouseEvent<HTMLButtonElement>) => {
-			const rect = event.currentTarget.getBoundingClientRect();
-			onOpenMenu(item, { x: rect.right, y: rect.bottom + 4 });
-		},
-		[item, onOpenMenu],
-	);
-	// A pointer or focus ARRIVING on the row is the user's intent to open it — the
-	// host may read ahead. Absent verb ⇒ nothing is reported.
-	const intent = actions.sessionIntent;
-	const arrive = useCallback(() => ref && intent?.(ref, true), [intent, ref]);
-	const leave = useCallback(() => ref && intent?.(ref, false), [intent, ref]);
-
-	if (renaming) {
-		return (
-			<div className="er-row" data-renaming="" data-active={item.active ? "" : undefined}>
-				<InlineInput
-					initial={item.title}
-					label="Rename session"
-					lead={<Lead item={item} presence={presence} />}
-					onCommit={value => onRenamed(item, value)}
-					onCancel={() => onRenamed(item, null)}
-				/>
-			</div>
-		);
-	}
-	return (
-		<div
-			className="er-row"
-			data-slot="chat-session"
-			data-session-id={ref?.sessionId ?? item.id}
-			data-active={item.active ? "" : undefined}
-			data-unread={item.unread ? "" : undefined}
-			data-frozen={item.continuedInto ? "" : undefined}
-			draggable={draggable}
-			onDragStart={event => {
-				event.dataTransfer.setData(SESSION_DRAG_TYPE, collectionKey(item));
-				event.dataTransfer.effectAllowed = "move";
-			}}
-		>
-			<button
-				type="button"
-				className="er-row-main"
-				disabled={actions.selectSession === undefined}
-				aria-current={item.active ? "true" : undefined}
-				onClick={onClick}
-				onContextMenu={onContextMenu}
-				onPointerEnter={arrive}
-				onPointerLeave={leave}
-				onFocus={arrive}
-				onBlur={leave}
-			>
-				<Lead item={item} presence={presence} />
-				<span className="er-title">{item.title}</span>
-				<span className="er-time">{item.time}</span>
-			</button>
-			{/* The mark is rendered for every addressable row and decides for itself whether to draw: it must stay mounted
-			    while its popover is open after the last message is played (the summary is gone by then), or Stop vanishes
-			    mid-playback. */}
-			{ref ? (
-				<VoicemailMark sessionId={ref.sessionId} voicemail={item.voicemail} title={item.title} agent={item.profile} className="er-mail" />
-			) : null}
-			<button
-				type="button"
-				className="er-options"
-				aria-label={`Options for ${item.title}`}
-				aria-haspopup="menu"
-				aria-expanded={menuOpen}
-				onClick={onOptions}
-			>
-				<Icon name="dots" size={16} strokeWidth={3.2} aria-hidden="true" />
-			</button>
-		</div>
-	);
-}, sameRow);
-
 // ── Menus ───────────────────────────────────────────────────────────────────
 
 function SessionMenu({
 	anchor,
-	item,
+	items,
 	book,
 	current,
 	actions,
@@ -460,7 +240,7 @@ function SessionMenu({
 	onRename,
 }: {
 	readonly anchor: MenuAnchor;
-	readonly item: RailRow;
+	readonly items: readonly [RailRow, ...RailRow[]];
 	readonly book: CollectionBook;
 	/** The collection this row is filed in, or null. */
 	readonly current: string | null;
@@ -470,10 +250,12 @@ function SessionMenu({
 }) {
 	const [naming, setNaming] = useState(false);
 	const [name, setName] = useState("");
-	const key = collectionKey(item);
+	const [item] = items;
+	const single = items.length === 1;
+	const sessions = items.map(collectionKey);
 	const { collections, change } = book;
 	const file = (collectionId: string | null) => () => {
-		change?.({ kind: "file", sessions: [key], collection: collectionId });
+		change?.({ kind: "file", sessions, collection: collectionId });
 		onClose();
 	};
 	const createAndFile = (event: FormEvent) => {
@@ -484,12 +266,12 @@ function SessionMenu({
 			name,
 			color: leastUsedColor(collections),
 			icon: iconForName(name),
-			sessions: [key],
+			sessions,
 		});
 		onClose();
 	};
 	return (
-		<MenuShell anchor={anchor} label={`Options for ${item.title}`} onClose={onClose}>
+		<MenuShell anchor={anchor} label={single ? `Options for ${item.title}` : `Options for ${items.length} chats`} onClose={onClose}>
 			{naming ? (
 				<form className="erm-new" onSubmit={createAndFile}>
 					<input
@@ -512,7 +294,7 @@ function SessionMenu({
 				</form>
 			) : (
 				<>
-					{actions.renameItem ? (
+					{single && actions.renameItem ? (
 						<MenuItem
 							icon="edit"
 							onSelect={() => {
@@ -528,13 +310,13 @@ function SessionMenu({
 							icon="archive"
 							onSelect={() => {
 								onClose();
-								actions.archiveSessions?.([item]);
+								actions.archiveSessions?.(items);
 							}}
 						>
 							Archive
 						</MenuItem>
 					) : null}
-					{actions.renameItem || actions.archiveSessions ? <MenuRule /> : null}
+					{(single && actions.renameItem) || actions.archiveSessions ? <MenuRule /> : null}
 					{change ? (
 						<>
 					<MenuHeading>Move to collection</MenuHeading>
@@ -556,8 +338,9 @@ function SessionMenu({
 					<MenuRule />
 						</>
 					) : null}
-					{/* Everything the host's own row menu carries (pin, delete, reveal…) stays one
-					    click away: the pack adds to that menu's job, it does not replace it. */}
+					{single ? (
+						/* Everything the host's own row menu carries (pin, delete, reveal…) stays one
+					    click away: the pack adds to that menu's job, it does not replace it. */
 					<MenuItem
 						onSelect={(event: MouseEvent<HTMLButtonElement>) => {
 							onClose();
@@ -572,218 +355,152 @@ function SessionMenu({
 					>
 						More actions
 					</MenuItem>
+					) : null}
 				</>
 			)}
 		</MenuShell>
 	);
 }
 
-// ── Sections ────────────────────────────────────────────────────────────────
-
-/** Rows a section shows before its "Show more" row. Searching lifts the fold: a
- *  search that stops at a limit is indistinguishable from one that found nothing
- *  more. */
-const COLLECTION_FOLD = 6;
-const AGE_FOLD = 12;
-
-interface SectionCtx {
-	readonly actions: RailActions;
-	readonly sessionPresence: Presence;
-	readonly renamingId: string | null;
-	readonly menuItemId: string | null;
-	readonly draggable: boolean;
-	readonly onOpenMenu: (item: RailRow, anchor: MenuAnchor) => void;
-	readonly onRenamed: (item: RailRow, value: string | null) => void;
-}
-
-function SectionRows({
-	rows,
-	sectionId,
-	fold,
-	searching,
-	expanded,
-	onToggleExpanded,
-	ctx,
-}: {
-	readonly rows: readonly RailRow[];
-	readonly sectionId: string;
-	readonly fold: number;
-	readonly searching: boolean;
-	readonly expanded: boolean;
-	readonly onToggleExpanded: (sectionId: string) => void;
-	readonly ctx: SectionCtx;
-}) {
-	const shown = clipRows(rows, searching || expanded ? Number.POSITIVE_INFINITY : fold);
-	const hidden = rows.length - shown.length;
-	return (
-		<div className="er-rows">
-			{shown.map(item => (
-				<Row
-					key={item.id}
-					item={item}
-					actions={ctx.actions}
-					presence={item.continuedInto ? null : ctx.sessionPresence(item)}
-					renaming={ctx.renamingId === item.id}
-					menuOpen={ctx.menuItemId === item.id}
-					draggable={ctx.draggable}
-					onOpenMenu={ctx.onOpenMenu}
-					onRenamed={ctx.onRenamed}
-				/>
-			))}
-			{hidden > 0 || (expanded && rows.length > fold && !searching) ? (
-				<button type="button" className="er-more" onClick={() => onToggleExpanded(sectionId)}>
-					<span className="er-glyph" aria-hidden="true" />
-					{expanded ? "Show less" : `Show ${hidden} more`}
-				</button>
-			) : null}
-		</div>
-	);
-}
-
 // ── The rail ────────────────────────────────────────────────────────────────
 
-/** Rows the compact (56px) rail draws: one glyph each, so a long list is a
- *  column of dots, not a rail. */
-const COMPACT_ROWS = 30;
+const ROWS_SHOWN = 5;
+const ROWS_SHOWN_UNGROUPED = 30;
+const SESSION_DRAG_TYPE = "application/x-fraym-session";
 
-type MenuTarget =
-	| { readonly kind: "session"; readonly item: RailRow }
-	| { readonly kind: "collection"; readonly collection: Collection };
+type RailGroup = ComponentProps<typeof SessionRail>["groups"][number];
 
-interface MenuState {
-	readonly anchor: MenuAnchor;
-	readonly target: MenuTarget;
-}
-
-/** A copy of `set` with `id` flipped in or out. */
-function toggled(set: ReadonlySet<string>, id: string): ReadonlySet<string> {
-	const next = new Set(set);
-	if (!next.delete(id)) next.add(id);
-	return next;
-}
+type MenuState =
+	| { readonly anchor: MenuAnchor; readonly kind: "sessions"; readonly items: readonly [RailRow, ...RailRow[]] }
+	| { readonly anchor: MenuAnchor; readonly kind: "collection"; readonly id: string };
 
 const NO_RAW: readonly RawRow[] = [];
-const NO_ITEMS: readonly RailRow[] = [];
-const COLLAPSED_KEY = "chat.rail.collapsed.v1";
 
-function savedCollapsed(): ReadonlySet<string> {
+function draggedSessionId(transfer: DataTransfer): string | undefined {
 	try {
-		const saved: unknown = JSON.parse(browserStorage()?.getItem(COLLAPSED_KEY) ?? "[]");
-		return new Set(Array.isArray(saved) ? saved.filter(id => typeof id === "string") : []);
+		const dragged = JSON.parse(transfer.getData(SESSION_DRAG_TYPE)) as { sessionRef?: { sessionId?: unknown } };
+		const id = dragged.sessionRef?.sessionId;
+		return typeof id === "string" ? id : undefined;
 	} catch {
-		return new Set();
+		return undefined;
 	}
 }
-
-function saveCollapsed(collapsed: ReadonlySet<string>): void {
-	try {
-		browserStorage()?.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed]));
-	} catch (error) {
-		console.warn("[chat-rail] which collections are closed was not saved", error);
-	}
-}
-const NO_COLLECTED = { collections: [] as Collection[], collectionOf: () => null, query: "" };
 
 export const ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilities, switcher }: RailSectionProps) {
 	const facts = useObservable(rail) as RailFacts;
 	const root = useStandardRootFacts() as { readonly sessions?: readonly RawRow[] };
 	const book = useCollectionBook(facts.collections, actions.changeCollections);
-	const { collections, collectionOf, change } = book;
+	const { collections, collectionOf, change, report } = book;
 	const compact = facts.mode.rail === "compact";
 	const query = facts.search.value;
 	const searching = query.trim() !== "";
 	useEffect(ensureStyles, []);
 
-	// ── Rows: desk → kit rows → this rail's fold ──
-	//
-	// The space declares its desk and its agents; the rail reads both and names
-	// neither. `capabilities.agents` is the host's list of agents this space may
-	// open sessions as (empty until it loads — and empty means "no opinion").
+	// The space declares its desk and its agents; the rail reads both and names neither.
 	const agentKey = (capabilities.agents ?? []).map(agent => agent.name).join("\u0000");
 	const desk = useMemo(
 		() => resolveDesk(facts.spaces, facts.mode.app, agentKey === "" ? [] : agentKey.split("\u0000")),
 		[facts.spaces, facts.mode.app, agentKey],
 	);
 	const scoped = useMemo(() => narrowToDesk(root.sessions ?? NO_RAW, desk), [root.sessions, desk]);
-	// The open session comes from the host's own fact, NOT from `facts.sessions`:
-	// this rail lists rows that fold excludes (a conversation begun from the Code
-	// bubble is stamped `code`; a search the host's ranked search omits), and an
-	// open row the fold dropped would otherwise lose its highlight and its place
-	// under "Show N more". The fold is the fallback for a host that predates it.
+	// `facts.sessions` drops rows this rail lists, so the open one comes from its own fact first.
 	const activeRef = facts.activeSession ?? activeSessionOf(facts.sessions);
 	const activeId = activeRef ? `${activeRef.workspaceId}\u0000${activeRef.sessionId}` : "";
 	const minute = useMinute();
-	// biome-ignore lint/correctness/useExhaustiveDependencies: `activeId` is the active ref's VALUE; keying on the ref's identity would re-fold on every facts change; `minute` refreshes the relative-time labels
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `activeId` is the ref's value; `minute` refreshes the relative times
 	const items = useMemo(() => railItemsOf<RailRow>(sessionGroupsFromCatalog(scoped, activeRef)), [scoped, activeId, minute]);
-
 	const fold = useMemo(
 		() => foldRail(items, { collections, collectionOf, query }),
 		[items, collections, collectionOf, query],
 	);
-	const filed = fold.sections.filter(section => section.collection !== null);
-	const unfiled = fold.sections.find(section => section.collection === null)?.items ?? NO_ITEMS;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: `minute` moves the day boundary while the rail stays open
-	const ages = useMemo(() => groupByAge(unfiled, new Date()), [unfiled, minute]);
-	const flat = useMemo(() => (compact ? (foldRail(items, NO_COLLECTED).sections[0]?.items ?? []) : []), [compact, items]);
+	const filed = useMemo(() => fold.sections.flatMap(({ collection }) => (collection ? [collection] : [])), [fold]);
+	const groups = useMemo((): RailGroup[] => {
+		const limit = searching ? Number.POSITIVE_INFINITY : fold.grouped ? ROWS_SHOWN : ROWS_SHOWN_UNGROUPED;
+		const drawn = fold.sections.map(({ id, collection, items: rows }) => {
+			const base = { branch: id, dot: "", items: rows, collapseAfter: limit };
+			if (!collection) return { ...base, repo: "Recents", icon: "chat" };
+			const { color, icon } = styleOf(collection);
+			return {
+				...base,
+				repo: collection.name,
+				icon,
+				image: collection.image,
+				mark: { size: "large", accent: color },
+				listed: true,
+			};
+		}) as RailGroup[];
+		// A new chat starts unfiled, so what is unfiled leads.
+		return [...drawn.filter(({ branch }) => branch === UNFILED_ID), ...drawn.filter(({ branch }) => branch !== UNFILED_ID)];
+	}, [fold, searching]);
 
 	const sessionPresence = useRailSessionPresence(facts.presence);
-
-	// The space's OWN extra rail entries (anything but "New session", which this
-	// rail draws as `+`): what a space declares in `rail.actions` reaches its rail
-	// through the kit's granted `useRailActionSet`/`FraymRailActions`, the same
-	// pair `independent-rail` uses, so no entry needs a special case here. Plugin
-	// entries (`facts.contributedActions`) follow them: the kit has already cut
-	// that list to what the space admits (`rail.admits`; Chat admits Calendar
-	// alone), so this is a personal assistant's rail, not the Code rail.
 	const spaceActions = useRailActionSet(
 		facts.spaces as Parameters<typeof useRailActionSet>[0],
 		facts.mode.app as Parameters<typeof useRailActionSet>[1],
 	);
-	const contributed = facts.contributedActions;
-	const extraActions = useMemo(
-		() => [...spaceActions.filter(action => action.target !== "new-session"), ...(contributed ?? [])],
-		[spaceActions, contributed],
-	);
-	const { identity } = facts;
-	const brand = useMemo(
-		() => <FraymRailBrand version={identity.version} compact={compact} onToggle={actions.toggleCompact} />,
-		[identity.version, compact, actions.toggleCompact],
-	);
-	const footer = useMemo(
-		() => (
-			<FraymRailFooter
-				userName={identity.userName}
-				userAvatarUrl={identity.userAvatarUrl}
-				planLabel={identity.planLabel}
-				productLabel={identity.productLabel}
-				compact={compact}
-				onOpenUserMenu={actions.openUserMenu}
-			/>
-		),
-		[identity.userName, identity.userAvatarUrl, identity.planLabel, identity.productLabel, compact, actions.openUserMenu],
-	);
 
-	// ── Interaction state ──
 	const [menu, setMenu] = useState<MenuState | null>(null);
 	const closeMenu = useCallback(() => setMenu(null), []);
 	const [renamingId, setRenamingId] = useState<string | null>(null);
-	const [renamingCollection, setRenamingCollection] = useState<string | null>(null);
 	const [creating, setCreating] = useState(false);
-	const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
-	const [collapsed, setCollapsed] = useState(savedCollapsed);
-	useEffect(() => saveCollapsed(collapsed), [collapsed]);
-	const [dropTarget, setDropTarget] = useState<string | null>(null);
-	const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
-	const toggleCollapsed = useCallback((id: string) => setCollapsed(current => toggled(current, id)), []);
-	const toggleExpanded = useCallback((id: string) => setExpanded(current => toggled(current, id)), []);
+	const railRef = useRef<HTMLDivElement>(null);
+	const createdFrom = useRef<number | null>(null);
+	// A new collection goes last, which can be below what the rail shows.
+	useEffect(() => {
+		if (createdFrom.current === null || filed.length <= createdFrom.current) return;
+		createdFrom.current = null;
+		[...(railRef.current?.querySelectorAll('[data-slot="rail-group-mark"]') ?? [])]
+			.at(-1)
+			?.scrollIntoView({ block: "center" });
+	}, [filed.length]);
+	const searchInput = useRef<HTMLInputElement>(null);
+	const pictureInput = useRef<HTMLInputElement>(null);
+	const pictureFor = useRef<string | null>(null);
 
-	const openSessionMenu = useCallback((item: RailRow, anchor: MenuAnchor) => setMenu({ anchor, target: { kind: "session", item } }), []);
-	const openCollectionMenu = useCallback(
-		(collection: Collection, anchor: MenuAnchor) => setMenu({ anchor, target: { kind: "collection", collection } }),
+	const agent = capabilities.agents?.[0]?.name;
+	const canCreate = actions.newSession !== undefined || (actions.newSessionAs !== undefined && agent !== undefined);
+	const onNewSession = useCallback(() => {
+		actions.intent({ t: "create" } as never);
+		if (actions.newSession) actions.newSession();
+		else if (agent !== undefined) actions.newSessionAs?.(agent);
+	}, [actions, agent]);
+
+	const onSessionMenu = useCallback((item: RailRow, event: MouseEvent<HTMLButtonElement>) => {
+		event.preventDefault();
+		setMenu({ anchor: anchorOf(event), kind: "sessions", items: [item] });
+	}, []);
+	const onSessionsMenu = useCallback(
+		(item: RailRow, selected: readonly RailRow[], event: MouseEvent<HTMLButtonElement>) => {
+			event.preventDefault();
+			const [first = item, ...rest] = selected;
+			setMenu({ anchor: anchorOf(event), kind: "sessions", items: [first, ...rest] });
+		},
 		[],
 	);
-	const startRename = useCallback((item: RailRow) => setRenamingId(item.id), []);
-	const onSessionRenamed = useCallback(
+	const onGroupMenu = useCallback(
+		(group: RailGroup, event: MouseEvent<HTMLButtonElement>) => {
+			event.preventDefault();
+			if (change && group.mark) setMenu({ anchor: anchorOf(event), kind: "collection", id: group.branch });
+		},
+		[change],
+	);
+	const groupAction = useCallback(
+		(group: RailGroup) =>
+			change && group.mark ? (
+				<MiniButton
+					icon="dots"
+					aria-label={`Options for ${group.repo}`}
+					aria-haspopup="menu"
+					onClick={event => {
+						event.stopPropagation();
+						const rect = event.currentTarget.getBoundingClientRect();
+						setMenu({ anchor: { x: rect.right, y: rect.bottom + 4 }, kind: "collection", id: group.branch });
+					}}
+				/>
+			) : null,
+		[change],
+	);
+	const onRenamed = useCallback(
 		(item: RailRow, value: string | null) => {
 			setRenamingId(null);
 			const title = value?.trim();
@@ -791,329 +508,225 @@ export const ChatRailSection = memo(function ChatRailSection({ rail, actions, ca
 		},
 		[actions],
 	);
-	const onCollectionRenamed = useCallback(
-		(collection: Collection, name: string | null) => {
-			setRenamingCollection(null);
-			if (name !== null) change?.({ kind: "update", id: collection.id, name });
+	const onPicture = useCallback(
+		async (event: FormEvent<HTMLInputElement>) => {
+			const input = event.currentTarget;
+			const file = input.files?.[0];
+			const id = pictureFor.current;
+			input.value = "";
+			if (!file || id === null) return;
+			try {
+				change?.({ kind: "update", id, image: await pictureOf(file) });
+			} catch {
+				report("That file could not be read as a picture.");
+			}
 		},
-		[change],
+		[change, report],
 	);
-	const onCollectionCreated = useCallback(
-		(name: string | null) => {
-			setCreating(false);
-			if (name !== null)
-				change?.({ kind: "create", name, color: leastUsedColor(collections), icon: iconForName(name) });
-		},
-		[change, collections],
-	);
-	const deleteCollection = useCallback(
-		(collection: Collection) => {
-			setConfirmDelete(null);
-			change?.({ kind: "remove", id: collection.id });
-		},
-		[change],
-	);
-
-	// ── Header verbs ──
-	const onSearchChange = useCallback((event: FormEvent<HTMLInputElement>) => actions.setSearch(event.currentTarget.value), [actions]);
-	const onSearchFocus = useCallback(() => actions.setSearchOpen(true), [actions]);
+	const toggleSearch = useCallback(() => {
+		if (facts.search.open) actions.setSearch("");
+		actions.setSearchOpen(!facts.search.open);
+		if (!facts.search.open) requestAnimationFrame(() => searchInput.current?.focus());
+	}, [actions, facts.search.open]);
 	const onSearchKey = useCallback(
 		(event: KeyboardEvent<HTMLInputElement>) => {
-			if (event.key !== "Escape") return;
-			actions.setSearch("");
-			actions.setSearchOpen(false);
-			event.currentTarget.blur();
+			if (event.key === "Escape") toggleSearch();
 		},
-		[actions],
-	);
-	// The space's default agent opens the session (`newSession`); a host that offers
-	// only the named form is asked for the first agent this space lists.
-	const agent = capabilities.agents?.[0]?.name;
-	const canCreate = actions.newSession !== undefined || (actions.newSessionAs !== undefined && agent !== undefined);
-	const onNewSession = useCallback(() => {
-		// Same navigate-then-mint order as the shipped rail action.
-		actions.intent({ t: "create" } as never);
-		if (actions.newSession) actions.newSession();
-		else if (agent !== undefined) actions.newSessionAs?.(agent);
-	}, [actions, agent]);
-
-	const ctx: SectionCtx = useMemo(
-		() => ({
-			actions,
-			sessionPresence: sessionPresence as Presence,
-			renamingId,
-			menuItemId: menu?.target.kind === "session" ? menu.target.item.id : null,
-			draggable: change !== undefined && collections.length > 0,
-			onOpenMenu: openSessionMenu,
-			onRenamed: onSessionRenamed,
-		}),
-		[actions, sessionPresence, renamingId, menu, change, collections.length, openSessionMenu, onSessionRenamed],
+		[toggleSearch],
 	);
 
-	const target = menu?.target;
-	const styledCollection =
-		target?.kind === "collection" ? collections.find(({ id }) => id === target.collection.id) : undefined;
-	const menuNode = !menu ? null : menu.target.kind === "session" ? (
-		<SessionMenu
-			anchor={menu.anchor}
-			item={menu.target.item}
-			book={book}
-			current={collectionOf(collectionKey(menu.target.item))}
-			actions={actions}
-			onClose={closeMenu}
-			onRename={startRename}
-		/>
-	) : change && styledCollection ? (
-		<CollectionMenu
-			anchor={menu.anchor}
-			collection={styledCollection}
-			collections={collections}
-			change={change}
-			onClose={closeMenu}
-			onRename={collection => setRenamingCollection(collection.id)}
-			onDelete={collection => setConfirmDelete(collection.id)}
-		/>
-	) : null;
-
-	const dropZone = (zone: string, collection: string | null) =>
-		ctx.draggable && change
-			? {
-					"data-drop": dropTarget === zone ? "" : undefined,
-					onDragOver: (event: DragEvent) => {
-						if (!event.dataTransfer.types.includes(SESSION_DRAG_TYPE)) return;
-						event.preventDefault();
-						event.dataTransfer.dropEffect = "move";
-						setDropTarget(zone);
-					},
-					onDragLeave: (event: DragEvent) => {
-						if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropTarget(null);
-					},
-					onDrop: (event: DragEvent) => {
-						event.preventDefault();
-						setDropTarget(null);
-						const key = event.dataTransfer.getData(SESSION_DRAG_TYPE);
-						if (key !== "" && collectionOf(key) !== collection) change({ kind: "file", sessions: [key], collection });
-					},
-				}
-			: {};
-
-	if (compact) {
-		return (
-			<TooltipProvider delayDuration={350}>
-				<aside data-slot="chat-rail" data-compact="" className="er-rail">
-					{brand}
-					{canCreate ? (
-						<div className="er-head">
-							<IconButton aria-label="New session" onClick={onNewSession}>
-								<Icon name="plus" size={15} strokeWidth={2} aria-hidden="true" />
-							</IconButton>
-						</div>
-					) : null}
-					{switcher}
-					<div className="er-list er-compact-list">
-						{clipRows(flat, COMPACT_ROWS).map(item => (
-							<Tooltip key={item.id}>
-								<TooltipTrigger asChild>
-									<button
-										type="button"
-										className="er-compact-row"
-										data-active={item.active ? "" : undefined}
-										aria-label={item.title}
-										disabled={actions.selectSession === undefined}
-										onClick={() => actions.selectSession?.(item)}
-										onContextMenu={event => {
-											event.preventDefault();
-											actions.sessionContextMenu(item, event);
-										}}
-									>
-										<Lead item={item} presence={item.continuedInto ? null : ctx.sessionPresence(item)} />
-									</button>
-								</TooltipTrigger>
-								<TooltipContent side="right">{item.title}</TooltipContent>
-							</Tooltip>
-						))}
-					</div>
-					{footer}
-				</aside>
-			</TooltipProvider>
-		);
-	}
-
-	const renderRows = (rows: readonly RailRow[], sectionId: string, foldAt: number) => (
-		<SectionRows
-			rows={rows}
-			sectionId={sectionId}
-			fold={foldAt}
-			searching={searching}
-			expanded={expanded.has(sectionId)}
-			onToggleExpanded={toggleExpanded}
-			ctx={ctx}
-		/>
-	);
-
-	const renderCollection = ({ id, collection, items: rows }: RailSection<RailRow>) => {
-		if (collection === null) return null;
-		const open = searching || !collapsed.has(id);
-		const style = styleOf(collection);
-		return (
-			<section
-				key={id}
-				className="er-section"
-				aria-label={collection.name}
-				data-slot="chat-collection"
-				data-collection={id}
-				data-accent={style.color}
-				data-open={open ? "" : undefined}
-				{...dropZone(id, id)}
-			>
-				{renamingCollection === id ? (
-					<InlineInput
-						initial={collection.name}
-						label="Rename collection"
-						maxLength={MAX_COLLECTION_NAME_LENGTH}
-						lead={<Icon name={style.icon} size={14} strokeWidth={1.8} aria-hidden="true" />}
-						onCommit={value => onCollectionRenamed(collection, value)}
-						onCancel={() => onCollectionRenamed(collection, null)}
-					/>
-				) : (
-					<CollectionHead
-						collection={collection}
-						count={rows.length}
-						open={open}
-						live={rows.map(liveStateOf).find(state => state !== undefined)}
-						unread={rows.some(row => row.unread)}
-						menuOpen={target?.kind === "collection" && target.collection.id === id}
-						onToggle={toggleCollapsed}
-						onOpenMenu={change ? openCollectionMenu : undefined}
-					/>
-				)}
-				{confirmDelete === id ? (
-					<div className="er-confirm" role="alertdialog" aria-label={`Delete ${collection.name}`}>
-						<span>
-							Delete <strong>{collection.name}</strong>? Its chats stay in your list.
-						</span>
-						<span className="er-confirm-actions">
-							<button type="button" className="er-btn" data-tone="danger" onClick={() => deleteCollection(collection)}>
-								Delete
-							</button>
-							<button type="button" className="er-btn" onClick={() => setConfirmDelete(null)}>
-								Cancel
-							</button>
-						</span>
-					</div>
-				) : null}
-				{open ? (
-					rows.length === 0 ? (
-						<div className="er-section-empty">Drag a chat here</div>
-					) : (
-						renderRows(rows, id, COLLECTION_FOLD)
-					)
-				) : null}
-			</section>
-		);
+	// The kit's rows are already draggable; a collection's header is where they land.
+	const dropHead = useRef<Element | null>(null);
+	const markDrop = (head: Element | null) => {
+		if (dropHead.current === head) return;
+		dropHead.current?.removeAttribute("data-drop");
+		head?.setAttribute("data-drop", "");
+		dropHead.current = head;
+	};
+	const headUnder = (event: DragEvent<HTMLElement>): Element | null =>
+		change && event.dataTransfer.types.includes(SESSION_DRAG_TYPE) && event.target instanceof Element
+			? event.target.closest(".fr-rail-head")
+			: null;
+	const onDragOver = (event: DragEvent<HTMLElement>) => {
+		const head = headUnder(event);
+		markDrop(head);
+		if (!head) return;
+		event.preventDefault();
+		event.dataTransfer.dropEffect = "move";
+	};
+	const onDrop = (event: DragEvent<HTMLElement>) => {
+		const head = headUnder(event);
+		markDrop(null);
+		if (!head) return;
+		event.preventDefault();
+		const sessionId = draggedSessionId(event.dataTransfer);
+		const item = items.find(row => row.sessionRef?.sessionId === sessionId);
+		if (!item) return;
+		const marks = [...event.currentTarget.querySelectorAll('.fr-rail-head [data-slot="rail-group-mark"]')];
+		const at = marks.findIndex(mark => head.contains(mark));
+		const collection = at === -1 ? null : (filed[at]?.id ?? null);
+		if (collectionOf(collectionKey(item)) !== collection)
+			change?.({ kind: "file", sessions: [collectionKey(item)], collection });
 	};
 
-	const renderAge = ({ id, label, items: rows }: (typeof ages)[number]) => (
-		<section key={id} className="er-age" aria-label={label} data-slot="chat-age" {...dropZone(id, null)}>
-			<h3 className="er-age-name">{label}</h3>
-			{renderRows(rows, id, AGE_FOLD)}
-		</section>
-	);
-	const fresh = ages.filter(({ id }) => id === "today" || id === "yesterday");
-	const older = ages.filter(({ id }) => id === "week" || id === "earlier");
-
+	const { identity } = facts;
+	const shown = menu?.kind === "collection" ? collections.find(({ id }) => id === menu.id) : undefined;
 	return (
-		<TooltipProvider delayDuration={700}>
-			<aside data-slot="chat-rail" className="er-rail">
-				{brand}
-				{switcher}
-				<div className="er-head">
-					<div className="er-search">
-						<Icon name="search" size={13} strokeWidth={1.8} aria-hidden="true" />
-						<Input
-							size="sm"
-							variant="ghost"
-							type="search"
-							placeholder="Search"
-							aria-label="Search sessions"
-							value={query}
-							onChange={onSearchChange}
-							onFocus={onSearchFocus}
-							onKeyDown={onSearchKey}
-						/>
-					</div>
-					{canCreate ? (
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<IconButton aria-label="New session" onClick={onNewSession}>
-									<Icon name="plus" size={15} strokeWidth={2} aria-hidden="true" />
-								</IconButton>
-							</TooltipTrigger>
-							<TooltipContent side="bottom">New session</TooltipContent>
-						</Tooltip>
-					) : null}
-				</div>
-				{extraActions.length > 0 ? (
+		<div
+			ref={railRef}
+			data-slot="chat-rail"
+			onDragOver={onDragOver}
+			onDragLeave={event => {
+				if (!event.currentTarget.contains(event.relatedTarget as Node | null)) markDrop(null);
+			}}
+			onDrop={onDrop}
+		>
+			<SessionRail
+				compact={compact}
+				brand={<FraymRailBrand version={identity.version} compact={compact} onToggle={actions.toggleCompact} />}
+				tabs={switcher}
+				actions={
 					<FraymRailActions
-						actions={extraActions}
+						actions={canCreate ? spaceActions : spaceActions.filter(action => action.target !== "new-session")}
+						contributedActions={facts.contributedActions}
+						onNewSession={canCreate ? onNewSession : undefined}
 						onIntent={actions.intent as ComponentProps<typeof FraymRailActions>["onIntent"]}
 						onOpenRailSession={actions.openRailSession}
-						activeSurface={(facts.mode.activeSurface ?? "session") as ComponentProps<typeof FraymRailActions>["activeSurface"]}
+						activeSurface={
+							(facts.mode.activeSurface ?? "session") as ComponentProps<typeof FraymRailActions>["activeSurface"]
+						}
 						pageEntry={facts.mode.pageEntry}
 						space={facts.mode.app}
 					/>
-				) : null}
-				<div className="er-chats-head">
-					<h2>Chats</h2>
-					{change ? (
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<IconButton aria-label="New collection" onClick={() => setCreating(true)}>
-									<Icon name="folder" size={14} strokeWidth={1.8} aria-hidden="true" />
-								</IconButton>
-							</TooltipTrigger>
-							<TooltipContent side="bottom">New collection</TooltipContent>
-						</Tooltip>
-					) : null}
-				</div>
-				<div className="er-list" data-slot="chat-list">
-					{creating && !searching ? (
-						<div className="er-section" data-open="" data-accent={leastUsedColor(collections)}>
+				}
+				sessionBar={
+					<SessionBar
+						icon={null}
+						scope={
+							facts.search.open ? (
+								<input
+									ref={searchInput}
+									className="er-search"
+									aria-label="Search chats"
+									placeholder="Search chats"
+									value={query}
+									onChange={event => actions.setSearch(event.target.value)}
+									onKeyDown={onSearchKey}
+								/>
+							) : (
+								"Chats"
+							)
+						}
+						actions={
+							compact ? null : (
+								<>
+									<MiniButton
+										icon={facts.search.open ? "x" : "search"}
+										aria-label={facts.search.open ? "Close search" : "Search chats"}
+										title={facts.search.open ? "Close search" : "Search chats"}
+										onClick={toggleSearch}
+									/>
+									{change ? (
+										<MiniButton
+											icon="plus"
+											aria-label="New collection"
+											title="New collection"
+											onClick={() => setCreating(true)}
+										/>
+									) : null}
+								</>
+							)
+						}
+					/>
+				}
+				notice={
+					<>
+						{creating ? (
 							<InlineInput
 								initial=""
 								label="New collection"
 								maxLength={MAX_COLLECTION_NAME_LENGTH}
 								placeholder="Name this collection"
-								lead={<Icon name="folder" size={14} strokeWidth={1.8} aria-hidden="true" />}
-								onCommit={name => onCollectionCreated(name)}
-								onCancel={() => onCollectionCreated(null)}
+								lead={<Icon name="folder" size={15} strokeWidth={1.7} aria-hidden="true" />}
+								onCommit={name => {
+									setCreating(false);
+									createdFrom.current = filed.length;
+									change?.({
+										kind: "create",
+										name,
+										color: leastUsedColor(collections),
+										icon: iconForName(name),
+									});
+								}}
+								onCancel={() => setCreating(false)}
 							/>
-						</div>
-					) : null}
-					{fold.total === 0 && (searching || filed.length === 0) ? (
-						<div className="er-empty">
-							<strong>{searching ? "No chats match" : "No chats yet"}</strong>
-							{searching ? "Try a shorter search." : "Start one and it will land here."}
-						</div>
-					) : null}
-					{fresh.map(renderAge)}
-					{filed.length > 0 ? <div className="er-collections">{filed.map(renderCollection)}</div> : null}
-					{older.map(renderAge)}
-				</div>
-				{book.problem !== undefined ? (
-					<div className="er-problem" role="status">
-						That change was not saved. {book.problem}
-					</div>
-				) : null}
-				{footer}
-				{menuNode}
-			</aside>
-		</TooltipProvider>
+						) : null}
+						{fold.total === 0 && (searching || filed.length === 0) && !compact ? (
+							<div className="er-empty">
+								<strong>{searching ? "No chats match" : "No chats yet"}</strong>
+								{searching ? "Try a shorter search." : "Start one and it will land here."}
+							</div>
+						) : null}
+					</>
+				}
+				groups={groups}
+				onSessionClick={actions.selectSession as ComponentProps<typeof SessionRail>["onSessionClick"]}
+				onSessionIntent={actions.sessionIntent}
+				onSessionContextMenu={onSessionMenu as never}
+				onSessionMultiContextMenu={onSessionsMenu as never}
+				onGroupContextMenu={onGroupMenu}
+				groupAction={groupAction}
+				sessionPresence={sessionPresence}
+				renamingItemId={renamingId}
+				onRenameItem={onRenamed as never}
+				footer={
+					<>
+						{book.problem !== undefined ? (
+							<div className="er-problem" role="status">
+								That change was not saved. {book.problem}
+							</div>
+						) : null}
+						<FraymRailFooter
+							userName={identity.userName}
+							userAvatarUrl={identity.userAvatarUrl}
+							planLabel={identity.planLabel}
+							productLabel={identity.productLabel}
+							compact={compact}
+							onOpenUserMenu={actions.openUserMenu}
+						/>
+					</>
+				}
+			/>
+			<input ref={pictureInput} type="file" accept={PICTURE_TYPES} hidden aria-label="Collection picture" onChange={onPicture} />
+			{menu?.kind === "sessions" ? (
+				<SessionMenu
+					anchor={menu.anchor}
+					items={menu.items}
+					book={book}
+					current={menu.items.length === 1 ? collectionOf(collectionKey(menu.items[0])) : null}
+					actions={actions}
+					onClose={closeMenu}
+					onRename={item => setRenamingId(item.id)}
+				/>
+			) : null}
+			{menu && change && shown ? (
+				<CollectionMenu
+					anchor={menu.anchor}
+					collection={shown}
+					collections={collections}
+					change={change}
+					onClose={closeMenu}
+					onChoosePicture={() => {
+						pictureFor.current = shown.id;
+						closeMenu();
+						pictureInput.current?.click();
+					}}
+				/>
+			) : null}
+		</div>
 	);
 });
 
-/** The declarative half — the host validates id/contract against its own
- *  manifest record; what matters here is the contract version it speaks. */
 export const implementation = {
 	specVersion: 2,
 	id: "chat-rail",

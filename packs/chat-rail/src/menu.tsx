@@ -133,6 +133,7 @@ export function MenuShell({
 			onClose();
 			return;
 		}
+		if (event.target instanceof HTMLInputElement && event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
 		const move = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : 0;
 		const edge = event.key === "Home" ? 0 : event.key === "End" ? -1 : undefined;
 		if (move === 0 && edge === undefined) return;

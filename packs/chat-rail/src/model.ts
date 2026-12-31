@@ -1,14 +1,12 @@
 // The Chat rail's fold — pure functions, no React, no @fraym/ui.
 //
-// Three questions, each answered here so a test can hold it without a DOM:
+// Two questions, each answered here so a test can hold it without a DOM:
 //
 //   which rows are mine        → {@link narrowToDesk}: the desk filter, the
 //                                same rule the host's `scopeSessionCatalog`
 //                                applies to a workspace-scoped space
 //   in what order and where    → {@link foldRail}: newest first, grouped by the
 //                                user's collections, the rest under Unfiled
-//   how many to draw           → {@link clipRows}: a section folds after a
-//                                page, but never hides the open session
 //
 // Typed STRUCTURALLY, for the reason every pack here is: the kit's `SessionItem`
 // and the driver's `SessionSnapshot` grow on the host's schedule, so each field a
@@ -223,38 +221,4 @@ export function foldRail<Item extends RailItem>(items: readonly Item[], input: F
 	}
 	if (unfiled.length > 0) sections.push({ id: UNFILED_ID, collection: null, items: unfiled });
 	return { sections, grouped: input.collections.length > 0, total: ranked.length };
-}
-
-/** A section shows its first `limit` rows and folds the rest behind "Show more"
- *  — but never folds away the open session, which would leave the user looking
- *  at a conversation the rail claims not to have. `limit` of `Infinity` shows all. */
-export function clipRows<Item extends RailItem>(rows: readonly Item[], limit: number): readonly Item[] {
-	if (rows.length <= limit) return rows;
-	const head = rows.slice(0, limit);
-	const active = rows.slice(limit).find(item => item.active);
-	return active ? [...head, active] : head;
-}
-
-export interface AgeGroup<Item extends RailItem = RailItem> {
-	readonly id: "today" | "yesterday" | "week" | "earlier";
-	readonly label: string;
-	readonly items: readonly Item[];
-}
-
-const DAYS_IN_WEEK = 7;
-
-export function groupByAge<Item extends RailItem>(items: readonly Item[], now: Date): readonly AgeGroup<Item>[] {
-	const startOfDay = (daysAgo: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo).getTime();
-	const today = startOfDay(0);
-	const yesterday = startOfDay(1);
-	const week = startOfDay(DAYS_IN_WEEK - 1);
-	const between = (from: number, until: number) =>
-		items.filter(item => itemTime(item) >= from && itemTime(item) < until);
-	const groups: readonly AgeGroup<Item>[] = [
-		{ id: "today", label: "Today", items: between(today, Number.POSITIVE_INFINITY) },
-		{ id: "yesterday", label: "Yesterday", items: between(yesterday, today) },
-		{ id: "week", label: "This week", items: between(week, yesterday) },
-		{ id: "earlier", label: "Earlier", items: between(Number.NEGATIVE_INFINITY, week) },
-	];
-	return groups.filter(group => group.items.length > 0);
 }

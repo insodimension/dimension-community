@@ -1,5 +1,13 @@
 import { Icon } from "@fraym/ui";
-import { COLLECTION_COLORS, COLLECTION_ICONS, type Collection, type CollectionChange, styleOf } from "./collections";
+import { type FormEvent, useState } from "react";
+import {
+	COLLECTION_COLORS,
+	COLLECTION_ICONS,
+	type Collection,
+	type CollectionChange,
+	MAX_COLLECTION_NAME_LENGTH,
+	styleOf,
+} from "./collections";
 import { type MenuAnchor, MenuHeading, MenuItem, MenuRule, MenuShell } from "./menu";
 
 const ICON_LABELS: Readonly<Record<(typeof COLLECTION_ICONS)[number], string>> = {
@@ -31,17 +39,17 @@ export function CollectionMenu({
 	collections,
 	change,
 	onClose,
-	onRename,
-	onDelete,
+	onChoosePicture,
 }: {
 	readonly anchor: MenuAnchor;
 	readonly collection: Collection;
 	readonly collections: readonly Collection[];
 	readonly change: (change: CollectionChange) => void;
 	readonly onClose: () => void;
-	readonly onRename: (collection: Collection) => void;
-	readonly onDelete: (collection: Collection) => void;
+	readonly onChoosePicture: () => void;
 }) {
+	const [step, setStep] = useState<"options" | "rename" | "delete">("options");
+	const [name, setName] = useState(collection.name);
 	const style = styleOf(collection);
 	const ids = collections.map(({ id }) => id);
 	const at = ids.indexOf(collection.id);
@@ -51,17 +59,71 @@ export function CollectionMenu({
 		change({ kind: "reorder", ids: order });
 		onClose();
 	};
+	const label = `Options for ${collection.name}`;
+	if (step === "rename") {
+		const rename = (event: FormEvent) => {
+			event.preventDefault();
+			if (name.trim() === "") return;
+			change({ kind: "update", id: collection.id, name });
+			onClose();
+		};
+		return (
+			<MenuShell anchor={anchor} label={label} onClose={onClose}>
+				<form className="erm-new" onSubmit={rename}>
+					<input
+						// biome-ignore lint/a11y/noAutofocus: the person just chose "Rename"
+						autoFocus
+						aria-label="Collection name"
+						value={name}
+						maxLength={MAX_COLLECTION_NAME_LENGTH}
+						onFocus={event => event.currentTarget.select()}
+						onChange={event => setName(event.target.value)}
+					/>
+					<div className="erm-actions">
+						<button type="submit" className="erm-btn" disabled={name.trim() === ""}>
+							Save
+						</button>
+						<button type="button" className="erm-btn" onClick={() => setStep("options")}>
+							Back
+						</button>
+					</div>
+				</form>
+			</MenuShell>
+		);
+	}
+	if (step === "delete") {
+		return (
+			<MenuShell anchor={anchor} label={label} onClose={onClose}>
+				<p className="erm-ask">
+					Delete <strong>{collection.name}</strong>? Its chats stay in your list.
+				</p>
+				<MenuItem
+					icon="trash"
+					tone="danger"
+					onSelect={() => {
+						change({ kind: "remove", id: collection.id });
+						onClose();
+					}}
+				>
+					Delete collection
+				</MenuItem>
+				<MenuItem onSelect={() => setStep("options")}>Keep it</MenuItem>
+			</MenuShell>
+		);
+	}
 	return (
-		<MenuShell anchor={anchor} label={`Options for ${collection.name}`} onClose={onClose}>
-			<MenuItem
-				icon="edit"
-				onSelect={() => {
-					onClose();
-					onRename(collection);
-				}}
-			>
+		<MenuShell anchor={anchor} label={label} onClose={onClose}>
+			<MenuItem icon="edit" onSelect={() => setStep("rename")}>
 				Rename
 			</MenuItem>
+			<MenuItem icon="image" onSelect={onChoosePicture}>
+				{collection.image ? "Change picture" : "Add a picture"}
+			</MenuItem>
+			{collection.image ? (
+				<MenuItem icon="x" onSelect={() => change({ kind: "update", id: collection.id, image: null })}>
+					Remove picture
+				</MenuItem>
+			) : null}
 			{at > 0 ? (
 				<MenuItem icon="arrowU" onSelect={moveTo(at - 1)}>
 					Move up
@@ -95,10 +157,10 @@ export function CollectionMenu({
 						key={icon}
 						type="button"
 						role="menuitemradio"
-						aria-checked={icon === style.icon}
+						aria-checked={!collection.image && icon === style.icon}
 						aria-label={ICON_LABELS[icon]}
 						className="erm-icon"
-						onClick={() => change({ kind: "update", id: collection.id, icon })}
+						onClick={() => change({ kind: "update", id: collection.id, icon, image: null })}
 					>
 						<Icon name={icon} size={14} strokeWidth={1.8} aria-hidden="true" />
 					</button>
@@ -108,10 +170,7 @@ export function CollectionMenu({
 			<MenuItem
 				icon="trash"
 				tone="danger"
-				onSelect={() => {
-					onClose();
-					onDelete(collection);
-				}}
+				onSelect={() => setStep("delete")}
 			>
 				Delete collection
 			</MenuItem>

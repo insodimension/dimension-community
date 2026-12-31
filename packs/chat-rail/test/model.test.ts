@@ -7,8 +7,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Collection } from "../src/collections";
 import {
-	groupByAge,
-	clipRows,
 	collectionKey,
 	type Desk,
 	type DeskRow,
@@ -225,48 +223,5 @@ describe("foldRail", () => {
 		});
 		expect(ids(fold.sections[0]?.items ?? [])).toEqual(["tail-after-handoff"]);
 		expect(fold.sections[0]?.id).toBe("trips");
-	});
-});
-
-describe("clipRows", () => {
-	const row = (id: string, active = false): RailItem => ({ id, title: id, active });
-	const many = (count: number, activeIndex = -1) =>
-		Array.from({ length: count }, (_, index) => row(`r${index}`, index === activeIndex));
-
-	test("shows everything at or under the limit", () => {
-		const rows = many(3);
-		expect(clipRows(rows, 3)).toBe(rows);
-		expect(clipRows(rows, Number.POSITIVE_INFINITY)).toBe(rows);
-	});
-
-	test("folds the rest, but never folds away the open session", () => {
-		expect(ids(clipRows(many(6), 2))).toEqual(["r0", "r1"]);
-		expect(ids(clipRows(many(6, 4), 2))).toEqual(["r0", "r1", "r4"]);
-	});
-});
-
-describe("unfiled chats by age", () => {
-	const now = new Date(2026, 11, 31, 9, 0);
-	const at = (id: string, ...date: [number, number, number, number, number]) => ({
-		id,
-		title: id,
-		updatedAt: new Date(...date).toISOString(),
-	});
-
-	test("the day changes at midnight, not 24 hours ago, and nothing is lost between groups", () => {
-		const items = [
-			at("this-morning", 2026, 11, 31, 0, 5),
-			at("last-night", 2026, 11, 30, 23, 55),
-			at("friday", 2026, 11, 25, 12, 0),
-			at("older", 2026, 11, 24, 23, 0),
-			{ id: "undated", title: "undated" },
-		];
-
-		expect(groupByAge(items, now).map(group => [group.id, group.items.map(item => item.id)])).toEqual([
-			["today", ["this-morning"]],
-			["yesterday", ["last-night"]],
-			["week", ["friday"]],
-			["earlier", ["older", "undated"]],
-		]);
 	});
 });
