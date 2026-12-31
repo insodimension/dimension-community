@@ -142,10 +142,10 @@ describeWithChrome("browser_read", () => {
 	);
 
 	test(
-		"the reader never keeps the human from a browser: after a read, all four Browser View slots open",
+		"the reader never keeps the human from a browser: after a read, every place in the pool opens",
 		async () => {
 			const fixture = startFixture();
-			const { runtime } = await readRuntime();
+			const runtime = newRuntime(await createRoot(), { allowPrivateReadHosts: ["127.0.0.1"], testPool: { limit: 3, waitMs: 500 } });
 			expect(await runtime.read({ url: fixture.url("/article"), maxChars: 10 })).toMatchObject({ status: "ok" });
 
 			for (const profile of ["one", "two", "three", "four"]) {

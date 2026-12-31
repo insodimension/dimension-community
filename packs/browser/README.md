@@ -534,28 +534,32 @@ profile's browser, however it was opened, by a chat's `browser_open`, by a cell
 or by the person in the View (`DIMENSION_BROWSER_PROFILE_IDLE_MS`); one with a page
 that holds typed input nobody submitted, or whose chat is running a turn or waiting
 on the person (asked of the host, `ai.insodimension/host-context/read`), is kept past
-that limit, up to 12 hours (`DIMENSION_BROWSER_HELD_IDLE_MS`), (3) nobody
+that limit, up to 12 hours (`DIMENSION_BROWSER_HELD_IDLE_MS`), or (3) nobody
 holds it any more, because the host said its last holder's session ended or the
 last chat closed it while a View was watching: it is closed once it has had no
 call for 5 minutes (`DIMENSION_BROWSER_UNHELD_IDLE_MS`; the shorter of that and
 the browser's own limit applies, and a persisted cell browser is no exception,
-since `persist` is a promise to a holder), or (4) the pool (4 browsers) is full
-and another open, or a `browser_read`, needs the slot: the throwaway used longest
-ago that nothing is happening on is given up. A saved profile is closed politely
-when it idles, never to make room: its logins and its folder stay, its lock is
-released once its Chrome has exited, and the chat that comes back is told so
-(`its sign-ins are kept`). A browser with a task or a call running, and one a View
-has joined, are never given up; the Private browser a person opened from the View
-is never closed for being quiet while someone holds it and is given up for room
-only when no chat's browser can be, and never while its View is joined. When
-nothing can be given up, `browser_open` is refused (`too_many_browsers`), naming
-the browsers the asking chat holds and only those. The open takes at most one
-victim: if that browser will not close, the open is refused instead of moving on
-to the next chat's. A chat that returns to a browser closed this way is told so
-(and to `browser_open` again) instead of "unknown browser", and `browser_close`
-on it succeeds. When typed input went with the browser, the same sentence names the
+since `persist` is a promise to a holder). A saved profile is closed politely when it
+idles: its logins and its folder stay, its lock is released once its Chrome has
+exited, and the chat that comes back is told so (`its sign-ins are kept`). A
+browser with a task or a call running, and one a View has joined, are never
+closed for being quiet, and neither is the Private browser a person opened from
+the View while someone holds it. A chat that returns to a browser closed this way
+is told so (and to `browser_open` again) instead of "unknown browser", and
+`browser_close` on it succeeds. When typed input went with the browser, the same sentence names the
 fields (their labels and page, never what they held). By then its Chrome process has exited and a throwaway's directory
 is deleted.
+
+**How many can be open.** Each browser is a Chrome of its own, so the limit is
+what fits in the memory that is free now, at 400 MB each, with 2 GB or a tenth of
+the machine (whichever is more) left alone: never fewer than 4, never more than
+32. Nobody's browser is closed to make room. At the limit an open waits in line
+for up to 15 s and takes the next place that comes free, first come first served;
+then it is refused (`too_many_browsers`), naming the browsers the asking chat
+holds and only those, and a chat that asks again within 2 minutes keeps its place.
+A caller that cancels leaves the line. The person's own opens go before the
+agents' and have one place more. A throwaway every chat has left is closed as soon
+as its place is wanted. `browser_read`'s one reader browser is not counted.
 
 A close that hangs does not keep a slot. The polite close gets 20 s; after that the
 throwaway's whole process tree is killed and its slot is freed only once the
@@ -658,8 +662,8 @@ Those stay open and are rows of their own in the menu — a saved profile's row,
 Chrome" for the ones that are not profiles — saying what each is doing, one click to go back to it and a close
 button at the end of the row. That close asks first when it would discard a post waiting for confirmation or stop
 a running task (a question under the row, Keep answered by Enter, Escape backs out); any other close is one press. Nothing accumulates: a person who switches through four profiles holds one browser,
-so the pool of four is never theirs alone. Opening a browser at the pool's cap is still decided by the pool's
-own rule (a chat's idle throwaway is given up first; a saved profile never is).
+so the browsers this machine has room for are never theirs alone. At the limit the browser being left gives up its
+place first, and the person has one place that agents cannot take.
 **Add profile** is inside the menu: a name, one of the eight colours, an optional emoji. The name is shown
 as typed (any script, up to 48 characters) and the folder is derived from it; a blank name, one that could
 be a path (`\ / : * ? " < > |`, a leading dot), `relay` or a Windows device name, or one that matches
@@ -744,9 +748,9 @@ its own; more wait in the order they were asked. A caller that cancels its read
 gives up its place, or stops the page it was loading.
 
 A read keeps one tab: Chrome's popup blocker stays on and any other page
-is closed, and downloads are denied. The reader browser takes one of the four
-browser slots while it lives, closes after 60 s without a read, and gives its
-slot up to a `browser_open` when the pool is full.
+is closed, and downloads are denied. The reader browser closes after 60 s without
+a read. It is not one of the browsers the limit counts, so reading works while
+every browser is in use.
 
 ## Connect a platform with a browser profile
 

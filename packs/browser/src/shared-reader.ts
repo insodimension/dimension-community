@@ -6,7 +6,6 @@ export class SharedReader {
 	readonly #launch: () => Promise<PageReader>;
 	readonly #idleMs: number;
 	#reader: PageReader | null = null;
-	#launching = false;
 	#turn: Promise<unknown> = Promise.resolve();
 	#admitted = 0;
 	readonly #line = new Set<() => void>();
@@ -17,10 +16,6 @@ export class SharedReader {
 	constructor(launch: () => Promise<PageReader>, idleMs: number) {
 		this.#launch = launch;
 		this.#idleMs = idleMs;
-	}
-
-	get held(): boolean {
-		return this.#reader !== null || this.#launching;
 	}
 
 	async use<T>(work: (reader: PageReader) => Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -86,13 +81,8 @@ export class SharedReader {
 	async #live(): Promise<PageReader> {
 		if (this.#reader?.usable) return this.#reader;
 		await this.#end();
-		this.#launching = true;
-		try {
-			this.#reader = await this.#launch();
-			return this.#reader;
-		} finally {
-			this.#launching = false;
-		}
+		this.#reader = await this.#launch();
+		return this.#reader;
 	}
 
 	async #end(): Promise<void> {

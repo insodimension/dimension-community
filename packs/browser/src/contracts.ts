@@ -421,7 +421,7 @@ export interface BrowserOpenOptions {
  * Who opened a browser, from what the HOST stamped on the call: `caller` ("app" is the human, in the View) and the
  * `session` (the chat). Never from tool input. A call without a stamp has neither, and is nobody's "this chat".
  */
-/** The tool a model opened a browser with: what it is told to open another with when this one is given up (idle, to make room, left), because those two are not both in every space's list. */
+/** The tool a model opened a browser with: what it is told to open another with when this one is given up (idle, left), because those two are not both in every space's list. */
 export type OpeningTool = "browser_open" | "browser_view";
 export interface BrowserOpener { caller?: ToolCaller; session?: string; tool?: OpeningTool; cell?: true }
 /** Who holds a saved profile, as `browser_profiles` tells the asking chat. No ids: only whose it is. */
@@ -477,14 +477,14 @@ export interface BrowserRuntimePort {
    * comes back as that browser: chats share it and are told apart by the tabs they own on it. Refused only for a second process on the same profile
    * folder (`profile_locked`).
    */
-  open(options: BrowserOpenOptions, opener?: BrowserOpener, code?: undefined, attach?: undefined, guard?: EffectGuard): Promise<BrowserState>;
+  open(options: BrowserOpenOptions, opener?: BrowserOpener, code?: undefined, attach?: undefined, guard?: EffectGuard, signal?: AbortSignal): Promise<BrowserState>;
   state(browserId: string, guard?: EffectGuard, session?: string): Promise<BrowserState>;
   frame(browserId: string, session?: string): Promise<BrowserFrame>;
   watchFrames(browserId: string, session: string | undefined, onFrame: (frame: LiveFrame) => void, size?: "view" | { maxWidth: 480 | 1280 }): () => void;
   /** `remote`: for a View on another device, whose state also says where the text fields in view are. */
   liveState(browserId: string, session: string | undefined, remote?: boolean): Promise<BrowserState>;
   /**
-   * A View joined this browser's live stream. While any View is joined nobody may give the browser up to make room, and it is never
+   * A View joined this browser's live stream. While any View is joined nobody may give the browser up, and it is never
    * idle. Returns what ends the watching (idempotent). Throws `unknown_browser`. A count, never a clock: a slow page is still watched.
    */
   viewing(browserId: string, session: string | undefined): () => void;

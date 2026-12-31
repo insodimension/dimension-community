@@ -394,7 +394,7 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
   const openAt = async (profile: string | undefined, create: boolean | undefined, engine: BrowserEngine | undefined, url: string | undefined, opener: BrowserOpener, extra: CallExtra, leaving?: string, activity?: { signal: AbortSignal; opened: (browserId: string) => void }): Promise<BrowserState> => {
     if (url !== undefined) navigateStep.parse({ kind: "navigate", url });
     activity?.signal.throwIfAborted();
-    const state = await runtime.open({ ...(profile === undefined ? {} : { profile }), ...(create === true ? { create } : {}), ...(engine ? { engine } : {}), ...(leaving === undefined ? {} : { leaving }) }, opener);
+    const state = await runtime.open({ ...(profile === undefined ? {} : { profile }), ...(create === true ? { create } : {}), ...(engine ? { engine } : {}), ...(leaving === undefined ? {} : { leaving }) }, opener, undefined, undefined, undefined, activity?.signal ?? extra.signal);
     activity?.opened(state.browserId);
     activity?.signal.throwIfAborted();
     return url === undefined ? state : await navigateOpened(state, url, opener, extra);

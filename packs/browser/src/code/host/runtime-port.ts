@@ -25,7 +25,7 @@ export type EndListener = (browserId: string, why: EndWhy, reason?: string) => v
 export type ContinueListener = (previous: string, successor: string) => boolean;
 
 /**
- * What a cell's browser may live for: its own idle clock, and whether it stays through idle close and being closed to make room. `kind` is the browser the cell asked for (what a second `browser.open` of the
+ * What a cell's browser may live for: its own idle clock, and whether it stays through idle close. `kind` is the browser the cell asked for (what a second `browser.open` of the
  * same endpoint finds again); `label` is the words `Opened tab "main" on <label>` ends in for a browser that is not a plain headless one; `kill` is set by `close({ kill: true })` on a spawned application, and by
  * an open nobody waits for any more, so closing the browser also ends the application the pack started (an application that was already running has nothing to end: it is left running).
  */
@@ -48,12 +48,12 @@ export interface CodeSeamEntry {
 /** The closures `BrowserRuntime.codeSeam()` builds. Every one is the runtime's own method or a line of one: no second implementation of anything. */
 export interface CodeSeam {
   /** `attach`: a browser somebody else owns to attach to instead of launching one (a cell's connected, spawned or relay browser; the engine is `chrome-relay`). */
-  open(options: BrowserOpenOptions, opener: BrowserOpener, code: CodeLifetime, attach?: AttachTarget): Promise<BrowserState>;
+  open(options: BrowserOpenOptions, opener: BrowserOpener, code: CodeLifetime, attach?: AttachTarget, signal?: AbortSignal): Promise<BrowserState>;
   admitLaunch(what: string): void;
   resize(browserId: string, session: string, viewport: Viewport, scale: number): Promise<BrowserState>;
   /** Lets go of this hold; the browser is closed only when no chat has work on it (`by` names the hold stepping away). Answers whether it closed. */
   close(browserId: string, by?: BrowserOpener): Promise<boolean>;
-  /** The live entry; throws `unknown_browser` with the runtime's own reason when it closed the browser (idle, to make room). Stamps `lastUsed`. */
+  /** The live entry; throws `unknown_browser` with the runtime's own reason when it closed the browser (idle). Stamps `lastUsed`. */
   require(browserId: string): CodeSeamEntry;
   /** The live entry without stamping it as used or throwing: what a clock reads. */
   peek(browserId: string): CodeSeamEntry | undefined;
@@ -203,9 +203,9 @@ export class RuntimeCodeBrowsers implements CodeBrowserPort {
   async #acquire(session: string, kind: BrowserKind, req: Parameters<CodeBrowserPort["acquire"]>[1], signal: AbortSignal): Promise<AcquiredBrowser> {
     if (kind.kind === "cmux") return await this.#cmux.acquire(session, kind, signal);
     if (kind.kind !== "headless") return await this.#acquireAttached(session, kind, req, signal);
-    if (req.profile !== undefined) return await this.#acquireSaved(session, kind, req.profile, req);
+    if (req.profile !== undefined) return await this.#acquireSaved(session, kind, req.profile, req, signal);
     const shown = this.#seam.shownTo(session);
-    if (shown !== undefined && shown.profile !== null && shown.engine === "chromium") return await this.#acquireSaved(session, kind, shown.profile, req);
+    if (shown !== undefined && shown.profile !== null && shown.engine === "chromium") return await this.#acquireSaved(session, kind, shown.profile, req, signal);
     const existing = this.#reusable(session);
     if (existing !== undefined) {
       const entry = this.#seam.require(existing.browserId);
@@ -213,7 +213,7 @@ export class RuntimeCodeBrowsers implements CodeBrowserPort {
       return { browserId: entry.browserId, created: false, wsEndpoint: entry.driver.cdpEndpoint() };
     }
     const size = req.viewport ?? CODE_VIEWPORT;
-    const state = await this.#seam.open({ engine: "chromium", viewport: { width: size.width, height: size.height } }, { caller: "model", session, cell: true }, this.#lifetime(req.persist, kind));
+    const state = await this.#seam.open({ engine: "chromium", viewport: { width: size.width, height: size.height } }, { caller: "model", session, cell: true }, this.#lifetime(req.persist, kind), undefined, signal);
     const entry = this.#seam.require(state.browserId);
     if (size.scale !== undefined && size.scale !== 1) await this.#seam.resize(state.browserId, session, { width: size.width, height: size.height }, size.scale);
     // The browser a cell made is the one `browser_view()` shows when the human has not opened another in this session.
@@ -221,10 +221,10 @@ export class RuntimeCodeBrowsers implements CodeBrowserPort {
     return { browserId: state.browserId, created: true, wsEndpoint: entry.driver.cdpEndpoint() };
   }
 
-  async #acquireSaved(session: string, kind: BrowserKind, profile: string, req: Parameters<CodeBrowserPort["acquire"]>[1]): Promise<AcquiredBrowser> {
+  async #acquireSaved(session: string, kind: BrowserKind, profile: string, req: Parameters<CodeBrowserPort["acquire"]>[1], signal: AbortSignal): Promise<AcquiredBrowser> {
     const size = req.viewport ?? CODE_VIEWPORT;
     const lifetime = this.#lifetime(req.persist, kind);
-    const state = await this.#seam.open({ profile, engine: "chromium", viewport: { width: size.width, height: size.height } }, { caller: "model", session, cell: true }, lifetime);
+    const state = await this.#seam.open({ profile, engine: "chromium", viewport: { width: size.width, height: size.height } }, { caller: "model", session, cell: true }, lifetime, undefined, signal);
     const entry = this.#seam.require(state.browserId);
     const created = entry.code === lifetime;
     if (!created) {
@@ -254,7 +254,7 @@ export class RuntimeCodeBrowsers implements CodeBrowserPort {
     try {
       signal.throwIfAborted();
       const lifetime = this.#lifetime(req.persist, kind, attach.label);
-      const state = await this.#seam.open({ engine: "chrome-relay" }, { caller: "model", session, cell: true }, lifetime, attach);
+      const state = await this.#seam.open({ engine: "chrome-relay" }, { caller: "model", session, cell: true }, lifetime, attach, signal);
       opened = state.browserId;
       const entry = this.#seam.require(state.browserId);
       const created = entry.code === lifetime;
@@ -380,7 +380,7 @@ export class RuntimeCodeBrowsers implements CodeBrowserPort {
     try {
       await this.#seam.close(browserId, o.by);
     } catch (error) {
-      // Already closed by the runtime (idle, to make room) is what was asked for.
+      // Already closed by the runtime (idle) is what was asked for.
       if (!(error instanceof BrowserRuntimeError && error.code === "unknown_browser")) throw error;
     }
   }
