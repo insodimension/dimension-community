@@ -7244,6 +7244,7 @@ var ignoreSchema = type({
   "mcp?": stringList,
   "plugins?": stringList,
   "slashCommands?": stringList,
+  "control?": stringList,
   "+": "reject"
 });
 var capabilitiesSchema = type({
@@ -7349,6 +7350,19 @@ function assertInteger(value, filePath, where) {
   }
 }
 var APPROVAL_LEVELS = ["always-ask", "write", "yolo"];
+function narrowLanes(list2, where, filePath) {
+  const lanes = [];
+  for (const entry2 of list2) {
+    if (!CONTROL_LANE_NAMES.includes(entry2)) {
+      throw new AgentManifestError(
+        filePath,
+        `${where}: '${entry2}' is not a control lane (one of ${CONTROL_LANE_NAMES.join(", ")})`
+      );
+    }
+    if (!lanes.includes(entry2)) lanes.push(entry2);
+  }
+  return lanes;
+}
 function narrowControlCapability(raw, filePath) {
   const objectForm = typeof raw === "object" && raw !== null && !Array.isArray(raw);
   const record = objectForm ? raw : void 0;
@@ -7369,16 +7383,7 @@ function narrowControlCapability(raw, filePath) {
       `capabilities.control must be a lane list (${CONTROL_LANE_NAMES.join(", ")}) or { lanes, approval }`
     );
   }
-  const lanes = [];
-  for (const entry2 of list2) {
-    if (!CONTROL_LANE_NAMES.includes(entry2)) {
-      throw new AgentManifestError(
-        filePath,
-        `capabilities.control: '${entry2}' is not a control lane (one of ${CONTROL_LANE_NAMES.join(", ")})`
-      );
-    }
-    if (!lanes.includes(entry2)) lanes.push(entry2);
-  }
+  const lanes = narrowLanes(list2, "capabilities.control", filePath);
   const resolved = { lanes };
   const approval = record?.approval;
   if (approval !== void 0) {
@@ -7625,6 +7630,10 @@ function parseAgentManifest(frontmatter, filePath) {
         plugins: toStringList("plugins" in rawIgnore ? rawIgnore.plugins : void 0),
         slashCommands: toStringList("slashCommands" in rawIgnore ? rawIgnore.slashCommands : void 0)
       };
+      const ignoredLanes = toStringList("control" in rawIgnore ? rawIgnore.control : void 0);
+      if (ignoredLanes !== void 0) {
+        manifest.capabilities.ignore.control = narrowLanes(ignoredLanes, "capabilities.ignore.control", filePath);
+      }
       for (const [field, list2] of Object.entries(manifest.capabilities.ignore)) {
         const token = PLUGIN_LIST_TOKENS.find((entry2) => list2?.includes(entry2));
         if (token === void 0) continue;

@@ -46,15 +46,15 @@
 			"source": "./packs/artifactory-general-agent",
 			"release": {
 				"source": "release",
-				"url": "https://github.com/insodimension/dimension-community/releases/download/artifactory-general-agent-v0.5.12/artifactory-general-agent-0.5.12.tgz",
-				"sha256": "d6515685378e21df085a892edeb6f1f90e355a36ab42652adf75e7d3ae919f7a",
-				"size": 295928
+				"url": "https://github.com/insodimension/dimension-community/releases/download/artifactory-general-agent-v0.5.13/artifactory-general-agent-0.5.13.tgz",
+				"sha256": "6b5c04a332fe4e33f7ef45e6d41acdbcb51cdd5284eb11a866bc2fd8ae42a837",
+				"size": 296001
 			},
 			"pluginId": "artifactory-general-agent",
 			"title": "General Agents",
 			"icon": "bot",
 			"description": "See every agent you can run as a card with its face and its week at a glance, open one to edit it and to see what it starts every session with, or ask the Machinist to draft a new one.",
-			"version": "0.5.12",
+			"version": "0.5.13",
 			"author": {
 				"name": "Dimension"
 			},
@@ -2007,12 +2007,12 @@
 			},
 			"newer": [
 				{
-					"version": "0.8.4",
+					"version": "0.8.5",
 					"release": {
 						"source": "release",
-						"url": "https://github.com/insodimension/dimension-community/releases/download/swiss-knife-v0.8.4/swiss-knife-0.8.4.tgz",
-						"sha256": "b0560b8304c55a6cbc0a95ecde1726328cd4ca6b7ddd08cd0fa99633ecd4e168",
-						"size": 2203589
+						"url": "https://github.com/insodimension/dimension-community/releases/download/swiss-knife-v0.8.5/swiss-knife-0.8.5.tgz",
+						"sha256": "0778bbcef266802d34b29367e63fb50056b2d682fc4e9b7a860186d7b187b297",
+						"size": 2203711
 					},
 					"requires": {
 						"dimension": ">=0.12.37"
