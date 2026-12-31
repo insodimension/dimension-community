@@ -13,6 +13,7 @@
  *  the fixture's hit count. The CAPTCHA pages frame `/recaptcha/…` from the
  *  fixture: reCAPTCHA's signature is that path on any host.
  */
+import { watch } from "node:fs";
 import { join } from "node:path";
 import { mkdir, writeFile } from "node:fs/promises";
 import { afterEach, expect, test } from "bun:test";
@@ -142,10 +143,10 @@ describeWithChrome("browser_read", () => {
 	);
 
 	test(
-		"the reader never keeps the human from a browser: after a read, all four Browser View slots open",
+		"the reader never keeps the human from a browser: after a read, every place in the pool opens",
 		async () => {
 			const fixture = startFixture();
-			const { runtime } = await readRuntime();
+			const runtime = newRuntime(await createRoot(), { allowPrivateReadHosts: ["127.0.0.1"], testPool: { limit: 3, waitMs: 500 } });
 			expect(await runtime.read({ url: fixture.url("/article"), maxChars: 10 })).toMatchObject({ status: "ok" });
 
 			for (const profile of ["one", "two", "three", "four"]) {
@@ -312,6 +313,49 @@ describeWithChrome("browser_read", () => {
 
 			expect(await runtime.read({ url: fixture.url("/popup") })).toMatchObject({ status: "ok", text: "a page with a popunder" });
 			expect(fixture.hits("/page2")).toBe(0);
+		},
+		BROWSER_TEST_TIMEOUT_MS,
+	);
+
+	test(
+		"a file a page starts to download never touches the disk, not even in part, and the page is still read",
+		async () => {
+			const rootDir = await createRoot();
+			const chromeDir = join(rootDir, "chrome");
+			const saved = join(rootDir, "saved");
+			await mkdir(join(chromeDir, "Default"), { recursive: true });
+			await mkdir(saved);
+			await writeFile(join(chromeDir, "Default", "Preferences"), JSON.stringify({ download: { default_directory: saved, prompt_for_download: false } }));
+			const timeToLandMs = 1_000;
+			const written: string[] = [];
+			const watcher = watch(saved, (_event, name) => written.push(String(name)));
+			const file = Promise.withResolvers<void>();
+			const site = Bun.serve({
+				hostname: "127.0.0.1",
+				port: 0,
+				async fetch(request) {
+					const { pathname } = new URL(request.url);
+					if (pathname === "/file") {
+						file.resolve();
+						return new Response("a file", { headers: { "content-type": "application/octet-stream", "content-disposition": 'attachment; filename="file.bin"' } });
+					}
+					if (pathname === "/hold.js") {
+						await file.promise;
+						await Bun.sleep(timeToLandMs);
+						return new Response("", { headers: { "content-type": "text/javascript" } });
+					}
+					return new Response('<!doctype html><title>files</title><p>a page with a file</p><a id="file" href="/file" download></a><script>document.getElementById("file").click();</script><script src="/hold.js"></script>', { headers: { "content-type": "text/html" } });
+				},
+			});
+			try {
+				const runtime = newRuntime(rootDir, { allowPrivateReadHosts: ["127.0.0.1"], launchArgs: [`--user-data-dir=${chromeDir}`] });
+
+				expect(await runtime.read({ url: `http://127.0.0.1:${site.port}/` })).toMatchObject({ status: "ok", text: "a page with a file" });
+				expect(written).toEqual([]);
+			} finally {
+				watcher.close();
+				await site.stop(true);
+			}
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);

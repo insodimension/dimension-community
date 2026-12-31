@@ -202,7 +202,7 @@ export interface CodeBrowserPort {
   holdWork(browserId: string): () => void;
   /** Lets go of one hold (`o.by`); with several chats on a saved-profile browser it stays until the last is done. */
   release(browserId: string, o: { kill: boolean; by?: BrowserOpener }): Promise<void>;
-  /** `reason` is the runtime's own account when it closed the browser (idle, to make room): what the cell is told in place of "not alive". */
+  /** `reason` is the runtime's own account when it closed the browser (idle): what the cell is told in place of "not alive". */
   onEnd(l: (browserId: string, why: "closed" | "retired" | "taken-over", reason?: string) => void): () => void;
   // ---- ADDED by L2 (the host needs them on reuse, on a View mounting, and for the freeze clock).
   /** Navigates a tab the session already holds (`browser.open({ name, url })` on a name that exists). A page that has not loaded in `timeoutMs` (or when `signal` aborts) is stopped and the call rejects. */
@@ -211,7 +211,7 @@ export interface CodeBrowserPort {
   setDialogPolicy(browserId: string, session: string, tabId: string, policy: "accept" | "dismiss" | undefined): void;
   /** The page size and pixel ratio of the session's own tabs. A View mounted on the browser decides its own size, and this is the cell's ask. */
   resize(browserId: string, session: string, viewport: { width: number; height: number; scale?: number }): Promise<void>;
-  /** `persist: true` exempts the browser from idle close and from being closed to make room. */
+  /** `persist: true` exempts the browser from idle close. */
   setPersist(browserId: string, persist: boolean): void;
   /** What the freeze clock reads; undefined once the browser is gone. `idleMs`: since any call reached it, the View's included. `working`: a call is queued or running, or a task agent is driving the browser (a task's steps do not touch `idleMs`). */
   activity(browserId: string): { idleMs: number; viewers: number; pending: number; working: boolean } | undefined;
