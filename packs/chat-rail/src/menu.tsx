@@ -90,8 +90,11 @@ export function MenuShell({
 		closeRef.current = onClose;
 	});
 
+	const openerRef = useRef<Element | null>(null);
 	useEffect(() => {
-		const opener = document.activeElement;
+		// Once: StrictMode runs this again with the menu's own item focused.
+		openerRef.current ??= document.activeElement;
+		const opener = openerRef.current;
 		const menu = ref.current;
 		menu?.querySelector<HTMLElement>(`${ITEM_SELECTOR}, input`)?.focus({ preventScroll: true });
 		const close = (): void => closeRef.current();

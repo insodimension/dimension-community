@@ -209,8 +209,10 @@ function MenuShell({ anchor, label, onClose, children }) {
 	useLayoutEffect(() => {
 		closeRef.current = onClose;
 	});
+	const openerRef = useRef(null);
 	useEffect(() => {
-		const opener = document.activeElement;
+		openerRef.current ??= document.activeElement;
+		const opener = openerRef.current;
 		const menu = ref.current;
 		menu?.querySelector(`${ITEM_SELECTOR}, input`)?.focus({ preventScroll: true });
 		const close = () => closeRef.current();
