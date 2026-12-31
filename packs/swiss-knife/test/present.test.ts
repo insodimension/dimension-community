@@ -570,7 +570,7 @@ describe("present: the copy a card opens is the file as it was presented", () =>
 	}
 
 	test.each(["data.db", "data.sqlite", "data.db-wal", "Makefile", "odd.with space"])(
-		"%s is read only for its first block, never put in the blob store, and its line does not mention a copy",
+		"%s is read only for its first block, never put in the blob store, and its line says it is only linked",
 		async file => {
 			await inFolder("no-copy", async folder => {
 				await writeFile(join(folder, file), "x".repeat(4 * KIB));
@@ -582,7 +582,7 @@ describe("present: the copy a card opens is the file as it was presented", () =>
 				expect(copies).toEqual([]);
 				expect(reads.count).toBe(1);
 				expect(one(result).snapshot).toBeUndefined();
-				expect(result.text).not.toContain("no copy was kept");
+				expect(result.text).toContain("it is only linked, no copy was kept (a file with this name is never copied)");
 			});
 		},
 	);
@@ -664,7 +664,7 @@ describe("present: the copy a card opens is the file as it was presented", () =>
 			const result = await presentPaths([shot, notes], { cwd: base, snapshot: keep });
 
 			expect(result.text.split("\n")).toEqual([
-				`Presented shot.png (${PRESENTED_KIND_LABELS.image}, ${formatByteSize(png.length)}); no copy was kept (no space left on device), so its card opens the file as it is when clicked.`,
+				`Presented shot.png (${PRESENTED_KIND_LABELS.image}, ${formatByteSize(png.length)}); it is only linked, no copy was kept (no space left on device), so its card opens the file as it is when clicked and stops working if the file is moved or deleted.`,
 				`Presented notes.md (${PRESENTED_KIND_LABELS.markdown}, ${formatByteSize(Buffer.byteLength("# notes\n"))}).`,
 			]);
 			expect(one(result, 0)).toStrictEqual({

@@ -38,6 +38,9 @@ beforeAll(async () => {
   await build({ ...bundle, entryPoints: [join(PACK, "src/stdio.ts")], outfile: join(app, "server.mjs") });
   await build({ ...bundle, entryPoints: [join(PACK, "src/code/worker/entry.ts")], outfile: join(app, "code-worker.mjs") });
   cpSync(join(PACK, "app/dist"), join(app, "dist"), { recursive: true });
+  // What the server looks for beside itself: the pack manifest it finds its folder by, and the throwaway browser's puppeteer.
+  cpSync(join(PACK, "plugin.json"), join(out, "plugin.json"));
+  cpSync(join(PACK, "app/puppeteer-agent.mjs"), join(app, "puppeteer-agent.mjs"));
   cpSync(join(PACK, "recipes"), join(out, "recipes"), { recursive: true });
   // The task worker runs from `python/` beside `app/`, as the pack ships it (package.json `files`).
   cpSync(join(PACK, "python"), join(out, "python"), { recursive: true, filter: source => !source.includes(".venv") && !source.includes("__pycache__") });

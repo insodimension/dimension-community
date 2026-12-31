@@ -1,21 +1,3 @@
-/** WHAT BREAKS IN THE PRODUCT IF THIS GOES RED: the Browser tool dies for every
- *  chat on an engine, for good. One pack server serves every session; a
- *  throwaway browser (browser_open with no profile) used to be released only by
- *  browser_close, and models routinely end without it — so after the fourth
- *  forgotten one every browser_open in every session failed `too_many_browsers`
- *  until the engine restarted, with a Chrome per forgotten browser left running.
- *  Also the other way: the pool frees a slot by closing a browser that was
- *  working — a running task, a page a person is watching, the Private browser a
- *  person opened, a saved profile and its lock — or by letting one open tear
- *  down every other chat's browser, or it keeps a slot for ever because a Chrome
- *  would not shut down, or a refused chat is told nothing about what to close.
- *
- *  Real Chrome, real directories in temp roots. A Chrome is "gone" only when the
- *  operating system says so by pid (chrome-processes.ts), never because the
- *  runtime stopped listing it. The host sends a pack server no session-end
- *  signal, so a session that goes quiet is told apart from a live one by calls,
- *  by what a person is looking at, and by nothing else.
- */
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -127,7 +109,7 @@ interface RawToolAnswer {
 }
 
 /** The real MCP server over `runtime`, called the way the host calls it: every call stamped with its session. */
-async function connect(runtime: BrowserRuntime, rootDir: string): Promise<(session: string, name: string, args: Record<string, unknown>) => Promise<ToolAnswer>> {
+async function connect(runtime: BrowserRuntime, rootDir: string): Promise<(session: string, name: string, args: Record<string, unknown>, signal?: AbortSignal) => Promise<ToolAnswer>> {
 	const viewDir = join(rootDir, "view");
 	await mkdir(viewDir, { recursive: true });
 	await writeFile(join(viewDir, "index.html"), "<!doctype html><title>view</title>");
@@ -136,12 +118,12 @@ async function connect(runtime: BrowserRuntime, rootDir: string): Promise<(sessi
 	const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
 	await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
 	clients.push(client);
-	return async (session, name, args) => {
+	return async (session, name, args, signal) => {
 		const answer = (await client.callTool({
 			name,
 			arguments: args,
 			_meta: { "ai.insodimension/caller": "model", "ai.insodimension/session": { sessionId: session } },
-		})) as RawToolAnswer;
+		}, undefined, signal === undefined ? undefined : { signal })) as RawToolAnswer;
 		return { ...(answer.isError ? { isError: true } : {}), text: answer.content[0]?.text ?? "", ...(answer.structuredContent === undefined ? {} : { structured: answer.structuredContent }) };
 	};
 }
@@ -162,81 +144,41 @@ function driverOf(runtime: BrowserRuntime, browserId: string): DriverSeam {
 
 describeWithChrome("throwaway browsers a session leaves behind", () => {
 	test(
-		"six sessions that never close their browser do not lock out the seventh, and the Chrome of every browser given up is gone",
+		"six sessions that never close their browser do not lock out the seventh: it waits until the clock has closed one, and that Chrome is gone",
 		async () => {
 			const rootDir = await createRoot();
-			const runtime = newRuntime(rootDir);
+			const runtime = newRuntime(rootDir, { throwawayIdleMs: 20_000, testPool: { limit: 6, waitMs: 60_000 } });
 			const opened: Throwaway[] = [];
 			for (let n = 1; n <= 6; n += 1) opened.push(await openThrowaway(runtime, rootDir, `session-${n}`));
+			const first = opened[0] as Throwaway;
+			const chrome = await chromeOf(rootDir, first);
+			let calling = true;
+			const keeper = (async () => {
+				while (calling) {
+					for (const kept of opened.slice(1)) await runtime.state(kept.browserId);
+					// Real time: the idle clock under test runs on the platform clock, and a call only stamps it.
+					await Bun.sleep(1_000);
+				}
+			})();
+			try {
+				const seventh = await runtime.open({ viewport: VIEWPORT }, asSession("session-7"));
 
-			const seventh = await openThrowaway(runtime, rootDir, "session-7");
-			opened.push(seventh);
-
-			// The pool stays bounded: the three that went unused longest were given up, and each says why — not "unknown", which is what an id that never existed says.
-			const generic = (await refusal(() => runtime.state("never-issued"))).message;
-			for (const given of opened.slice(0, 3)) {
-				const told = await refusal(() => runtime.state(given.browserId));
+				expect(await waitUntilGone(chrome.all, 3_000)).toEqual([]);
+				const told = await refusal(() => runtime.state(first.browserId));
 				expect(told.code).toBe("unknown_browser");
-				expect(told.message).not.toBe(generic);
-				expect(told.message).toContain("browser_open");
 				// The View treats this phrase as "gone for good" and shows its start page; a different wording would leave it reconnecting forever.
 				expect(told.message).toStartWith("unknown or already closed browserId");
+				expect(told.message).toContain("browser_open");
+				for (const kept of [...opened.slice(1), seventh]) expect((await runtime.state(kept.browserId)).browserId).toBe(kept.browserId);
+			} finally {
+				calling = false;
+				await keeper;
 			}
-			for (const kept of opened.slice(3)) expect((await runtime.state(kept.browserId)).browserId).toBe(kept.browserId);
-
-			// By pid: exactly the four kept browsers still have a Chrome, and their directories are the only ones left.
-			const running = await chromePidsByThrowaway(rootDir);
-			expect([...running.keys()].sort()).toEqual(opened.slice(3).map((kept) => kept.dir).sort());
-			expect(await entries(join(rootDir, "ephemeral"))).toEqual(opened.slice(3).map((kept) => kept.dir).sort());
-		},
-		BROWSER_TEST_TIMEOUT_MS,
-	);
-
-	test(
-		"a full pool gives up the browser used least recently, and its Chrome is already gone when the new one's open returns",
-		async () => {
-			const rootDir = await createRoot();
-			const runtime = newRuntime(rootDir);
-			const [a, b, c, d] = [await openThrowaway(runtime, rootDir, "s1"), await openThrowaway(runtime, rootDir, "s2"), await openThrowaway(runtime, rootDir, "s3"), await openThrowaway(runtime, rootDir, "s4")] as const;
-			// The oldest is not the least recently used once it is called: b is.
-			await runtime.state(a.browserId);
-			const victim = await chromeOf(rootDir, b);
-
-			const e = await openThrowaway(runtime, rootDir, "s5");
-
-			// Asked once, with no grace: a close that was only started would still show its browser process.
-			expect(isAlive(victim.main)).toBe(false);
-			expect(await waitUntilGone(victim.all, 3_000)).toEqual([]);
-			expect((await refusal(() => runtime.state(b.browserId))).code).toBe("unknown_browser");
-			for (const kept of [a, c, d, e]) expect((await runtime.state(kept.browserId)).browserId).toBe(kept.browserId);
-			expect([...(await chromePidsByThrowaway(rootDir)).keys()].sort()).toEqual([a.dir, c.dir, d.dir, e.dir].sort());
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);
 
 	// A model's tool list has not both `browser_open` and `browser_view`: a code or build model has browser_view only (doc 77 §7.5a). So the reason a given-up browser's owner reads names the tool that owner opened it with.
-	test(
-		"a browser given up to make room tells its owner to open another with the tool the owner opened it with",
-		async () => {
-			const rootDir = await createRoot();
-			const runtime = newRuntime(rootDir);
-			const opened = async (opener: BrowserOpener): Promise<string> => (await runtime.open({ viewport: VIEWPORT }, opener)).browserId;
-			const byView = await opened({ ...asSession("s1"), tool: "browser_view" });
-			const byOpen = await opened({ ...asSession("s2"), tool: "browser_open" });
-			await opened(asSession("s3"));
-			await opened(asSession("s4"));
-			// Two more opens at a full pool give up the two used least recently, in the order they were opened.
-			await opened(asSession("s5"));
-			await opened(asSession("s6"));
-
-			const toldView = (await refusal(() => runtime.state(byView))).message;
-			expect(toldView).toContain("closed to make room for another chat's (at most 4 are open at once); open a new one with browser_view");
-			expect(toldView).not.toContain("browser_open");
-			expect((await refusal(() => runtime.state(byOpen))).message).toContain("open a new one with browser_open");
-		},
-		BROWSER_TEST_TIMEOUT_MS,
-	);
-
 	test(
 		"a throwaway closed on its idle clock says the same: the tool its owner opened it with",
 		async () => {
@@ -259,46 +201,43 @@ describeWithChrome("throwaway browsers a session leaves behind", () => {
 	);
 
 	test(
-		"two sessions opening at once at a full pool both get a browser, the live Chromes never pass the pool, and the two given up are gone when the opens return",
+		"two sessions waiting at a full pool both get a browser as two close, and the live Chromes never pass the pool",
 		async () => {
 			const rootDir = await createRoot();
-			const runtime = newRuntime(rootDir);
+			const runtime = newRuntime(rootDir, { testPool: { limit: 4, waitMs: 60_000 } });
 			const [a, b, c, d] = [await openThrowaway(runtime, rootDir, "s1"), await openThrowaway(runtime, rootDir, "s2"), await openThrowaway(runtime, rootDir, "s3"), await openThrowaway(runtime, rootDir, "s4")] as const;
-			const victims = [await chromeOf(rootDir, a), await chromeOf(rootDir, b)];
 			let peak = 0;
 			let sampling = true;
 			const sampler = (async () => {
 				while (sampling) peak = Math.max(peak, [...(await chromePidsByThrowaway(rootDir)).values()].filter((chrome) => chrome.main !== undefined).length);
 			})();
 
-			const [fifth, sixth] = await Promise.all([runtime.open({ viewport: VIEWPORT }, asSession("s5")), runtime.open({ viewport: VIEWPORT }, asSession("s6"))]);
+			const waiting = Promise.all([runtime.open({ viewport: VIEWPORT }, asSession("s5")), runtime.open({ viewport: VIEWPORT }, asSession("s6"))]);
+			await runtime.close(a.browserId);
+			await runtime.close(b.browserId);
+			const [fifth, sixth] = await waiting;
 			sampling = false;
 			await sampler;
 
 			expect(fifth.browserId).not.toBe(sixth.browserId);
 			expect(peak).toBeLessThanOrEqual(4);
-			for (const victim of victims) expect(isAlive(victim.main)).toBe(false);
-			expect(await waitUntilGone(victims.flatMap((victim) => victim.all), 3_000)).toEqual([]);
 			for (const kept of [c.browserId, d.browserId, fifth.browserId, sixth.browserId]) expect((await runtime.state(kept)).browserId).toBe(kept);
-			for (const given of [a, b]) expect((await refusal(() => runtime.state(given.browserId))).code).toBe("unknown_browser");
-			const live = await chromePidsByThrowaway(rootDir);
-			expect([...live.values()].filter((chrome) => chrome.main !== undefined)).toHaveLength(4);
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);
 
 	test(
-		"browser_read at a full pool gives up an abandoned browser instead of failing",
+		"browser_read at a full pool reads, and closes nobody's browser",
 		async () => {
 			const fixture = startFixture();
 			const rootDir = await createRoot();
-			const runtime = newRuntime(rootDir, { allowPrivateReadHosts: ["127.0.0.1"] });
-			for (let n = 1; n <= 4; n += 1) await openThrowaway(runtime, rootDir, `session-${n}`);
+			const runtime = newRuntime(rootDir, { allowPrivateReadHosts: ["127.0.0.1"], testPool: { limit: 2, waitMs: 500 } });
+			for (let n = 1; n <= 2; n += 1) await openThrowaway(runtime, rootDir, `session-${n}`);
 
 			const read = await runtime.read({ url: fixture.url("/article") });
 
 			expect(read.status).toBe("ok");
-			expect(await entries(join(rootDir, "ephemeral"))).toHaveLength(3);
+			expect(await entries(join(rootDir, "ephemeral"))).toHaveLength(2);
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);
@@ -320,147 +259,36 @@ describeWithChrome("throwaway browsers a session leaves behind", () => {
 	);
 });
 
-describeWithChrome("what a full pool never gives up", () => {
+describeWithChrome("a full pool", () => {
 	test(
-		"a page a person is watching is kept, and goes the moment nobody is",
+		"closes a browser its chat has left only once no View streams it, however slowly the page answers",
 		async () => {
 			const rootDir = await createRoot();
-			const runtime = newRuntime(rootDir);
-			const first = await openThrowaway(runtime, rootDir, "s1");
-			const second = await openThrowaway(runtime, rootDir, "s2");
-			const third = await openThrowaway(runtime, rootDir, "s3");
-			const fourth = await openThrowaway(runtime, rootDir, "s4");
-			watching(runtime, first);
-			const secondsView = watching(runtime, second);
-			watching(runtime, third);
-			watching(runtime, fourth);
-
-			expect((await refusal(() => runtime.open({ viewport: VIEWPORT }, asSession("s5")))).code).toBe("too_many_browsers");
-			for (const browser of [first, second, third, fourth]) expect((await runtime.state(browser.browserId)).browserId).toBe(browser.browserId);
-
-			// The View on the second one goes away; the others stay watched.
-			secondsView();
-			await openThrowaway(runtime, rootDir, "s5");
-
-			expect((await refusal(() => runtime.state(second.browserId))).code).toBe("unknown_browser");
-			for (const browser of [first, third, fourth]) expect((await runtime.state(browser.browserId)).browserId).toBe(browser.browserId);
-		},
-		BROWSER_TEST_TIMEOUT_MS,
-	);
-
-	test(
-		"a View streaming a browser holds it for as long as the stream is open, however slowly the page answers, and lets go when the stream ends",
-		async () => {
-			const rootDir = await createRoot();
-			const runtime = newRuntime(rootDir);
+			const runtime = newRuntime(rootDir, { testPool: { limit: 1, waitMs: 500 } });
 			const channel = new LiveChannel(runtime, { stateIntervalMs: 100 });
 			channels.push(channel);
-			const four: Throwaway[] = [];
-			const aborts: AbortController[] = [];
-			for (let n = 1; n <= 4; n += 1) {
-				const browser = await openThrowaway(runtime, rootDir, `s${n}`);
-				four.push(browser);
-				const { origin, token } = await channel.mint(browser.browserId, browser.session);
-				const abort = new AbortController();
-				streams.push(abort);
-				aborts.push(abort);
-				const response = await fetch(`${origin}/s/${token}?frames=0`, { signal: abort.signal });
-				const reader = response.body?.getReader();
-				if (reader === undefined) throw new Error("the stream has no body");
-				// The first message is the stream's state: the View is joined.
-				await reader.read();
-			}
+			const left = await openThrowaway(runtime, rootDir, "s1");
+			const { origin, token } = await channel.mint(left.browserId, left.session);
+			const abort = new AbortController();
+			streams.push(abort);
+			const response = await fetch(`${origin}/s/${token}?frames=0`, { signal: abort.signal });
+			const reader = response.body?.getReader();
+			if (reader === undefined) throw new Error("the stream has no body");
+			// The first message is the stream's state: the View is joined.
+			await reader.read();
+			expect(await runtime.close(left.browserId, "model", undefined, asSession("s1"))).toBe(false);
 
 			expect((await refusal(() => runtime.open({ viewport: VIEWPORT }, asSession("s5")))).code).toBe("too_many_browsers");
+			expect((await runtime.state(left.browserId, undefined, "s1")).browserId).toBe(left.browserId);
 
-			// The View on the third goes away (the tab was closed): once the pack notices, that browser is the one a new open takes.
-			aborts[2]?.abort();
+			abort.abort();
 			await waitUntil(
-				"the pack to notice the View is gone and give its browser up",
+				"the pack to notice the View is gone and free the place",
 				() => runtime.open({ viewport: VIEWPORT }, asSession("s5")).then(() => "opened", (error: unknown) => (error instanceof BrowserRuntimeError ? error.code : String(error))),
 				(outcome) => outcome === "opened",
 				15_000,
 			);
-			expect((await refusal(() => runtime.state((four[2] as Throwaway).browserId))).code).toBe("unknown_browser");
-			for (const kept of [four[0], four[1], four[3]] as Throwaway[]) expect((await runtime.state(kept.browserId)).browserId).toBe(kept.browserId);
-		},
-		BROWSER_TEST_TIMEOUT_MS,
-	);
-
-	test(
-		"a browser the person has the wheel of is not given up, whether or not a View is joined to it, and is the one given up once the wheel is handed back",
-		async () => {
-			const rootDir = await createRoot();
-			const runtime = newRuntime(rootDir);
-			// A chat's browser, opened first and never called again: by recency alone the oldest, the one a full pool gives up first.
-			const taken = await openThrowaway(runtime, rootDir, "s1");
-			const others = [await openThrowaway(runtime, rootDir, "s2"), await openThrowaway(runtime, rootDir, "s3"), await openThrowaway(runtime, rootDir, "s4")];
-			await runtime.control(taken.browserId, "take", "app");
-			for (const browser of others) watching(runtime, browser);
-
-			// Nothing else can go, and the person's page has no View joined (a hidden document closes its stream): the open is refused.
-			const chrome = await chromeOf(rootDir, taken);
-			expect((await refusal(() => runtime.open({ viewport: VIEWPORT }, asSession("s5")))).code).toBe("too_many_browsers");
-			expect(isAlive(chrome.main)).toBe(true);
-			expect((await runtime.state(taken.browserId)).takenOver).toBe(true);
-
-			// Handed back, it is a throwaway like any other again.
-			await runtime.control(taken.browserId, "return", "app");
-			await openThrowaway(runtime, rootDir, "s5");
-			expect((await refusal(() => runtime.state(taken.browserId))).code).toBe("unknown_browser");
-			expect(await waitUntilGone(chrome.all, 10_000)).toEqual([]);
-		},
-		BROWSER_TEST_TIMEOUT_MS,
-	);
-
-	test(
-		"a saved profile's browser and its lock are never given up for a throwaway",
-		async () => {
-			const rootDir = await createRoot();
-			const runtime = newRuntime(rootDir);
-			const saved: string[] = [];
-			for (let n = 1; n <= 3; n += 1) saved.push((await runtime.open({ profile: `keep-${n}`, create: true, viewport: VIEWPORT }, asSession(`s${n}`, "app"))).browserId);
-			const throwaway = await openThrowaway(runtime, rootDir, "s4");
-
-			// The saved ones were opened first, so they are the least recently used; only a throwaway may be given up, whatever the order.
-			await runtime.state(throwaway.browserId);
-			const newcomer = await openThrowaway(runtime, rootDir, "s5");
-
-			expect((await refusal(() => runtime.state(throwaway.browserId))).code).toBe("unknown_browser");
-			expect((await runtime.state(newcomer.browserId)).browserId).toBe(newcomer.browserId);
-			for (const browserId of saved) expect((await runtime.state(browserId)).profile).toMatch(/^keep-/);
-			expect((await runtime.open({ profile: "keep-1", create: true, viewport: VIEWPORT }, asSession("s9"))).browserId).toBe(saved[0] as string);
-		},
-		BROWSER_TEST_TIMEOUT_MS,
-	);
-
-	test(
-		"the Private browser a person opened is given up last, and never while its View is joined",
-		async () => {
-			const rootDir = await createRoot();
-			const runtime = newRuntime(rootDir);
-			// Opened first and never called again: by recency alone it would go first.
-			const private_ = await openThrowaway(runtime, rootDir, "human", "app");
-			const m1 = await openThrowaway(runtime, rootDir, "s2");
-			const m2 = await openThrowaway(runtime, rootDir, "s3");
-			const m3 = await openThrowaway(runtime, rootDir, "s4");
-
-			// A chat's browser goes before the person's, though the person's is older.
-			const n1 = await openThrowaway(runtime, rootDir, "s5");
-			expect((await refusal(() => runtime.state(m1.browserId))).code).toBe("unknown_browser");
-			expect((await runtime.state(private_.browserId)).browserId).toBe(private_.browserId);
-
-			// Every browser is held by a View: nothing can be given up.
-			const privateView = watching(runtime, private_);
-			for (const browser of [m2, m3, n1]) watching(runtime, browser);
-			expect((await refusal(() => runtime.open({ viewport: VIEWPORT }, asSession("s6")))).code).toBe("too_many_browsers");
-			expect((await runtime.state(private_.browserId)).browserId).toBe(private_.browserId);
-
-			// Its View goes away; with no chat browser to give up, the person's is the one.
-			privateView();
-			const n2 = await openThrowaway(runtime, rootDir, "s6");
-			expect((await refusal(() => runtime.state(private_.browserId))).code).toBe("unknown_browser");
-			for (const kept of [m2, m3, n1, n2]) expect((await runtime.state(kept.browserId)).browserId).toBe(kept.browserId);
+			expect((await refusal(() => runtime.state(left.browserId))).code).toBe("unknown_browser");
 		},
 		BROWSER_TEST_TIMEOUT_MS,
 	);
@@ -481,28 +309,6 @@ describeWithChrome("what a full pool never gives up", () => {
 		});
 
 		test(
-			"a browser running a task is kept by a full pool, though it is the least recently used",
-			async () => {
-				const rootDir = await createRoot();
-				const runtime = newRuntime(rootDir);
-				const working = await openThrowaway(runtime, rootDir, "s1");
-				await runtime.startTask(working.browserId, { task: JSON.stringify({ steps: [{ action: "thinking", url: "" }], hold: true }) });
-				const second = await openThrowaway(runtime, rootDir, "s2");
-				const third = await openThrowaway(runtime, rootDir, "s3");
-				const fourth = await openThrowaway(runtime, rootDir, "s4");
-				// Every call is on the others, so the task's browser is the one used longest ago, and `second` the next.
-				for (const other of [second, third, fourth]) await runtime.state(other.browserId);
-
-				await openThrowaway(runtime, rootDir, "s5");
-
-				expect((await refusal(() => runtime.state(second.browserId))).code).toBe("unknown_browser");
-				expect((await runtime.state(working.browserId)).task?.status).toBe("running");
-				await runtime.cancelTask(working.browserId);
-			},
-			BROWSER_TEST_TIMEOUT_MS,
-		);
-
-		test(
 			"a browser running a task is not closed for being quiet",
 			async () => {
 				const rootDir = await createRoot();
@@ -521,10 +327,10 @@ describeWithChrome("what a full pool never gives up", () => {
 	});
 
 	test(
-		"when nothing can be given up, the refusal names the browsers the asking chat holds, and only those",
+		"the refusal names the browsers the asking chat holds, and only those",
 		async () => {
 			const rootDir = await createRoot();
-			const runtime = newRuntime(rootDir);
+			const runtime = newRuntime(rootDir, { testPool: { limit: 4, waitMs: 500 } });
 			const call = await connect(runtime, rootDir);
 			const open = async (session: string, profile: string): Promise<string> => {
 				const answer = await call(session, "browser_open", { profile, create: true });
@@ -552,60 +358,10 @@ describeWithChrome("what a full pool never gives up", () => {
 	);
 
 	test(
-		"when every browser has a call in progress the refusal says so, so the chat knows to wait rather than to close",
-		async () => {
-			const rootDir = await createRoot();
-			const runtime = newRuntime(rootDir);
-			const four: Throwaway[] = [];
-			for (let n = 1; n <= 4; n += 1) four.push(await openThrowaway(runtime, rootDir, `s${n}`));
-			const inFlight = four.map((browser) => runtime.wait(browser.browserId, { text: "__never_on_this_page__", timeoutMs: 4_000 }, "model", browser.session));
-
-			const refused = await refusal(() => runtime.open({ viewport: VIEWPORT }, asSession("s5")));
-
-			expect(refused.code).toBe("too_many_browsers");
-			expect(refused.message).toMatch(/call in progress/i);
-			expect((await Promise.all(inFlight)).map((outcome) => outcome.status)).toEqual(["timeout", "timeout", "timeout", "timeout"]);
-		},
-		BROWSER_TEST_TIMEOUT_MS,
-	);
-
-	test(
-		"when the browser chosen to make room will not close, the open is refused and no other chat's browser is touched, and the refusal says a browser is still shutting down",
-		async () => {
-			const rootDir = await createRoot();
-			const runtime = newRuntime(rootDir);
-			const [a, b, c, d] = [await openThrowaway(runtime, rootDir, "s1"), await openThrowaway(runtime, rootDir, "s2"), await openThrowaway(runtime, rootDir, "s3"), await openThrowaway(runtime, rootDir, "s4")] as const;
-			const driver = driverOf(runtime, a.browserId);
-			const { close, kill } = driver;
-			// A Chrome nothing can stop: the polite close fails, and so does the kill.
-			driver.close = async () => {
-				throw new Error("the browser did not shut down");
-			};
-			driver.kill = async () => {
-				throw new Error("the process could not be killed");
-			};
-			try {
-				const refused = await refusal(() => runtime.open({ viewport: VIEWPORT }, asSession("s5")));
-
-				expect(refused.code).toBe("too_many_browsers");
-				expect(refused.message).toMatch(/shutting down|shut down/i);
-				// One open took at most one victim and then stopped: the others were never closed.
-				for (const untouched of [b, c, d]) expect((await runtime.state(untouched.browserId)).browserId).toBe(untouched.browserId);
-				const live = await chromePidsByThrowaway(rootDir);
-				expect([...live.keys()].sort()).toEqual([a.dir, b.dir, c.dir, d.dir].sort());
-			} finally {
-				driver.close = close;
-				driver.kill = kill;
-			}
-		},
-		BROWSER_TEST_TIMEOUT_MS,
-	);
-
-	test(
 		"an open that finds the pool full while one browser is already closing on its idle clock waits for that one, and closes no second browser",
 		async () => {
 			const rootDir = await createRoot();
-			const runtime = newRuntime(rootDir, { throwawayIdleMs: 3_000 });
+			const runtime = newRuntime(rootDir, { throwawayIdleMs: 3_000, testPool: { limit: 4, waitMs: 60_000 } });
 			const quiet = await openThrowaway(runtime, rootDir, "s1");
 			const driver = driverOf(runtime, quiet.browserId);
 			const close = driver.close;
@@ -634,7 +390,6 @@ describeWithChrome("what a full pool never gives up", () => {
 				for (const session of ["s2", "s3", "s4"]) others.push((await openThrowaway(runtime, rootDir, session)).browserId);
 				await waitUntil("the quiet browser's idle close to start", () => closing, (started) => started, 20_000);
 
-				// Four browsers, one of them on its way out, three others that a full pool could close: the open must wait for the one leaving.
 				let opened = false;
 				const opening = runtime.open({ viewport: VIEWPORT }, asSession("s5")).then((state) => {
 					opened = true;
@@ -655,6 +410,31 @@ describeWithChrome("what a full pool never gives up", () => {
 				letGo();
 				calling = false;
 				await keeper;
+			}
+		},
+		BROWSER_TEST_TIMEOUT_MS,
+	);
+});
+
+describeWithChrome("a throwaway whose page never answers", () => {
+	test(
+		"goes as soon as its caller cancels browser_open, not when the page load times out",
+		async () => {
+			const asked = Promise.withResolvers<void>();
+			const never = Promise.withResolvers<Response>();
+			const silent = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: () => (asked.resolve(), never.promise) });
+			try {
+				const rootDir = await createRoot();
+				const call = await connect(newRuntime(rootDir), rootDir);
+				const stop = new AbortController();
+				const opening = call("s1", "browser_open", { url: silent.url.href }, stop.signal).then(() => "answered", () => "cancelled");
+				await within(30_000, "the page to be asked for", asked.promise);
+				expect(await entries(join(rootDir, "ephemeral"))).toHaveLength(1);
+				stop.abort();
+				expect(await opening).toBe("cancelled");
+				await waitUntil("the cancelled browser's directory to be deleted", () => entries(join(rootDir, "ephemeral")), (left) => left.length === 0, 15_000);
+			} finally {
+				await silent.stop(true);
 			}
 		},
 		BROWSER_TEST_TIMEOUT_MS,

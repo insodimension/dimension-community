@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join, parse, relative } from "node:path";
 import { createServer } from "node:http";
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
+import { isLargeCopyFile, markUsed } from "../../src/large-copy-file";
 import { thumbMimeOf } from "../../src/library/palace-library";
 import type { SessionRef } from "../../src/library/types";
 import { readRange } from "./chunk";
@@ -49,6 +50,13 @@ export interface MediaServer {
 
 function matchesRevision(info: { size: number; mtimeMs: number }, size: number, mtimeMs: number): boolean {
 	return info.size === size && info.mtimeMs === mtimeMs;
+}
+
+/** Tells the clean-up of large copies that this one is being played. */
+async function markPlaying(lease: Lease): Promise<void> {
+	if (!isLargeCopyFile(lease.path)) return;
+	// A copy that cannot be marked still plays, and one that is gone is answered by the next range request.
+	await markUsed(lease.path, lease.mtimeMs).catch(() => undefined);
 }
 
 async function admitRecording(fence: Fence, path: string, size: number, mtimeMs: number, meta: unknown): Promise<Lease> {
@@ -372,6 +380,7 @@ export async function startMediaServer(
 		async acquire(path: string, size: number, mtimeMs: number, meta: unknown, token: string) {
 			const lease = await hold(token, () => admitRecording(fence, path, size, mtimeMs, meta));
 			if (lease === undefined) throw new Error("Recording opening was cancelled.");
+			await markPlaying(lease);
 			return { url: `${origin}/media/${token}`, token, mime: lease.mime };
 		},
 		async acquirePage(path: string, meta: unknown, token: string, from?: string) {
@@ -383,6 +392,7 @@ export async function startMediaServer(
 			const lease = leases.get(token);
 			if (lease !== undefined) {
 				lease.lastSeen = now();
+				if (lease.kind === "recording") void markPlaying(lease);
 				return true;
 			}
 			return pendingAdmissions.has(token);

@@ -92,7 +92,7 @@ export interface PageReader {
    * `load` up to `timeoutMs`, and read it with the fixed read script. Every
    * request goes through `policy`; the context is closed before this returns.
    */
-  read(url: string, limit: number, timeoutMs: number, policy: ReadPolicy): Promise<ReadOutcome>;
+  read(url: string, limit: number, timeoutMs: number, policy: ReadPolicy, signal?: AbortSignal): Promise<ReadOutcome>;
   /** Resolve once the browser process is gone; a failed close may be retried. */
   close(): Promise<void>;
 }

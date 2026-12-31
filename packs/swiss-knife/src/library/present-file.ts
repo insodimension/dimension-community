@@ -1,12 +1,13 @@
 import type { PalaceHostDoor } from "@inso/palace-store/host-door";
 import { PERSONAL_ORG, type PalaceWrite } from "@inso/palace-store/ports";
-import type { PresentDetails } from "../present";
+import { isLargeCopy, type PresentDetails } from "../present";
 
 const SNAPSHOT_REF = /^blob:sha256:([0-9a-f]{64})$/;
 
 export function presentedFileWrites(details: PresentDetails, sessionId: string): PalaceWrite[] {
 	return details.presentation.items.map((item): PalaceWrite => {
-		const sha256 = item.snapshot === undefined ? undefined : SNAPSHOT_REF.exec(item.snapshot.ref)?.[1];
+		// The Palace adopts a copy by copying it again, and only from the session's blob store: a large one stays linked there.
+		const sha256 = item.snapshot === undefined || isLargeCopy(item) ? undefined : SNAPSHOT_REF.exec(item.snapshot.ref)?.[1];
 		const kept = item.snapshot !== undefined && sha256 !== undefined;
 		return {
 			w: "file.put",

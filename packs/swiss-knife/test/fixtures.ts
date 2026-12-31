@@ -12,6 +12,7 @@ import { deflateSync } from "node:zlib";
 import * as zod from "@oh-my-pi/omptype/zod";
 import type { BlobRef, PresentedItem } from "@dimension/sdk/presentation";
 import type { PalaceHostDoor } from "@inso/palace-store/host-door";
+import type { LargeCopies } from "../src/large-copy";
 import type { Library } from "../src/library/types";
 
 /** A fresh temp directory, already `realpath`ed (Windows hands out 8.3 short names). */
@@ -241,6 +242,7 @@ export interface ToolContext {
 export interface ExtensionDeps {
 	readonly library: () => Library;
 	readonly palace?: () => PalaceHostDoor | null;
+	readonly large?: LargeCopies;
 }
 
 export function toolContext(cwd: string, blobs: FakeBlobStore = fakeBlobStore()): ToolContext {

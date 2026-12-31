@@ -934,7 +934,7 @@ describeWithChrome("leaving a browser for another profile in the View", () => {
 	test(
 		"with the pool full the browser being left gives up its slot first, so the switch does not close an agent's throwaway",
 		async () => {
-			const r = await rig();
+			const r = await rig({ testPool: { limit: 4, waitMs: 500 } });
 			const a = await open(r, VIEW, { profile: "a" });
 			const first = await open(r, OTHER_CHAT, {});
 			const second = await open(r, OTHER_CHAT, {});
@@ -954,7 +954,7 @@ describeWithChrome("leaving a browser for another profile in the View", () => {
 	test(
 		"a switch at the cap joins the held profile for free — no slot, nothing closed",
 		async () => {
-			const r = await rig();
+			const r = await rig({ testPool: { limit: 4, waitMs: 500 } });
 			const a = await open(r, VIEW, { profile: "a" });
 			const first = await open(r, OTHER_CHAT, {});
 			const second = await open(r, OTHER_CHAT, {});
@@ -971,14 +971,14 @@ describeWithChrome("leaving a browser for another profile in the View", () => {
 	test(
 		"a browser that stays when it is left frees nothing at the cap: one the person took over keeps its wheel and its slot, and the switch is refused naming the pool",
 		async () => {
-			const r = await rig();
-			const a = await open(r, VIEW, { profile: "a" });
-			stateOf(await r.call("browser_control", { browserId: a.browserId, mode: "take" }, VIEW));
+			const r = await rig({ testPool: { limit: 3, waitMs: 500 } });
 			await open(r, OTHER_CHAT, { profile: "h1" });
 			await open(r, OTHER_CHAT, { profile: "h2" });
 			await open(r, CHAT, { profile: "h3" });
+			const a = await open(r, VIEW, { profile: "a" });
+			stateOf(await r.call("browser_control", { browserId: a.browserId, mode: "take" }, VIEW));
 
-			expect(refusal(await switchTo(r, a.browserId, "b"))).toContain("at most 4 browsers");
+			expect(refusal(await switchTo(r, a.browserId, "b"))).toContain("at most 3 browsers");
 
 			expect(await alive(r, VIEW, a.browserId)).toMatchObject({ browserId: a.browserId, takenOver: true });
 		},
@@ -988,14 +988,14 @@ describeWithChrome("leaving a browser for another profile in the View", () => {
 	test(
 		"only the person's own browser can be named to make room: another seat's is not closed by a switch that names it, and a model or an unstamped call cannot switch at all",
 		async () => {
-			const r = await rig();
-			const mine = await open(r, VIEW, { profile: "a" });
-			const theirs = await open(r, VIEW_TWO, { profile: "x" });
+			const r = await rig({ testPool: { limit: 3, waitMs: 500 } });
 			await open(r, OTHER_CHAT, { profile: "h1" });
 			await open(r, CHAT, { profile: "h2" });
+			const mine = await open(r, VIEW, { profile: "a" });
+			const theirs = await open(r, VIEW_TWO, { profile: "x" });
 
 			// Full, and the browser named is another seat's: nothing is freed and the open is refused for want of room.
-			expect(refusal(await switchTo(r, theirs.browserId, "b"))).toContain("at most 4 browsers");
+			expect(refusal(await switchTo(r, theirs.browserId, "b"))).toContain("at most 3 browsers");
 			expect((await alive(r, VIEW_TWO, theirs.browserId)).browserId).toBe(theirs.browserId);
 
 			for (const who of [CHAT, OTHER_CHAT, undefined]) {

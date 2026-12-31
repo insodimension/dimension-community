@@ -13,6 +13,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { BrowserAction } from "../src/contracts";
 import type { EngineDriver, EngineState } from "../src/engines/types";
+import { BrowserLanes } from "../src/lanes";
 import type { BrowserRuntime } from "../src/runtime";
 import { createBrowserServer } from "../src/server";
 import { ProfileStore } from "../src/store";
@@ -105,9 +106,13 @@ function adopt(runtime: BrowserRuntime, profile: string, page: SocialPage): stri
 		viewport: { width: 1280, height: 800 },
 		driver: driverOver(page),
 		seats: new Map([[SESSION, { key: SESSION, page, url: page.url, title: "Compose", documentId: "doc-1", revision: 1, viewport: { width: 1280, height: 800 }, logRead: 0, logNoticed: 0 }]]),
+		continued: new Map<string, string>(),
+		watching: new Map<string, number>(),
+		wheelSeat: undefined,
 		release: () => undefined,
 		frames: [],
-		queue: Promise.resolve(),
+		lanes: new BrowserLanes(),
+		chatsWorkSideBySide: true,
 		inputQueue: Promise.resolve(),
 		closed: false,
 		task: null,
@@ -119,7 +124,7 @@ function adopt(runtime: BrowserRuntime, profile: string, page: SocialPage): stri
 		starting: null,
 		agentAt: null,
 		look: null,
-		probe: { timer: undefined, relook: undefined, running: undefined, again: false },
+		probe: { timer: undefined, relook: undefined, running: undefined, seat: SESSION, settling: new Set(), due: new Set() },
 		lastUsed: performance.now(),
 		viewers: 0,
 		pending: 0,
