@@ -6073,7 +6073,7 @@ var PuppeteerDriver = class {
         case "navigate": {
           const url = requireField(action.url, "navigate.url");
           delegated = true;
-          await this.#goto(tab, url, {}, guard);
+          await this.#goto(tab, url, guard?.stopLoading === void 0 ? {} : { signal: guard.stopLoading }, guard);
           return NONE;
         }
         case "back":
@@ -14497,6 +14497,38 @@ var BrowserLanes = class {
 
 // src/pool.ts
 import { totalmem } from "node:os";
+
+// src/free-memory.ts
+import { execFileSync } from "node:child_process";
+var VM_STAT_KEPT_MS = 1e3;
+var VM_STAT_TIMEOUT_MS = 1e3;
+var PAGES_MACOS_GIVES_BACK_AT_ONCE = ["free", "speculative", "inactive", "purgeable"];
+function freeBytesInVmStat(output) {
+  const pageBytes = Number(/page size of (\d+) bytes/.exec(output)?.[1]);
+  const pages = PAGES_MACOS_GIVES_BACK_AT_ONCE.reduce((sum, kind) => sum + Number(new RegExp(`^Pages ${kind}:\\s+(\\d+)\\.`, "m").exec(output)?.[1]), 0);
+  const bytes = pages * pageBytes;
+  return Number.isFinite(bytes) ? bytes : void 0;
+}
+function macFreeBytes(vmStat = () => execFileSync("/usr/bin/vm_stat", { encoding: "utf8", timeout: VM_STAT_TIMEOUT_MS, stdio: ["ignore", "pipe", "ignore"] }), whenUnreadable = () => process.availableMemory(), clock = () => performance.now()) {
+  let kept;
+  const read2 = () => {
+    try {
+      return freeBytesInVmStat(vmStat()) ?? whenUnreadable();
+    } catch {
+      return whenUnreadable();
+    }
+  };
+  const freeBytes = () => {
+    const now = clock();
+    if (kept === void 0 || kept.until <= now) kept = { bytes: read2(), until: now + VM_STAT_KEPT_MS };
+    return kept.bytes;
+  };
+  return Object.assign(freeBytes, { readAgain: () => {
+    kept = void 0;
+  } });
+}
+
+// src/pool.ts
 var ASSUMED_BYTES_PER_BROWSER = 400 * 1024 ** 2;
 var LEAST_BYTES_LEFT_FOR_THE_MACHINE = 2 * 1024 ** 3;
 var SHARE_LEFT_FOR_THE_MACHINE = 0.1;
@@ -14506,32 +14538,44 @@ var PLACES_ONLY_FOR_THE_PERSON = 1;
 var LONGEST_WAIT_IN_LINE_MS = 15e3;
 var PLACE_KEPT_AFTER_REFUSAL_MS = 2 * 6e4;
 var FREE_MEMORY_RECHECK_MS = 1e3;
+var WARM_UP_MS = 3e4;
 var BrowserPool = class {
   #waitMs;
+  #warmUpMs;
   #open;
   #starting;
+  #openedSince;
   #limit;
   #freeBytes;
   #line = [];
   #kept = /* @__PURE__ */ new Map();
   #wakers = /* @__PURE__ */ new Set();
-  constructor(open2, starting, options = {}) {
+  constructor(open2, starting, openedSince, options = {}) {
     this.#open = open2;
     this.#starting = starting;
+    this.#openedSince = openedSince;
     this.#limit = options.limit;
-    this.#freeBytes = options.freeBytes ?? (() => process.availableMemory());
+    this.#freeBytes = options.freeBytes ?? (process.platform === "darwin" ? macFreeBytes() : () => process.availableMemory());
     this.#waitMs = options.waitMs ?? LONGEST_WAIT_IN_LINE_MS;
+    this.#warmUpMs = options.warmUpMs ?? WARM_UP_MS;
   }
   limit() {
-    if (this.#limit !== void 0) return this.#limit;
-    return Math.min(MAX_BROWSERS, Math.max(MIN_BROWSERS, this.#open() + this.#starting() + this.#moreThatFit()));
+    return this.#limitWith(this.#moreThatFit());
   }
   get memoryIsShort() {
     return this.#moreThatFit() < 1;
   }
-  #moreThatFit() {
+  #limitWith(more) {
+    return this.#limit ?? Math.min(MAX_BROWSERS, Math.max(MIN_BROWSERS, this.#open() + this.#starting() + more));
+  }
+  #moreThatFitUnreserved() {
     const free = this.#freeBytes() - Math.max(LEAST_BYTES_LEFT_FOR_THE_MACHINE, totalmem() * SHARE_LEFT_FOR_THE_MACHINE) - this.#starting() * ASSUMED_BYTES_PER_BROWSER;
     return Math.floor(free / ASSUMED_BYTES_PER_BROWSER);
+  }
+  #moreThatFit() {
+    const unreserved = this.#moreThatFitUnreserved();
+    const warmingUp = this.#openedSince(performance.now() - this.#warmUpMs);
+    return Math.min(unreserved, Math.max(0, unreserved - warmingUp));
   }
   admits(person, place, extra = person) {
     const first = this.#line[0];
@@ -14541,7 +14585,7 @@ var BrowserPool = class {
   /** Whether `place` still needs a browser closed for it: those `leaving` free their places by themselves, and everyone ahead of it takes one first. */
   needsOneClosed(place, leaving) {
     const ahead = this.#line.indexOf(place);
-    return ahead >= 0 && this.#open() - leaving + this.#starting() + ahead >= this.limit() + (place.person ? PLACES_ONLY_FOR_THE_PERSON : 0);
+    return ahead >= 0 && this.#open() - leaving + this.#starting() + ahead >= this.#limitWith(this.#moreThatFitUnreserved()) + (place.person ? PLACES_ONLY_FOR_THE_PERSON : 0);
   }
   join(person, session) {
     const now = performance.now();
@@ -14592,6 +14636,7 @@ var BrowserPool = class {
     this.changed();
   }
   changed() {
+    this.#freeBytes.readAgain?.();
     for (const wake of this.#wakers) wake();
   }
 };
@@ -15552,7 +15597,7 @@ var BrowserRuntime = class {
   stopWatchingMachineHold;
   constructor(options = {}) {
     this.options = options;
-    this.pool = new BrowserPool(() => this.byId.size, () => this.starting.size, options.testPool);
+    this.pool = new BrowserPool(() => this.byId.size, () => this.starting.size, (since) => this.ownedOpenedSince(since), options.testPool);
     this.idleMs = timerMs("throwawayIdleMs", options.throwawayIdleMs, THROWAWAY_IDLE_MS);
     this.profileIdleMs = timerMs("profileIdleMs", options.profileIdleMs, PROFILE_IDLE_MS);
     this.unheldIdleMs = timerMs("unheldIdleMs", options.unheldIdleMs, UNHELD_IDLE_MS);
@@ -15616,7 +15661,7 @@ var BrowserRuntime = class {
       if (place !== void 0) this.pool.leave(place);
       place = void 0;
     };
-    let whyFull = "none can be closed to make room: each was used recently, belongs to a chat at work or waiting on the person, is running a task, has a call in progress, is open in a View, is one the person has taken over, is still shutting down, or is a saved profile's";
+    let whyFull = "none can be closed to make room: each is running a task, has a call in progress, is open in a View, is one the person has taken over, is still shutting down, was used recently, belongs to a chat at work or waiting on the person, or is a saved profile's";
     let mayReclaim = true;
     const underWay = { opener, sessionEnded: false, leaveLine };
     this.opensUnderWay.add(underWay);
@@ -15784,6 +15829,7 @@ var BrowserRuntime = class {
         look: profile2 === null || profile2 === RELAY_PROFILE ? null : resolveProfileMeta(profile2, this.store.meta(profile2)),
         probe: { timer: void 0, relook: void 0, running: void 0, seat: launchingSeat, settling: /* @__PURE__ */ new Set(), due: /* @__PURE__ */ new Set() },
         lastUsed: performance.now(),
+        openedAt: performance.now(),
         viewers: 0,
         pending: 0,
         cells: 0,
@@ -16155,6 +16201,11 @@ var BrowserRuntime = class {
   leaving() {
     let count = 0;
     for (const entry of this.byId.values()) if (entry.retiring !== void 0 || entry.closed && entry.pending > 0) count += 1;
+    return count;
+  }
+  ownedOpenedSince(since) {
+    let count = 0;
+    for (const entry of this.byId.values()) if (entry.ownsProcess && entry.openedAt > since) count += 1;
     return count;
   }
   async reclaimAbandoned(needed) {
@@ -18873,29 +18924,29 @@ async function createBrowserServer(options = {}) {
   const access = async (extra, browserId, allowClosed = false) => {
     assertAccess(extra, browserId, allowClosed);
   };
-  const navigateOpened = async (state, url, opener, extra) => {
+  const navigateOpened = async (state, url, opener, extra, isNewThrowaway = false) => {
     const action = navigateStep.parse({ kind: "navigate", url });
     if (opener.caller === "app" && state.publish?.status === "awaiting-confirmation") {
       fail("publish_pending", "a post awaits confirmation on this browser; post or cancel it before opening a page in it");
     }
     await access(extra, state.browserId);
-    const navigated = await runtime.act(state.browserId, action, opener.caller, opener.session, accessGuard(extra, state.browserId), opener.tool === "browser_view");
+    const guard = Object.assign(accessGuard(extra, state.browserId), isNewThrowaway && extra.signal !== void 0 ? { stopLoading: extra.signal } : {});
+    const navigated = await runtime.act(state.browserId, action, opener.caller, opener.session, guard, opener.tool === "browser_view");
     assertAccess(extra, state.browserId);
-    if (navigated.status !== "completed") throw new Error(`Opened, but navigating to ${url} ${navigated.status}: ${navigated.error}`);
+    if (navigated.status !== "completed") throw new Error(`Opened, but navigating to ${url} ${navigated.status}: ${navigated.error}${isNewThrowaway ? "; the throwaway browser was closed again" : ""}`);
     return navigated.state;
   };
-  const openAt = async (profile2, create, engine, url, opener, extra, leaving, activity) => {
+  const openAt = async (profile2, create, engine, url, opener, extra, leaving) => {
     if (url !== void 0) navigateStep.parse({ kind: "navigate", url });
-    activity?.signal.throwIfAborted();
-    const signal = activity?.signal ?? extra.signal;
-    const state = await runtime.open({ ...profile2 === void 0 ? {} : { profile: profile2 }, ...create === true ? { create } : {}, ...engine ? { engine } : {}, ...leaving === void 0 ? {} : { leaving } }, opener, void 0, void 0, void 0, signal);
-    if (signal?.aborted && state.profile === null) {
-      await runtime.close(state.browserId, opener.caller, void 0, opener);
-      signal.throwIfAborted();
+    const state = await runtime.open({ ...profile2 === void 0 ? {} : { profile: profile2 }, ...create === true ? { create } : {}, ...engine ? { engine } : {}, ...leaving === void 0 ? {} : { leaving } }, opener, void 0, void 0, void 0, extra.signal);
+    const isNewThrowaway = state.profile === null;
+    try {
+      if (isNewThrowaway) extra.signal?.throwIfAborted();
+      return url === void 0 ? state : await navigateOpened(state, url, opener, extra, isNewThrowaway);
+    } catch (error2) {
+      if (isNewThrowaway) await runtime.close(state.browserId, opener.caller).catch((closing) => console.error("A throwaway browser whose open failed was not closed:", closing));
+      throw error2;
     }
-    activity?.opened(state.browserId);
-    activity?.signal.throwIfAborted();
-    return url === void 0 ? state : await navigateOpened(state, url, opener, extra);
   };
   const showHeld = async (browserId, url, opener, extra) => {
     await access(extra, browserId);

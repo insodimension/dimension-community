@@ -12,7 +12,7 @@ import { ASSUMED_BYTES_PER_BROWSER, MAX_BROWSERS, type PoolOptions } from "../sr
 import type { BrowserRuntime, BrowserRuntimeOptions } from "../src/runtime";
 import { createBrowserServer } from "../src/server";
 import { BrowserRuntimeError } from "../src/store";
-import { createRoot, newRuntime, teardown, within } from "./fixture";
+import { createRoot, newRuntime, teardown, waitUntil, within } from "./fixture";
 import { StandInDriver } from "./stand-in-driver";
 
 afterEach(teardown);
@@ -85,6 +85,51 @@ describe("how many browsers fit", () => {
 		expect(r.drivers).toHaveLength(6);
 		launched.resolve();
 		expect((await opens).filter((outcome) => outcome.status === "fulfilled")).toHaveLength(6);
+	});
+
+	test("many opens at once are admitted for the pages they are about to load, not for what their blank browsers take", async () => {
+		const spare = Math.max(2 * GB, totalmem() / 10);
+		const blankBytes = 130 * 1024 ** 2;
+		const launched = Promise.withResolvers<void>();
+		let blanksUp = (): number => 0;
+		const r = await rig({ freeBytes: () => spare + 10.2 * ASSUMED_BYTES_PER_BROWSER - blanksUp() * blankBytes, waitMs: 2_500 }, {}, launched.promise);
+		const opens = Promise.allSettled(Array.from({ length: 32 }, (_, n) => r.open(`s${n}`)));
+		await waitUntil("the first browsers to start", () => r.drivers.length, (started) => started === 10, 1_000);
+		blanksUp = () => r.drivers.length;
+		launched.resolve();
+		expect((await opens).filter((outcome) => outcome.status === "fulfilled")).toHaveLength(10);
+		expect(r.drivers).toHaveLength(10);
+	});
+
+	test("once those that opened have warmed up, only the memory that is really gone counts", async () => {
+		const spare = Math.max(2 * GB, totalmem() / 10);
+		const r = await rig({ freeBytes: () => spare + 6.5 * ASSUMED_BYTES_PER_BROWSER, waitMs: 5_000, warmUpMs: 600 });
+		const opens = Array.from({ length: 9 }, (_, n) => r.open(`s${n}`));
+		await Promise.all(opens.slice(0, 6));
+		expect(r.drivers).toHaveLength(6);
+		await Promise.all(opens);
+		expect(r.drivers).toHaveLength(9);
+	});
+
+	test("memory only held for browsers warming up costs nobody a page with typed text: the open waits instead", async () => {
+		const spare = Math.max(2 * GB, totalmem() / 10);
+		const warmUpMs = 800;
+		const pastWarmUp = (): Promise<void> => Bun.sleep(warmUpMs);
+		let free = 1_000 * GB;
+		const r = await rig({ freeBytes: () => free, waitMs: 200, warmUpMs }, { throwawayIdleMs: IDLE_MS });
+		for (let n = 1; n <= 4; n += 1) {
+			await r.open(`quiet${n}`);
+			(r.drivers.at(-1) as StandInDriver).unsent = TYPED;
+		}
+		await pastWarmUp();
+		free = spare + 1.5 * ASSUMED_BYTES_PER_BROWSER;
+		await r.open("s1");
+		(r.drivers.at(-1) as StandInDriver).unsent = TYPED;
+		expect((await refusal(r.open("s2"))).code).toBe("too_many_browsers");
+		expect(r.drivers.map((driver) => driver.closed)).toEqual([false, false, false, false, false]);
+		await pastWarmUp();
+		await r.open("s2");
+		expect(r.drivers.map((driver) => driver.closed)).toEqual([false, false, false, false, false, false]);
 	});
 });
 
@@ -425,7 +470,7 @@ describe("a full pool of browsers nobody came back to", () => {
 		await pastIdle();
 
 		const refused = await refusal(r.open("s6")).finally(() => clearInterval(keeper));
-		expect(refused.message).toStartWith("at most 5 browsers may be open at once, and none can be closed to make room: each was used recently");
+		expect(refused.message).toStartWith("at most 5 browsers may be open at once, and none can be closed to make room: each is running a task, has a call in progress, is open in a View, is one the person has taken over, is still shutting down, was used recently, belongs to a chat at work or waiting on the person, or is a saved profile's");
 		expect(r.drivers.map((driver) => driver.closed)).toEqual([false, false, false, false, false]);
 		expect(await usable(r, atWork, "s5")).toBe(true);
 		r.drivers[1]?.waits[0]?.finish(true);
@@ -578,6 +623,56 @@ describe("an open waiting in line", () => {
 		launched.resolve();
 		await settle();
 		expect(r.drivers.map((driver) => driver.closed)).toEqual([true]);
+		await client.close();
+	});
+
+	test("a throwaway whose page does not load is closed again, the error says so, and the next open gets its place", async () => {
+		const r = await rig({ limit: 1, waitMs: 300 }, {}, undefined, (driver) => {
+			driver.loading = async () => { throw new Error("net::ERR_NAME_NOT_RESOLVED"); };
+		});
+		const client = await overMcp(r);
+		for (const name of ["browser_open", "browser_view"]) {
+			const answer = (await client.callTool({ name, arguments: { url: "https://typo.test/" }, _meta: stamped("s1") })) as { isError?: boolean; content: Array<{ text?: string }> };
+			expect(answer.isError).toBe(true);
+			expect(answer.content[0]?.text).toContain("navigating to https://typo.test/");
+			expect(answer.content[0]?.text).toContain("net::ERR_NAME_NOT_RESOLVED");
+			expect(answer.content[0]?.text).toEndWith("the throwaway browser was closed again");
+		}
+		await r.open("s2");
+		expect(r.drivers.map((driver) => driver.closed)).toEqual([true, true, false]);
+		await client.close();
+	});
+
+	test("a page that does not load closes no saved profile's browser and no throwaway that was already open", async () => {
+		const r = await rig({ limit: 2, waitMs: 300 }, {}, undefined, (driver) => {
+			driver.loading = async () => { throw new Error("net::ERR_NAME_NOT_RESOLVED"); };
+		});
+		const client = await overMcp(r);
+		const url = "https://typo.test/";
+		await client.callTool({ name: "browser_open", arguments: { profile: "work", create: true, url }, _meta: stamped("s1") });
+		await client.callTool({ name: "browser_view", arguments: {}, _meta: stamped("s2") });
+		const answer = await client.callTool({ name: "browser_view", arguments: { url }, _meta: stamped("s2") });
+		expect(answer.isError).toBe(true);
+		expect(r.drivers.map((driver) => driver.closed)).toEqual([false, false]);
+		await client.close();
+	});
+
+	test("a caller that cancels while its throwaway's page loads stops the page and leaves no browser behind", async () => {
+		const r = await rig({ limit: 1, waitMs: 300 }, {}, undefined, (driver) => {
+			driver.loading = (stopLoading) => {
+				const { promise, reject } = Promise.withResolvers<void>();
+				stopLoading?.addEventListener("abort", () => reject(stopLoading.reason), { once: true });
+				return promise;
+			};
+		});
+		const client = await overMcp(r);
+		const stop = new AbortController();
+		const asked = client.callTool({ name: "browser_open", arguments: { url: "https://slow.test/" }, _meta: stamped("s1") }, undefined, { signal: stop.signal });
+		await waitUntil("the page to be loading", () => r.drivers[0]?.calls ?? [], (calls) => calls.includes("s1:navigate"), 1_000);
+		stop.abort();
+		expect(asked).rejects.toThrow();
+		await r.open("s2");
+		expect(r.drivers.map((driver) => driver.closed)).toEqual([true, false]);
 		await client.close();
 	});
 

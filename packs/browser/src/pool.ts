@@ -1,4 +1,5 @@
 import { totalmem } from "node:os";
+import { type FreeBytes, macFreeBytes } from "./free-memory.js";
 
 export const ASSUMED_BYTES_PER_BROWSER = 400 * 1024 ** 2;
 const LEAST_BYTES_LEFT_FOR_THE_MACHINE = 2 * 1024 ** 3;
@@ -9,11 +10,13 @@ const PLACES_ONLY_FOR_THE_PERSON = 1;
 const LONGEST_WAIT_IN_LINE_MS = 15_000;
 const PLACE_KEPT_AFTER_REFUSAL_MS = 2 * 60_000;
 const FREE_MEMORY_RECHECK_MS = 1_000;
+const WARM_UP_MS = 30_000;
 
 export interface PoolOptions {
 	limit?: number;
-	freeBytes?: () => number;
+	freeBytes?: FreeBytes;
 	waitMs?: number;
+	warmUpMs?: number;
 }
 
 export interface Place {
@@ -25,34 +28,47 @@ export interface Place {
 
 export class BrowserPool {
 	readonly #waitMs: number;
+	readonly #warmUpMs: number;
 	readonly #open: () => number;
 	readonly #starting: () => number;
+	readonly #openedSince: (since: number) => number;
 	readonly #limit: number | undefined;
-	readonly #freeBytes: () => number;
+	readonly #freeBytes: FreeBytes;
 	readonly #line: Place[] = [];
 	readonly #kept = new Map<string, { since: number; until: number }>();
 	readonly #wakers = new Set<() => void>();
 
-	constructor(open: () => number, starting: () => number, options: PoolOptions = {}) {
+	constructor(open: () => number, starting: () => number, openedSince: (since: number) => number, options: PoolOptions = {}) {
 		this.#open = open;
 		this.#starting = starting;
+		this.#openedSince = openedSince;
 		this.#limit = options.limit;
-		this.#freeBytes = options.freeBytes ?? (() => process.availableMemory());
+		this.#freeBytes = options.freeBytes ?? (process.platform === "darwin" ? macFreeBytes() : () => process.availableMemory());
 		this.#waitMs = options.waitMs ?? LONGEST_WAIT_IN_LINE_MS;
+		this.#warmUpMs = options.warmUpMs ?? WARM_UP_MS;
 	}
 
 	limit(): number {
-		if (this.#limit !== undefined) return this.#limit;
-		return Math.min(MAX_BROWSERS, Math.max(MIN_BROWSERS, this.#open() + this.#starting() + this.#moreThatFit()));
+		return this.#limitWith(this.#moreThatFit());
 	}
 
 	get memoryIsShort(): boolean {
 		return this.#moreThatFit() < 1;
 	}
 
-	#moreThatFit(): number {
+	#limitWith(more: number): number {
+		return this.#limit ?? Math.min(MAX_BROWSERS, Math.max(MIN_BROWSERS, this.#open() + this.#starting() + more));
+	}
+
+	#moreThatFitUnreserved(): number {
 		const free = this.#freeBytes() - Math.max(LEAST_BYTES_LEFT_FOR_THE_MACHINE, totalmem() * SHARE_LEFT_FOR_THE_MACHINE) - this.#starting() * ASSUMED_BYTES_PER_BROWSER;
 		return Math.floor(free / ASSUMED_BYTES_PER_BROWSER);
+	}
+
+	#moreThatFit(): number {
+		const unreserved = this.#moreThatFitUnreserved();
+		const warmingUp = this.#openedSince(performance.now() - this.#warmUpMs);
+		return Math.min(unreserved, Math.max(0, unreserved - warmingUp));
 	}
 
 	admits(person: boolean, place?: Place, extra = person): boolean {
@@ -64,7 +80,7 @@ export class BrowserPool {
 	/** Whether `place` still needs a browser closed for it: those `leaving` free their places by themselves, and everyone ahead of it takes one first. */
 	needsOneClosed(place: Place, leaving: number): boolean {
 		const ahead = this.#line.indexOf(place);
-		return ahead >= 0 && this.#open() - leaving + this.#starting() + ahead >= this.limit() + (place.person ? PLACES_ONLY_FOR_THE_PERSON : 0);
+		return ahead >= 0 && this.#open() - leaving + this.#starting() + ahead >= this.#limitWith(this.#moreThatFitUnreserved()) + (place.person ? PLACES_ONLY_FOR_THE_PERSON : 0);
 	}
 
 	join(person: boolean, session: string | undefined): Place {
@@ -120,6 +136,7 @@ export class BrowserPool {
 	}
 
 	changed(): void {
+		this.#freeBytes.readAgain?.();
 		for (const wake of this.#wakers) wake();
 	}
 }

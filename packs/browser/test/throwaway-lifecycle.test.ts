@@ -109,7 +109,7 @@ interface RawToolAnswer {
 }
 
 /** The real MCP server over `runtime`, called the way the host calls it: every call stamped with its session. */
-async function connect(runtime: BrowserRuntime, rootDir: string): Promise<(session: string, name: string, args: Record<string, unknown>) => Promise<ToolAnswer>> {
+async function connect(runtime: BrowserRuntime, rootDir: string): Promise<(session: string, name: string, args: Record<string, unknown>, signal?: AbortSignal) => Promise<ToolAnswer>> {
 	const viewDir = join(rootDir, "view");
 	await mkdir(viewDir, { recursive: true });
 	await writeFile(join(viewDir, "index.html"), "<!doctype html><title>view</title>");
@@ -118,12 +118,12 @@ async function connect(runtime: BrowserRuntime, rootDir: string): Promise<(sessi
 	const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
 	await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
 	clients.push(client);
-	return async (session, name, args) => {
+	return async (session, name, args, signal) => {
 		const answer = (await client.callTool({
 			name,
 			arguments: args,
 			_meta: { "ai.insodimension/caller": "model", "ai.insodimension/session": { sessionId: session } },
-		})) as RawToolAnswer;
+		}, undefined, signal === undefined ? undefined : { signal })) as RawToolAnswer;
 		return { ...(answer.isError ? { isError: true } : {}), text: answer.content[0]?.text ?? "", ...(answer.structuredContent === undefined ? {} : { structured: answer.structuredContent }) };
 	};
 }
@@ -410,6 +410,31 @@ describeWithChrome("a full pool", () => {
 				letGo();
 				calling = false;
 				await keeper;
+			}
+		},
+		BROWSER_TEST_TIMEOUT_MS,
+	);
+});
+
+describeWithChrome("a throwaway whose page never answers", () => {
+	test(
+		"goes as soon as its caller cancels browser_open, not when the page load times out",
+		async () => {
+			const asked = Promise.withResolvers<void>();
+			const never = Promise.withResolvers<Response>();
+			const silent = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: () => (asked.resolve(), never.promise) });
+			try {
+				const rootDir = await createRoot();
+				const call = await connect(newRuntime(rootDir), rootDir);
+				const stop = new AbortController();
+				const opening = call("s1", "browser_open", { url: silent.url.href }, stop.signal).then(() => "answered", () => "cancelled");
+				await within(30_000, "the page to be asked for", asked.promise);
+				expect(await entries(join(rootDir, "ephemeral"))).toHaveLength(1);
+				stop.abort();
+				expect(await opening).toBe("cancelled");
+				await waitUntil("the cancelled browser's directory to be deleted", () => entries(join(rootDir, "ephemeral")), (left) => left.length === 0, 15_000);
+			} finally {
+				await silent.stop(true);
 			}
 		},
 		BROWSER_TEST_TIMEOUT_MS,

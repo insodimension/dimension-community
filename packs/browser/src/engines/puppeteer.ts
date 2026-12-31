@@ -1595,7 +1595,7 @@ class PuppeteerDriver implements EngineDriver {
 				case "navigate": {
 					const url = requireField(action.url, "navigate.url");
 					delegated = true;
-					await this.#goto(tab, url, {}, guard);
+					await this.#goto(tab, url, guard?.stopLoading === undefined ? {} : { signal: guard.stopLoading }, guard);
 					return NONE;
 				}
 				case "back":

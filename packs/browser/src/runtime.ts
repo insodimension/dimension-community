@@ -382,6 +382,7 @@ interface Entry {
 	annotations: AnnotationFiles;
 	/** `performance.now()` when a call last reached this browser, from anyone: what the idle timeout and the least-recently-used order read. */
 	lastUsed: number;
+	readonly openedAt: number;
 	/** Views joined to its live stream right now (stream.ts, through `viewing`). While any is, nobody may give the browser up. */
 	viewers: number;
 	/** Page-work calls queued or running. A browser with one is working, whatever the clocks say. */
@@ -500,7 +501,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 
 	constructor(options: BrowserRuntimeOptions = {}) {
 		this.options = options;
-		this.pool = new BrowserPool(() => this.byId.size, () => this.starting.size, options.testPool);
+		this.pool = new BrowserPool(() => this.byId.size, () => this.starting.size, (since) => this.ownedOpenedSince(since), options.testPool);
 		this.idleMs = timerMs("throwawayIdleMs", options.throwawayIdleMs, THROWAWAY_IDLE_MS);
 		this.profileIdleMs = timerMs("profileIdleMs", options.profileIdleMs, PROFILE_IDLE_MS);
 		this.unheldIdleMs = timerMs("unheldIdleMs", options.unheldIdleMs, UNHELD_IDLE_MS);
@@ -578,7 +579,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			if (place !== undefined) this.pool.leave(place);
 			place = undefined;
 		};
-		let whyFull = "none can be closed to make room: each was used recently, belongs to a chat at work or waiting on the person, is running a task, has a call in progress, is open in a View, is one the person has taken over, is still shutting down, or is a saved profile's";
+		let whyFull = "none can be closed to make room: each is running a task, has a call in progress, is open in a View, is one the person has taken over, is still shutting down, was used recently, belongs to a chat at work or waiting on the person, or is a saved profile's";
 		let mayReclaim = true;
 		const underWay = { opener, sessionEnded: false, leaveLine };
 		this.opensUnderWay.add(underWay);
@@ -738,7 +739,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 				task: null, worker: null, publish: null, secrets: new Set(), annotations,
 				openers, takenOver: false, starting: null, agentAt: null, look: profile === null || profile === RELAY_PROFILE ? null : resolveProfileMeta(profile, this.store.meta(profile)),
 				probe: { timer: undefined, relook: undefined, running: undefined, seat: launchingSeat, settling: new Set(), due: new Set() },
-				lastUsed: performance.now(), viewers: 0, pending: 0, cells: 0, idle: undefined, retiring: undefined, closeFailed: false, wheelTimer: undefined,
+				lastUsed: performance.now(), openedAt: performance.now(), viewers: 0, pending: 0, cells: 0, idle: undefined, retiring: undefined, closeFailed: false, wheelTimer: undefined,
 			};
 			if (code !== undefined) entry.code = code;
 			this.seatOf(entry, launchingSeat);
@@ -1162,6 +1163,12 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	private leaving(): number {
 		let count = 0;
 		for (const entry of this.byId.values()) if (entry.retiring !== undefined || (entry.closed && entry.pending > 0)) count += 1;
+		return count;
+	}
+
+	private ownedOpenedSince(since: number): number {
+		let count = 0;
+		for (const entry of this.byId.values()) if (entry.ownsProcess && entry.openedAt > since) count += 1;
 		return count;
 	}
 

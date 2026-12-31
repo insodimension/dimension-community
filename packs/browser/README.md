@@ -497,7 +497,8 @@ ones appeared since the last result the model was handed. The View reads neither
 `browser_open({ profile?, create?, engine?, url? })` opens headless. Leave `profile` out for a throwaway
 browser: its own directory under `<root>/ephemeral/`, no lock, no saved sign-in,
 deleted when it closes or the server exits, and any number can be open at once
-(up to the pool bound). `browser_state.profile` is `null` for it and
+(up to the pool bound). When the `url` it was opened with does not load, or the caller
+cancels meanwhile, it is closed again; a saved profile's browser stays open. `browser_state.profile` is `null` for it and
 `browser_profiles` never lists it. If the server is killed first, the next start
 deletes the directory once its recorded owner (`owner.pid`) is provably dead and
 no Chrome still holds it. Pass `profile` to run on the saved profile of that
@@ -554,7 +555,10 @@ is deleted.
 **How many can be open.** Each browser is a Chrome of its own, so the limit is
 what fits in the memory that is free now, at 400 MB each, with 2 GB or a tenth of
 the machine (whichever is more) left alone: never fewer than 4, never more than
-32. At the limit an open takes back a throwaway nobody has used past
+32. A browser keeps its 400 MB set aside for 30 s after it opened, while its first page
+takes the memory; an open held up by that alone waits, and no throwaway is closed for it. On macOS free memory
+includes what the system gives back at once (inactive, speculative and purgeable pages, from
+`vm_stat`, read at most once a second and again when a browser closes). At the limit an open takes back a throwaway nobody has used past
 its idle limit, the one quiet longest, even when a page of it still holds typed
 text (its chat is told what went with it). It never takes one that was used more
 recently, has a call or a task running, is joined by a View or taken over by the

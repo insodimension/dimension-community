@@ -13,6 +13,7 @@ export class StandInDriver implements EngineDriver {
 	readonly waits: HeldWait[] = [];
 	unsent: UnsavedInput[] = [];
 	leavingHeldBy: Promise<void> | undefined;
+	loading: ((stopLoading: AbortSignal | undefined) => Promise<void>) | undefined;
 	closed = false;
 	readonly #seats = new Map<string, EngineSeat>();
 
@@ -43,8 +44,9 @@ export class StandInDriver implements EngineDriver {
 				said("snapshot");
 				return `page of ${key}`;
 			},
-			perform: async (action) => {
+			perform: async (action, _password, guard) => {
 				said(action.kind);
+				if (action.kind === "navigate") await this.loading?.(guard?.stopLoading);
 				if (action.kind === "navigate" && action.url !== undefined) url = action.url;
 				return {};
 			},

@@ -6,6 +6,7 @@ import type { ProfileColour, ResolvedProfileMeta } from "./profile-meta.js";
 export interface EffectGuard {
   (): void | Promise<void>;
   assertCurrent(): void;
+  readonly stopLoading?: AbortSignal;
 }
 
 /** What the browser IS. `abp` and `browser4` are refused with the reason (see engines/refused.ts). */

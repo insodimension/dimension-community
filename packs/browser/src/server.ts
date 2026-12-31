@@ -380,30 +380,29 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
   const access = async (extra: CallExtra, browserId: string, allowClosed = false): Promise<void> => {
     assertAccess(extra, browserId, allowClosed);
   };
-  const navigateOpened = async (state: BrowserState, url: string, opener: BrowserOpener, extra: CallExtra): Promise<BrowserState> => {
+  const navigateOpened = async (state: BrowserState, url: string, opener: BrowserOpener, extra: CallExtra, isNewThrowaway = false): Promise<BrowserState> => {
     const action = navigateStep.parse({ kind: "navigate", url });
     if (opener.caller === "app" && state.publish?.status === "awaiting-confirmation") {
       fail("publish_pending", "a post awaits confirmation on this browser; post or cancel it before opening a page in it");
     }
     await access(extra, state.browserId);
-    const navigated = await runtime.act(state.browserId, action, opener.caller, opener.session, accessGuard(extra, state.browserId), opener.tool === "browser_view");
+    const guard = Object.assign(accessGuard(extra, state.browserId), isNewThrowaway && extra.signal !== undefined ? { stopLoading: extra.signal } : {});
+    const navigated = await runtime.act(state.browserId, action, opener.caller, opener.session, guard, opener.tool === "browser_view");
     assertAccess(extra, state.browserId);
-    if (navigated.status !== "completed") throw new Error(`Opened, but navigating to ${url} ${navigated.status}: ${navigated.error}`);
+    if (navigated.status !== "completed") throw new Error(`Opened, but navigating to ${url} ${navigated.status}: ${navigated.error}${isNewThrowaway ? "; the throwaway browser was closed again" : ""}`);
     return navigated.state;
   };
-  const openAt = async (profile: string | undefined, create: boolean | undefined, engine: BrowserEngine | undefined, url: string | undefined, opener: BrowserOpener, extra: CallExtra, leaving?: string, activity?: { signal: AbortSignal; opened: (browserId: string) => void }): Promise<BrowserState> => {
+  const openAt = async (profile: string | undefined, create: boolean | undefined, engine: BrowserEngine | undefined, url: string | undefined, opener: BrowserOpener, extra: CallExtra, leaving?: string): Promise<BrowserState> => {
     if (url !== undefined) navigateStep.parse({ kind: "navigate", url });
-    activity?.signal.throwIfAborted();
-    const signal = activity?.signal ?? extra.signal;
-    const state = await runtime.open({ ...(profile === undefined ? {} : { profile }), ...(create === true ? { create } : {}), ...(engine ? { engine } : {}), ...(leaving === undefined ? {} : { leaving }) }, opener, undefined, undefined, undefined, signal);
-    // Cancelled while it was coming up: nobody was handed this throwaway, so it would only hold a place until its idle clock.
-    if (signal?.aborted && state.profile === null) {
-      await runtime.close(state.browserId, opener.caller, undefined, opener);
-      signal.throwIfAborted();
+    const state = await runtime.open({ ...(profile === undefined ? {} : { profile }), ...(create === true ? { create } : {}), ...(engine ? { engine } : {}), ...(leaving === undefined ? {} : { leaving }) }, opener, undefined, undefined, undefined, extra.signal);
+    const isNewThrowaway = state.profile === null;
+    try {
+      if (isNewThrowaway) extra.signal?.throwIfAborted();
+      return url === undefined ? state : await navigateOpened(state, url, opener, extra, isNewThrowaway);
+    } catch (error) {
+      if (isNewThrowaway) await runtime.close(state.browserId, opener.caller).catch((closing: unknown) => console.error("A throwaway browser whose open failed was not closed:", closing));
+      throw error;
     }
-    activity?.opened(state.browserId);
-    activity?.signal.throwIfAborted();
-    return url === undefined ? state : await navigateOpened(state, url, opener, extra);
   };
   const showHeld = async (browserId: string, url: string | undefined, opener: BrowserOpener, extra: CallExtra): Promise<BrowserState> => {
     await access(extra, browserId);
