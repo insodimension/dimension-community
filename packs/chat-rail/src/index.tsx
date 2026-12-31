@@ -19,7 +19,6 @@
 //   ActivityDot · Icon · IconButton · Input · Tooltip* · useObservable
 //   sessionGroupsFromCatalog · useRailSessionPresence · useStandardRootFacts
 //
-// Collections live behind `./collections-store.ts` and nowhere else.
 import {
 	ActivityDot,
 	FraymRailActions,
@@ -41,6 +40,7 @@ import {
 } from "@fraym/ui";
 import {
 	type ComponentProps,
+	type DragEvent,
 	type FormEvent,
 	isValidElement,
 	type KeyboardEvent,
@@ -54,7 +54,20 @@ import {
 	useState,
 	useSyncExternalStore,
 } from "react";
-import { type Collection, type CollectionsStore, collectionsStore } from "./collections-store";
+import { CollectionHead, type LiveState } from "./collection-head";
+import { CollectionMenu } from "./collection-menu";
+import {
+	browserStorage,
+	type ChangeCollections,
+	type Collection,
+	type CollectionBook,
+	iconForName,
+	leastUsedColor,
+	MAX_COLLECTION_NAME_LENGTH,
+	type SpaceCollections,
+	styleOf,
+	useCollectionBook,
+} from "./collections";
 import { anchorOf, MenuHeading, MenuItem, MenuRule, type MenuAnchor, MenuShell } from "./menu";
 import {
 	activeSessionOf,
@@ -63,6 +76,7 @@ import {
 	type DeskRow,
 	type DeskSpace,
 	foldRail,
+	groupByAge,
 	narrowToDesk,
 	type RailItem,
 	type RailSection,
@@ -127,6 +141,7 @@ interface RailFacts {
 	readonly spaces: readonly DeskSpace[];
 	readonly search: { readonly value: string };
 	readonly presence: PresenceFacts;
+	readonly collections?: SpaceCollections;
 }
 
 type Verb<A extends unknown[]> = (...args: A) => void;
@@ -146,6 +161,7 @@ interface RailActions {
 	readonly sessionIntent?: Verb<[ref: SessionRefLike, present: boolean]>;
 	readonly renameItem?: Verb<[item: RailRow, value: string | null]>;
 	readonly archiveSessions?: Verb<[items: readonly RailRow[]]>;
+	readonly changeCollections?: ChangeCollections;
 	readonly openRailSession?: ComponentProps<typeof FraymRailActions>["onOpenRailSession"];
 }
 
@@ -176,22 +192,6 @@ function useMinute(): number {
 	return minute;
 }
 
-/** A number that moves whenever the collections store changes, so a memo keyed
- *  on it re-folds. The store's own `list()` cannot be the key: `assign` changes
- *  the grouping without changing the list. */
-function useStoreVersion(store: CollectionsStore): number {
-	const version = useRef(0);
-	const subscribe = useCallback(
-		(notify: () => void) =>
-			store.subscribe(() => {
-				version.current += 1;
-				notify();
-			}),
-		[store],
-	);
-	return useSyncExternalStore(subscribe, () => version.current, () => 0);
-}
-
 // ── Inline editor ───────────────────────────────────────────────────────────
 
 /** One text field for every "name this" moment (rename a session, rename a
@@ -202,6 +202,7 @@ function InlineInput({
 	initial,
 	label,
 	placeholder,
+	maxLength = 120,
 	onCommit,
 	onCancel,
 	lead,
@@ -209,6 +210,7 @@ function InlineInput({
 	readonly initial: string;
 	readonly label: string;
 	readonly placeholder?: string;
+	readonly maxLength?: number;
 	readonly onCommit: (value: string) => void;
 	readonly onCancel: () => void;
 	readonly lead: ReactNode;
@@ -230,7 +232,7 @@ function InlineInput({
 				aria-label={label}
 				placeholder={placeholder}
 				value={value}
-				maxLength={120}
+				maxLength={maxLength}
 				onChange={event => setValue(event.target.value)}
 				onFocus={event => event.currentTarget.select()}
 				onClick={event => event.stopPropagation()}
@@ -260,6 +262,7 @@ interface RowProps {
 	readonly presence: ReactNode;
 	readonly renaming: boolean;
 	readonly menuOpen: boolean;
+	readonly draggable: boolean;
 	readonly onOpenMenu: (item: RailRow, anchor: MenuAnchor) => void;
 	readonly onRenamed: (item: RailRow, value: string | null) => void;
 }
@@ -320,6 +323,7 @@ function sameRow(a: RowProps, b: RowProps): boolean {
 		samePresence(a.presence, b.presence) &&
 		a.renaming === b.renaming &&
 		a.menuOpen === b.menuOpen &&
+		a.draggable === b.draggable &&
 		a.onOpenMenu === b.onOpenMenu &&
 		a.onRenamed === b.onRenamed
 	);
@@ -336,14 +340,29 @@ function Lead({ item, presence }: Pick<RowProps, "item" | "presence">) {
 			</span>
 		);
 	}
+	const live = liveStateOf(item);
 	return (
 		<span className="er-glyph">
-			{presence ?? <ActivityDot state={(item.dotState ?? item.status) as ComponentProps<typeof ActivityDot>["state"]} />}
+			{presence ??
+				(live ? (
+					<ActivityDot state={live} />
+				) : item.unread ? (
+					<span className="er-unread" role="img" aria-label="Unread" />
+				) : null)}
 		</span>
 	);
 }
 
-const Row = memo(function Row({ item, actions, presence, renaming, menuOpen, onOpenMenu, onRenamed }: RowProps) {
+const LIVE_STATES: Readonly<Record<string, true>> = { working: true, background: true, "needs-you": true, failed: true };
+
+function liveStateOf(item: Pick<RailRow, "dotState" | "status" | "continuedInto">): LiveState | undefined {
+	const state = item.dotState ?? item.status;
+	return !item.continuedInto && LIVE_STATES[state] === true ? (state as LiveState) : undefined;
+}
+
+const SESSION_DRAG_TYPE = "application/x-dimension-chat-session";
+
+const Row = memo(function Row({ item, actions, presence, renaming, menuOpen, draggable, onOpenMenu, onRenamed }: RowProps) {
 	const ref = item.sessionRef;
 	const onClick = useCallback(() => actions.selectSession?.(item), [actions, item]);
 	const onContextMenu = useCallback(
@@ -387,6 +406,11 @@ const Row = memo(function Row({ item, actions, presence, renaming, menuOpen, onO
 			data-active={item.active ? "" : undefined}
 			data-unread={item.unread ? "" : undefined}
 			data-frozen={item.continuedInto ? "" : undefined}
+			draggable={draggable}
+			onDragStart={event => {
+				event.dataTransfer.setData(SESSION_DRAG_TYPE, collectionKey(item));
+				event.dataTransfer.effectAllowed = "move";
+			}}
 		>
 			<button
 				type="button"
@@ -429,34 +453,39 @@ const Row = memo(function Row({ item, actions, presence, renaming, menuOpen, onO
 function SessionMenu({
 	anchor,
 	item,
-	collections,
+	book,
 	current,
 	actions,
-	store,
 	onClose,
 	onRename,
 }: {
 	readonly anchor: MenuAnchor;
 	readonly item: RailRow;
-	readonly collections: readonly Collection[];
+	readonly book: CollectionBook;
 	/** The collection this row is filed in, or null. */
 	readonly current: string | null;
 	readonly actions: RailActions;
-	readonly store: CollectionsStore;
 	readonly onClose: () => void;
 	readonly onRename: (item: RailRow) => void;
 }) {
 	const [naming, setNaming] = useState(false);
 	const [name, setName] = useState("");
 	const key = collectionKey(item);
+	const { collections, change } = book;
 	const file = (collectionId: string | null) => () => {
-		store.assign(key, collectionId);
+		change?.({ kind: "file", sessions: [key], collection: collectionId });
 		onClose();
 	};
 	const createAndFile = (event: FormEvent) => {
 		event.preventDefault();
 		if (name.trim() === "") return;
-		store.assign(key, store.create(name).id);
+		change?.({
+			kind: "create",
+			name,
+			color: leastUsedColor(collections),
+			icon: iconForName(name),
+			sessions: [key],
+		});
 		onClose();
 	};
 	return (
@@ -469,7 +498,7 @@ function SessionMenu({
 						aria-label="Collection name"
 						placeholder="Collection name"
 						value={name}
-						maxLength={120}
+						maxLength={MAX_COLLECTION_NAME_LENGTH}
 						onChange={event => setName(event.target.value)}
 					/>
 					<div className="erm-actions">
@@ -506,9 +535,17 @@ function SessionMenu({
 						</MenuItem>
 					) : null}
 					{actions.renameItem || actions.archiveSessions ? <MenuRule /> : null}
+					{change ? (
+						<>
 					<MenuHeading>Move to collection</MenuHeading>
 					{collections.map(collection => (
-						<MenuItem key={collection.id} checked={collection.id === current} onSelect={file(collection.id)}>
+						<MenuItem
+							key={collection.id}
+							accent={styleOf(collection).color}
+							icon={styleOf(collection).icon}
+							checked={collection.id === current}
+							onSelect={file(collection.id)}
+						>
 							{collection.name}
 						</MenuItem>
 					))}
@@ -517,6 +554,8 @@ function SessionMenu({
 						New collection…
 					</MenuItem>
 					<MenuRule />
+						</>
+					) : null}
 					{/* Everything the host's own row menu carries (pin, delete, reveal…) stays one
 					    click away: the pack adds to that menu's job, it does not replace it. */}
 					<MenuItem
@@ -539,56 +578,20 @@ function SessionMenu({
 	);
 }
 
-function CollectionMenu({
-	anchor,
-	collection,
-	onClose,
-	onRename,
-	onDelete,
-}: {
-	readonly anchor: MenuAnchor;
-	readonly collection: Collection;
-	readonly onClose: () => void;
-	readonly onRename: (collection: Collection) => void;
-	readonly onDelete: (collection: Collection) => void;
-}) {
-	return (
-		<MenuShell anchor={anchor} label={`Options for ${collection.name}`} onClose={onClose}>
-			<MenuItem
-				icon="edit"
-				onSelect={() => {
-					onClose();
-					onRename(collection);
-				}}
-			>
-				Rename
-			</MenuItem>
-			<MenuItem
-				icon="trash"
-				tone="danger"
-				onSelect={() => {
-					onClose();
-					onDelete(collection);
-				}}
-			>
-				Delete collection
-			</MenuItem>
-		</MenuShell>
-	);
-}
-
 // ── Sections ────────────────────────────────────────────────────────────────
 
 /** Rows a section shows before its "Show more" row. Searching lifts the fold: a
  *  search that stops at a limit is indistinguishable from one that found nothing
  *  more. */
-const SECTION_FOLD = 30;
+const COLLECTION_FOLD = 6;
+const AGE_FOLD = 12;
 
 interface SectionCtx {
 	readonly actions: RailActions;
 	readonly sessionPresence: Presence;
 	readonly renamingId: string | null;
 	readonly menuItemId: string | null;
+	readonly draggable: boolean;
 	readonly onOpenMenu: (item: RailRow, anchor: MenuAnchor) => void;
 	readonly onRenamed: (item: RailRow, value: string | null) => void;
 }
@@ -596,6 +599,7 @@ interface SectionCtx {
 function SectionRows({
 	rows,
 	sectionId,
+	fold,
 	searching,
 	expanded,
 	onToggleExpanded,
@@ -603,12 +607,13 @@ function SectionRows({
 }: {
 	readonly rows: readonly RailRow[];
 	readonly sectionId: string;
+	readonly fold: number;
 	readonly searching: boolean;
 	readonly expanded: boolean;
 	readonly onToggleExpanded: (sectionId: string) => void;
 	readonly ctx: SectionCtx;
 }) {
-	const shown = clipRows(rows, searching || expanded ? Number.POSITIVE_INFINITY : SECTION_FOLD);
+	const shown = clipRows(rows, searching || expanded ? Number.POSITIVE_INFINITY : fold);
 	const hidden = rows.length - shown.length;
 	return (
 		<div className="er-rows">
@@ -620,78 +625,17 @@ function SectionRows({
 					presence={item.continuedInto ? null : ctx.sessionPresence(item)}
 					renaming={ctx.renamingId === item.id}
 					menuOpen={ctx.menuItemId === item.id}
+					draggable={ctx.draggable}
 					onOpenMenu={ctx.onOpenMenu}
 					onRenamed={ctx.onRenamed}
 				/>
 			))}
-			{hidden > 0 || (expanded && rows.length > SECTION_FOLD && !searching) ? (
+			{hidden > 0 || (expanded && rows.length > fold && !searching) ? (
 				<button type="button" className="er-more" onClick={() => onToggleExpanded(sectionId)}>
 					<span className="er-glyph" aria-hidden="true" />
 					{expanded ? "Show less" : `Show ${hidden} more`}
 				</button>
 			) : null}
-		</div>
-	);
-}
-
-function CollectionHead({
-	collection,
-	count,
-	open,
-	renaming,
-	onToggle,
-	onOpenMenu,
-	onRenamed,
-}: {
-	readonly collection: Collection;
-	readonly count: number;
-	readonly open: boolean;
-	readonly renaming: boolean;
-	readonly onToggle: (id: string) => void;
-	readonly onOpenMenu: (collection: Collection, anchor: MenuAnchor) => void;
-	readonly onRenamed: (collection: Collection, name: string | null) => void;
-}) {
-	if (renaming) {
-		return (
-			<InlineInput
-				initial={collection.name}
-				label="Rename collection"
-				lead={<Icon name="folder" size={14} strokeWidth={1.8} aria-hidden="true" />}
-				onCommit={value => onRenamed(collection, value)}
-				onCancel={() => onRenamed(collection, null)}
-			/>
-		);
-	}
-	return (
-		<div className="er-section-head" data-manage="">
-			<button
-				type="button"
-				className="er-section-toggle"
-				aria-expanded={open}
-				onClick={() => onToggle(collection.id)}
-				onContextMenu={event => {
-					event.preventDefault();
-					onOpenMenu(collection, anchorOf(event));
-				}}
-			>
-				<span className="er-glyph">
-					<Icon name="caretR" size={12} strokeWidth={2.2} className="er-caret" aria-hidden="true" />
-				</span>
-				<span className="er-section-name">{collection.name}</span>
-				<span className="er-count">{count}</span>
-			</button>
-			<button
-				type="button"
-				className="er-options"
-				aria-label={`Options for ${collection.name}`}
-				aria-haspopup="menu"
-				onClick={event => {
-					const rect = event.currentTarget.getBoundingClientRect();
-					onOpenMenu(collection, { x: rect.right, y: rect.bottom + 4 });
-				}}
-			>
-				<Icon name="dots" size={16} strokeWidth={3.2} aria-hidden="true" />
-			</button>
 		</div>
 	);
 }
@@ -719,12 +663,32 @@ function toggled(set: ReadonlySet<string>, id: string): ReadonlySet<string> {
 }
 
 const NO_RAW: readonly RawRow[] = [];
+const NO_ITEMS: readonly RailRow[] = [];
+const COLLAPSED_KEY = "chat.rail.collapsed.v1";
+
+function savedCollapsed(): ReadonlySet<string> {
+	try {
+		const saved: unknown = JSON.parse(browserStorage()?.getItem(COLLAPSED_KEY) ?? "[]");
+		return new Set(Array.isArray(saved) ? saved.filter(id => typeof id === "string") : []);
+	} catch {
+		return new Set();
+	}
+}
+
+function saveCollapsed(collapsed: ReadonlySet<string>): void {
+	try {
+		browserStorage()?.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed]));
+	} catch (error) {
+		console.warn("[chat-rail] which collections are closed was not saved", error);
+	}
+}
 const NO_COLLECTED = { collections: [] as Collection[], collectionOf: () => null, query: "" };
 
 export const ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilities, switcher }: RailSectionProps) {
 	const facts = useObservable(rail) as RailFacts;
 	const root = useStandardRootFacts() as { readonly sessions?: readonly RawRow[] };
-	const store = collectionsStore;
+	const book = useCollectionBook(facts.collections, actions.changeCollections);
+	const { collections, collectionOf, change } = book;
 	const compact = facts.mode.rail === "compact";
 	const query = facts.search.value;
 	const searching = query.trim() !== "";
@@ -752,13 +716,14 @@ export const ChatRailSection = memo(function ChatRailSection({ rail, actions, ca
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `activeId` is the active ref's VALUE; keying on the ref's identity would re-fold on every facts change; `minute` refreshes the relative-time labels
 	const items = useMemo(() => railItemsOf<RailRow>(sessionGroupsFromCatalog(scoped, activeRef)), [scoped, activeId, minute]);
 
-	const storeVersion = useStoreVersion(store);
-	const collections = store.list();
-	// biome-ignore lint/correctness/useExhaustiveDependencies: `storeVersion` is the store's change signal — `assign` moves rows without changing `collections`
 	const fold = useMemo(
-		() => foldRail(items, { collections, collectionOf: store.collectionOf, query }),
-		[items, collections, storeVersion, query, store],
+		() => foldRail(items, { collections, collectionOf, query }),
+		[items, collections, collectionOf, query],
 	);
+	const filed = fold.sections.filter(section => section.collection !== null);
+	const unfiled = fold.sections.find(section => section.collection === null)?.items ?? NO_ITEMS;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `minute` moves the day boundary while the rail stays open
+	const ages = useMemo(() => groupByAge(unfiled, new Date()), [unfiled, minute]);
 	const flat = useMemo(() => (compact ? (foldRail(items, NO_COLLECTED).sections[0]?.items ?? []) : []), [compact, items]);
 
 	const sessionPresence = useRailSessionPresence(facts.presence);
@@ -805,9 +770,9 @@ export const ChatRailSection = memo(function ChatRailSection({ rail, actions, ca
 	const [renamingCollection, setRenamingCollection] = useState<string | null>(null);
 	const [creating, setCreating] = useState(false);
 	const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
-	// Sections remember being closed for the life of the mount; a fresh rail opens
-	// everything, because a hidden group is a hidden session.
-	const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+	const [collapsed, setCollapsed] = useState(savedCollapsed);
+	useEffect(() => saveCollapsed(collapsed), [collapsed]);
+	const [dropTarget, setDropTarget] = useState<string | null>(null);
 	const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
 	const toggleCollapsed = useCallback((id: string) => setCollapsed(current => toggled(current, id)), []);
 	const toggleExpanded = useCallback((id: string) => setExpanded(current => toggled(current, id)), []);
@@ -829,23 +794,24 @@ export const ChatRailSection = memo(function ChatRailSection({ rail, actions, ca
 	const onCollectionRenamed = useCallback(
 		(collection: Collection, name: string | null) => {
 			setRenamingCollection(null);
-			if (name !== null) store.rename(collection.id, name);
+			if (name !== null) change?.({ kind: "update", id: collection.id, name });
 		},
-		[store],
+		[change],
 	);
 	const onCollectionCreated = useCallback(
 		(name: string | null) => {
 			setCreating(false);
-			if (name !== null) store.create(name);
+			if (name !== null)
+				change?.({ kind: "create", name, color: leastUsedColor(collections), icon: iconForName(name) });
 		},
-		[store],
+		[change, collections],
 	);
 	const deleteCollection = useCallback(
 		(collection: Collection) => {
 			setConfirmDelete(null);
-			store.remove(collection.id);
+			change?.({ kind: "remove", id: collection.id });
 		},
-		[store],
+		[change],
 	);
 
 	// ── Header verbs ──
@@ -877,33 +843,59 @@ export const ChatRailSection = memo(function ChatRailSection({ rail, actions, ca
 			sessionPresence: sessionPresence as Presence,
 			renamingId,
 			menuItemId: menu?.target.kind === "session" ? menu.target.item.id : null,
+			draggable: change !== undefined && collections.length > 0,
 			onOpenMenu: openSessionMenu,
 			onRenamed: onSessionRenamed,
 		}),
-		[actions, sessionPresence, renamingId, menu, openSessionMenu, onSessionRenamed],
+		[actions, sessionPresence, renamingId, menu, change, collections.length, openSessionMenu, onSessionRenamed],
 	);
 
-	const menuNode =
-		menu === null ? null : menu.target.kind === "session" ? (
-			<SessionMenu
-				anchor={menu.anchor}
-				item={menu.target.item}
-				collections={collections}
-				current={store.collectionOf(collectionKey(menu.target.item))}
-				actions={actions}
-				store={store}
-				onClose={closeMenu}
-				onRename={startRename}
-			/>
-		) : (
-			<CollectionMenu
-				anchor={menu.anchor}
-				collection={menu.target.collection}
-				onClose={closeMenu}
-				onRename={collection => setRenamingCollection(collection.id)}
-				onDelete={collection => setConfirmDelete(collection.id)}
-			/>
-		);
+	const target = menu?.target;
+	const styledCollection =
+		target?.kind === "collection" ? collections.find(({ id }) => id === target.collection.id) : undefined;
+	const menuNode = !menu ? null : menu.target.kind === "session" ? (
+		<SessionMenu
+			anchor={menu.anchor}
+			item={menu.target.item}
+			book={book}
+			current={collectionOf(collectionKey(menu.target.item))}
+			actions={actions}
+			onClose={closeMenu}
+			onRename={startRename}
+		/>
+	) : change && styledCollection ? (
+		<CollectionMenu
+			anchor={menu.anchor}
+			collection={styledCollection}
+			collections={collections}
+			change={change}
+			onClose={closeMenu}
+			onRename={collection => setRenamingCollection(collection.id)}
+			onDelete={collection => setConfirmDelete(collection.id)}
+		/>
+	) : null;
+
+	const dropZone = (zone: string, collection: string | null) =>
+		ctx.draggable && change
+			? {
+					"data-drop": dropTarget === zone ? "" : undefined,
+					onDragOver: (event: DragEvent) => {
+						if (!event.dataTransfer.types.includes(SESSION_DRAG_TYPE)) return;
+						event.preventDefault();
+						event.dataTransfer.dropEffect = "move";
+						setDropTarget(zone);
+					},
+					onDragLeave: (event: DragEvent) => {
+						if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropTarget(null);
+					},
+					onDrop: (event: DragEvent) => {
+						event.preventDefault();
+						setDropTarget(null);
+						const key = event.dataTransfer.getData(SESSION_DRAG_TYPE);
+						if (key !== "" && collectionOf(key) !== collection) change({ kind: "file", sessions: [key], collection });
+					},
+				}
+			: {};
 
 	if (compact) {
 		return (
@@ -947,16 +939,88 @@ export const ChatRailSection = memo(function ChatRailSection({ rail, actions, ca
 		);
 	}
 
-	const renderRows = (section: RailSection<RailRow>) => (
+	const renderRows = (rows: readonly RailRow[], sectionId: string, foldAt: number) => (
 		<SectionRows
-			rows={section.items}
-			sectionId={section.id}
+			rows={rows}
+			sectionId={sectionId}
+			fold={foldAt}
 			searching={searching}
-			expanded={expanded.has(section.id)}
+			expanded={expanded.has(sectionId)}
 			onToggleExpanded={toggleExpanded}
 			ctx={ctx}
 		/>
 	);
+
+	const renderCollection = ({ id, collection, items: rows }: RailSection<RailRow>) => {
+		if (collection === null) return null;
+		const open = searching || !collapsed.has(id);
+		const style = styleOf(collection);
+		return (
+			<section
+				key={id}
+				className="er-section"
+				aria-label={collection.name}
+				data-slot="chat-collection"
+				data-collection={id}
+				data-accent={style.color}
+				data-open={open ? "" : undefined}
+				{...dropZone(id, id)}
+			>
+				{renamingCollection === id ? (
+					<InlineInput
+						initial={collection.name}
+						label="Rename collection"
+						maxLength={MAX_COLLECTION_NAME_LENGTH}
+						lead={<Icon name={style.icon} size={14} strokeWidth={1.8} aria-hidden="true" />}
+						onCommit={value => onCollectionRenamed(collection, value)}
+						onCancel={() => onCollectionRenamed(collection, null)}
+					/>
+				) : (
+					<CollectionHead
+						collection={collection}
+						count={rows.length}
+						open={open}
+						live={rows.map(liveStateOf).find(state => state !== undefined)}
+						unread={rows.some(row => row.unread)}
+						menuOpen={target?.kind === "collection" && target.collection.id === id}
+						onToggle={toggleCollapsed}
+						onOpenMenu={change ? openCollectionMenu : undefined}
+					/>
+				)}
+				{confirmDelete === id ? (
+					<div className="er-confirm" role="alertdialog" aria-label={`Delete ${collection.name}`}>
+						<span>
+							Delete <strong>{collection.name}</strong>? Its chats stay in your list.
+						</span>
+						<span className="er-confirm-actions">
+							<button type="button" className="er-btn" data-tone="danger" onClick={() => deleteCollection(collection)}>
+								Delete
+							</button>
+							<button type="button" className="er-btn" onClick={() => setConfirmDelete(null)}>
+								Cancel
+							</button>
+						</span>
+					</div>
+				) : null}
+				{open ? (
+					rows.length === 0 ? (
+						<div className="er-section-empty">Drag a chat here</div>
+					) : (
+						renderRows(rows, id, COLLECTION_FOLD)
+					)
+				) : null}
+			</section>
+		);
+	};
+
+	const renderAge = ({ id, label, items: rows }: (typeof ages)[number]) => (
+		<section key={id} className="er-age" aria-label={label} data-slot="chat-age" {...dropZone(id, null)}>
+			<h3 className="er-age-name">{label}</h3>
+			{renderRows(rows, id, AGE_FOLD)}
+		</section>
+	);
+	const fresh = ages.filter(({ id }) => id === "today" || id === "yesterday");
+	const older = ages.filter(({ id }) => id === "week" || id === "earlier");
 
 	return (
 		<TooltipProvider delayDuration={700}>
@@ -999,95 +1063,48 @@ export const ChatRailSection = memo(function ChatRailSection({ rail, actions, ca
 						space={facts.mode.app}
 					/>
 				) : null}
+				<div className="er-chats-head">
+					<h2>Chats</h2>
+					{change ? (
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<IconButton aria-label="New collection" onClick={() => setCreating(true)}>
+									<Icon name="folder" size={14} strokeWidth={1.8} aria-hidden="true" />
+								</IconButton>
+							</TooltipTrigger>
+							<TooltipContent side="bottom">New collection</TooltipContent>
+						</Tooltip>
+					) : null}
+				</div>
 				<div className="er-list" data-slot="chat-list">
-					{searching ? null : creating ? (
-						<InlineInput
-							initial=""
-							label="New collection"
-							placeholder="Collection name"
-							lead={<Icon name="folder" size={14} strokeWidth={1.8} aria-hidden="true" />}
-							onCommit={name => onCollectionCreated(name)}
-							onCancel={() => onCollectionCreated(null)}
-						/>
-					) : (
-						<button type="button" className="er-plain" onClick={() => setCreating(true)}>
-							<span className="er-glyph">
-								<Icon name="plus" size={14} strokeWidth={1.8} aria-hidden="true" />
-							</span>
-							New collection
-						</button>
-					)}
-					{fold.total === 0 && (searching || !fold.grouped) ? (
-						<div className="er-empty">
-							<strong>{searching ? "No sessions match" : "No sessions yet"}</strong>
-							{searching ? "Try a shorter query." : "Start a conversation and it will land here."}
+					{creating && !searching ? (
+						<div className="er-section" data-open="" data-accent={leastUsedColor(collections)}>
+							<InlineInput
+								initial=""
+								label="New collection"
+								maxLength={MAX_COLLECTION_NAME_LENGTH}
+								placeholder="Name this collection"
+								lead={<Icon name="folder" size={14} strokeWidth={1.8} aria-hidden="true" />}
+								onCommit={name => onCollectionCreated(name)}
+								onCancel={() => onCollectionCreated(null)}
+							/>
 						</div>
 					) : null}
-					{fold.grouped
-						? fold.sections.map(section => {
-								const open = !collapsed.has(section.id);
-								const collection = section.collection;
-								return (
-									<section
-										key={section.id}
-										className="er-section"
-										data-slot="chat-collection"
-										data-collection={collection ? section.id : undefined}
-										data-open={open ? "" : undefined}
-									>
-										{collection ? (
-											<CollectionHead
-												collection={collection}
-												count={section.items.length}
-												open={open}
-												renaming={renamingCollection === collection.id}
-												onToggle={toggleCollapsed}
-												onOpenMenu={openCollectionMenu}
-												onRenamed={onCollectionRenamed}
-											/>
-										) : (
-											<div className="er-section-head">
-												<button
-													type="button"
-													className="er-section-toggle"
-													aria-expanded={open}
-													onClick={() => toggleCollapsed(section.id)}
-												>
-													<span className="er-glyph">
-														<Icon name="caretR" size={12} strokeWidth={2.2} className="er-caret" aria-hidden="true" />
-													</span>
-													<span className="er-section-name">Unfiled</span>
-													<span className="er-count">{section.items.length}</span>
-												</button>
-											</div>
-										)}
-										{collection && confirmDelete === collection.id ? (
-											<div className="er-confirm" role="alertdialog" aria-label={`Delete ${collection.name}`}>
-												<span>
-													Delete <strong>{collection.name}</strong>? Its sessions stay, under Unfiled.
-												</span>
-												<span className="er-confirm-actions">
-													<button type="button" className="er-btn" data-tone="danger" onClick={() => deleteCollection(collection)}>
-														Delete
-													</button>
-													<button type="button" className="er-btn" onClick={() => setConfirmDelete(null)}>
-														Cancel
-													</button>
-												</span>
-											</div>
-										) : null}
-										{open ? (
-											section.items.length === 0 ? (
-												<div className="er-section-empty">Move a session here from its menu.</div>
-											) : (
-												renderRows(section)
-											)
-										) : null}
-									</section>
-								);
-							})
-						: fold.sections.map(section => <div key={section.id}>{renderRows(section)}</div>)}
+					{fold.total === 0 && (searching || filed.length === 0) ? (
+						<div className="er-empty">
+							<strong>{searching ? "No chats match" : "No chats yet"}</strong>
+							{searching ? "Try a shorter search." : "Start one and it will land here."}
+						</div>
+					) : null}
+					{fresh.map(renderAge)}
+					{filed.length > 0 ? <div className="er-collections">{filed.map(renderCollection)}</div> : null}
+					{older.map(renderAge)}
 				</div>
+				{book.problem !== undefined ? (
+					<div className="er-problem" role="status">
+						That change was not saved. {book.problem}
+					</div>
+				) : null}
 				{footer}
 				{menuNode}
 			</aside>

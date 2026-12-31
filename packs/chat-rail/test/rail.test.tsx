@@ -4,7 +4,7 @@
  *  under a collection does not move its row until something else re-renders.
  *
  *  The fold rules live in `model.test.ts` and the persistence rules in
- *  `collections-store.test.ts`; this file defends the WIRING between them and the
+ *  `collections.test.ts`; this file defends the WIRING between them and the
  *  three rail channels, which no pure test can see. The kit is stood in for by a
  *  fake that only reshapes rows — what it is asked to reshape is the assertion. */
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
@@ -106,7 +106,6 @@ mock.module("@fraym/ui", () => ({
 // Dynamic on purpose: `mock.module` must be registered before the pack's own
 // imports resolve `@fraym/ui`, and static imports are hoisted above it.
 const { default: ChatRail } = await import("../src/index");
-const { collectionsStore } = await import("../src/collections-store");
 // ── DOM harness ──────────────────────────────────────────────────────────────
 
 const globalNames = [
@@ -155,7 +154,6 @@ beforeEach(() => {
 
 afterEach(async () => {
 	for (const root of roots.splice(0)) await act(async () => root.unmount());
-	for (const collection of collectionsStore.list()) collectionsStore.remove(collection.id);
 	for (const name of globalNames) {
 		const descriptor = originalGlobals?.[name];
 		if (descriptor) Object.defineProperty(globalThis, name, descriptor);
@@ -206,7 +204,7 @@ function spy() {
 	return { calls, record };
 }
 
-const EVERY_VERB = ["newSession", "selectSession", "renameItem", "archiveSessions"] as const;
+const EVERY_VERB = ["newSession", "selectSession", "renameItem", "archiveSessions", "changeCollections"] as const;
 
 /** Actions offering exactly `offered` of the optional verbs. */
 function actionsOffering(offered: readonly (typeof EVERY_VERB)[number][] = EVERY_VERB) {
@@ -218,7 +216,11 @@ function actionsOffering(offered: readonly (typeof EVERY_VERB)[number][] = EVERY
 		setSearchOpen: record("setSearchOpen"),
 		sessionContextMenu: record("sessionContextMenu"),
 	};
-	for (const verb of offered) actions[verb] = record(verb);
+	for (const verb of offered)
+		actions[verb] = (...args: unknown[]) => {
+			record(verb)(...args);
+			return verb === "changeCollections" ? Promise.resolve({}) : undefined;
+		};
 	return { calls, actions };
 }
 
@@ -353,8 +355,7 @@ describe("a verb the host does not offer is a control that does not exist", () =
 		await contextMenu(container.querySelector(".er-row-main"));
 		expect(menuItems()).not.toContain("Rename");
 		expect(menuItems()).not.toContain("Archive");
-		// What the pack itself provides stays.
-		expect(menuItems()).toContain("New collection…");
+		expect(menuItems()).not.toContain("New collection…");
 	});
 
 	test("with Rename and Archive offered, Archive hands the host the row", async () => {
@@ -413,45 +414,74 @@ describe("what a row re-renders for", () => {
 });
 
 describe("collections", () => {
-	test("filing a session moves its row at once; deleting the collection returns it to Unfiled", async () => {
-		rootRows = [session("a", "Lisbon plans", 2), session("b", "Taxes", 1)];
-		await mount(actionsOffering().actions);
-		expect(container.querySelector('[data-slot="chat-collection"]')).toBeNull();
-
-		const trips = await act(async () => collectionsStore.create("Trips"));
-		await act(async () => {
-			collectionsStore.assign("a", trips.id);
-		});
-
-		const groups = [...container.querySelectorAll('[data-slot="chat-collection"]')];
-		expect(groups).toHaveLength(2);
-		expect(groups[0]?.querySelector(".er-section-name")?.textContent).toBe("Trips");
-		expect(titles(groups[0] as unknown as ParentNode)).toEqual(["Lisbon plans"]);
-		expect(groups[1]?.querySelector(".er-section-name")?.textContent).toBe("Unfiled");
-		expect(titles(groups[1] as unknown as ParentNode)).toEqual(["Taxes"]);
-
-		await act(async () => {
-			collectionsStore.remove(trips.id);
-		});
-		expect(container.querySelector('[data-slot="chat-collection"]')).toBeNull();
-		expect(titles()).toEqual(["Taxes", "Lisbon plans"]);
+	const saved = (assignments: Record<string, string>) => ({
+		collections: [{ id: "trips", name: "Trips", color: "blue", icon: "globe", createdAt: 1 }],
+		assignments,
 	});
 
-	test("the row menu files a session into a collection, and it lands there", async () => {
+	async function mountLive(actions: Record<string, unknown>, collections?: ReturnType<typeof saved>) {
+		let current = { ...facts(), collections };
+		const listeners = new Set<() => void>();
+		const rail = {
+			subscribe: (fn: () => void) => (listeners.add(fn), () => listeners.delete(fn)),
+			getSnapshot: () => current,
+		};
+		const root = createRoot(container);
+		roots.push(root);
+		await act(async () => root.render(createElement(ChatRail, { rail, actions, capabilities: { agents: [] } })));
+		return (next: ReturnType<typeof saved> | undefined) =>
+			act(async () => {
+				current = { ...facts(), collections: next };
+				for (const fn of listeners) fn();
+			});
+	}
+	const collection = () => container.querySelector('[data-collection="trips"]');
+	const looseTitles = () =>
+		[...container.querySelectorAll('[data-slot="chat-age"]')].flatMap(group => titles(group as unknown as ParentNode));
+
+	test("a filing made elsewhere moves the row on the open rail, and deleting the collection returns it", async () => {
 		rootRows = [session("a", "Lisbon plans", 2), session("b", "Taxes", 1)];
-		const trips = collectionsStore.create("Trips");
-		await mount(actionsOffering().actions);
+		const push = await mountLive(actionsOffering().actions);
+		expect(looseTitles()).toEqual(["Taxes", "Lisbon plans"]);
+
+		await push(saved({ a: "trips" }));
+		expect(titles(collection() as unknown as ParentNode)).toEqual(["Lisbon plans"]);
+		expect(collection()?.getAttribute("data-accent")).toBe("blue");
+		expect(looseTitles()).toEqual(["Taxes"]);
+
+		await push(undefined);
+		expect(collection()).toBeNull();
+		expect(looseTitles()).toEqual(["Taxes", "Lisbon plans"]);
+	});
+
+	test("the row menu asks the host to file that chat, and closes", async () => {
+		rootRows = [session("a", "Lisbon plans", 2)];
+		const { actions, calls } = actionsOffering();
+		await mountLive(actions, saved({}));
 
 		await contextMenu(rowNamed("Lisbon plans")?.querySelector(".er-row-main"));
-		const choice = [...document.querySelectorAll('[role="menu"] [role^="menuitem"]')].find(
-			el => el.textContent?.trim() === "Trips",
+		await click(
+			[...document.querySelectorAll('[role="menu"] [role^="menuitem"]')].find(el => el.textContent?.trim() === "Trips"),
 		);
-		await click(choice);
 
-		expect(collectionsStore.collectionOf("a")).toBe(trips.id);
-		const group = container.querySelector(`[data-collection="${trips.id}"]`);
-		expect(titles(group as unknown as ParentNode)).toEqual(["Lisbon plans"]);
+		expect(calls.changeCollections).toEqual([[{ kind: "file", sessions: ["a"], collection: "trips" }]]);
 		expect(document.querySelector('[role="menu"]')).toBeNull();
+	});
+
+	test("a change the host refuses is said on the rail, not swallowed", async () => {
+		rootRows = [session("a", "Lisbon plans", 2)];
+		const { actions } = actionsOffering();
+		await mountLive(
+			{ ...actions, changeCollections: () => Promise.reject(new Error("the store is read-only")) },
+			saved({}),
+		);
+
+		await contextMenu(rowNamed("Lisbon plans")?.querySelector(".er-row-main"));
+		await click(
+			[...document.querySelectorAll('[role="menu"] [role^="menuitem"]')].find(el => el.textContent?.trim() === "Trips"),
+		);
+
+		expect(container.querySelector('[role="status"]')?.textContent).toContain("the store is read-only");
 	});
 });
 

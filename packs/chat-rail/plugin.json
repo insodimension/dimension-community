@@ -1,8 +1,8 @@
 {
 	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
 	"name": "chat-rail",
-	"version": "0.1.11",
-	"description": "The session list for the Chat space: only your conversations, newest first, with search, a New session button and collections you make yourself.",
+	"version": "0.2.0",
+	"description": "The session list for the Chat space: only your conversations, with search, a New session button and collections with their own color and icon.",
 	"author": {
 		"name": "Dimension"
 	},
@@ -16,7 +16,7 @@
 	"extensions": {
 		"ai.insodimension.dimension": {
 			"contractVersion": 1,
-			"requires": { "dimension": ">=0.11.23" },
+			"requires": { "dimension": ">=0.12.44" },
 			"title": "Chat Rail",
 			"icon": "panel",
 			"category": "component",

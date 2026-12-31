@@ -1,206 +1,152 @@
 import { ActivityDot, FraymRailActions, FraymRailBrand, FraymRailFooter, Icon, IconButton, Input, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, VoicemailMark, sessionGroupsFromCatalog, useObservable, useRailActionSet, useRailSessionPresence, useStandardRootFacts } from "@fraym/ui";
-import { isValidElement, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { isValidElement, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
-//#region src/collections-store.ts
-/** The `localStorage` key. Versioned in the name so a future shape change can
-*  read the old blob from the old key and write the new one beside it. */
-var COLLECTIONS_STORAGE_KEY = "chat.collections.v1";
-var EMPTY = {
-	collections: [],
-	assignments: /* @__PURE__ */ new Map()
-};
-/** A collection name is a short label, not a document. */
-var MAX_NAME = 60;
-function cleanName(name) {
-	return name.replace(/\s+/g, " ").trim().slice(0, MAX_NAME);
+//#region src/collections.ts
+var COLLECTION_COLORS = [
+	"amber",
+	"coral",
+	"violet",
+	"blue",
+	"green",
+	"mono"
+];
+var COLLECTION_ICONS = [
+	"folder",
+	"globe",
+	"card",
+	"calendar",
+	"book",
+	"smile",
+	"spark",
+	"star",
+	"camera",
+	"play",
+	"code",
+	"hammer",
+	"chart",
+	"bolt",
+	"sun",
+	"moon",
+	"chat",
+	"tag",
+	"compose",
+	"memory"
+];
+var VIVID_COLORS = COLLECTION_COLORS.filter((color) => color !== "mono");
+var ICON_FOR_NAME = [
+	[/trip|travel|flight|holiday|vacation|visa/i, "globe"],
+	[/money|bank|budget|tax|invoice|finance|bill|admin/i, "card"],
+	[/read|book|study|learn|course|research/i, "book"],
+	[/photo|picture|camera/i, "camera"],
+	[/film|movie|video|show|watch|series/i, "play"],
+	[/code|dev|app|build|software|dimension/i, "code"],
+	[/home|house|repair|garden|diy/i, "hammer"],
+	[/health|run|gym|fitness|sleep|food|meal/i, "sun"],
+	[/friend|family|people|birthday/i, "smile"],
+	[/write|blog|draft|newsletter|post/i, "compose"],
+	[/plan|event|meeting|calendar/i, "calendar"],
+	[/idea|creative|design/i, "spark"]
+];
+function iconForName(name) {
+	return ICON_FOR_NAME.find(([pattern]) => pattern.test(name))?.[1] ?? "folder";
 }
+function leastUsedColor(collections) {
+	const uses = (color) => collections.filter((collection) => styleOf(collection).color === color).length;
+	return VIVID_COLORS.reduce((best, color) => uses(color) < uses(best) ? color : best);
+}
+function stableIndex(id, length) {
+	let hash = 0;
+	for (const char of id) hash = hash * 31 + char.charCodeAt(0) >>> 0;
+	return hash % length;
+}
+function styleOf(collection) {
+	return {
+		color: COLLECTION_COLORS.find((color) => color === collection.color) ?? VIVID_COLORS[stableIndex(collection.id, VIVID_COLORS.length)] ?? "amber",
+		icon: COLLECTION_ICONS.find((icon) => icon === collection.icon) ?? iconForName(collection.name)
+	};
+}
+var LEGACY_COLLECTIONS_KEY = "chat.collections.v1";
+var IMPORTED_COLLECTIONS_KEY = "chat.collections.v1.imported";
 function isRecord(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-/** Parse whatever storage holds into a valid state. Anything that is not
-*  exactly the shape this file writes contributes nothing — never an
-*  exception, and never a half-trusted entry. */
-function parse(raw) {
-	if (!raw) return EMPTY;
+function parseLegacy(raw) {
 	let value;
 	try {
 		value = JSON.parse(raw);
 	} catch {
-		return EMPTY;
+		return;
 	}
-	if (!isRecord(value) || value.v !== 1) return EMPTY;
-	const collections = [];
-	const ids = /* @__PURE__ */ new Set();
-	if (Array.isArray(value.collections)) for (const entry of value.collections) {
-		if (!isRecord(entry)) continue;
+	if (!isRecord(value) || !Array.isArray(value.collections)) return void 0;
+	const collections = value.collections.flatMap((entry) => {
+		if (!isRecord(entry)) return [];
 		const { id, name, createdAt } = entry;
-		if (typeof id !== "string" || id === "" || ids.has(id)) continue;
-		if (typeof name !== "string" || cleanName(name) === "") continue;
-		if (typeof createdAt !== "number" || !Number.isFinite(createdAt)) continue;
-		ids.add(id);
-		collections.push({
+		if (typeof id !== "string" || id === "" || typeof name !== "string" || name.trim() === "") return [];
+		return [{
 			id,
-			name: cleanName(name),
-			createdAt
-		});
-	}
-	const assignments = /* @__PURE__ */ new Map();
-	if (isRecord(value.assignments)) {
-		for (const [sessionId, collectionId] of Object.entries(value.assignments)) if (typeof collectionId === "string" && ids.has(collectionId)) assignments.set(sessionId, collectionId);
-	}
-	return {
-		collections,
-		assignments
-	};
-}
-function serialize(state) {
-	return JSON.stringify({
-		v: 1,
-		collections: state.collections,
-		assignments: Object.fromEntries(state.assignments)
+			name,
+			createdAt: typeof createdAt === "number" && Number.isFinite(createdAt) ? createdAt : 0
+		}];
 	});
-}
-function newId() {
-	const uuid = globalThis.crypto?.randomUUID?.();
-	if (uuid) return `col_${uuid}`;
-	return `col_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
-}
-/** Build a store over `storage`. With no storage (a locked-down webview, a
-*  server render) it degrades to memory-only: the rail still works, nothing
-*  survives the session. */
-function createCollectionsStore(storage) {
-	let state = EMPTY;
-	let warned = false;
-	/** The raw string storage held when `state` last agreed with it — read, or
-	*  written successfully. `undefined` = never looked. */
-	let synced;
-	/** The state a mutation must build on. Storage is the truth (another window may
-	*  have written since), so it is consulted every time — but only RE-PARSED when
-	*  its raw text differs from what this store last saw. That keeps two things:
-	*  `list()` keeps its identity across mutations that do not touch it, and a
-	*  change storage refused to take (quota, a revoked store) is not read back
-	*  as "nothing happened" by the very next click. */
-	const sync = () => {
-		if (!storage) return state;
-		let raw;
-		try {
-			raw = storage.getItem(COLLECTIONS_STORAGE_KEY);
-		} catch {
-			return state;
-		}
-		if (raw !== synced) {
-			state = parse(raw);
-			synced = raw;
-		}
-		return state;
-	};
-	sync();
-	const listeners = /* @__PURE__ */ new Set();
-	const emit = () => {
-		for (const listener of [...listeners]) listener();
-	};
-	const commit = (next) => {
-		state = next;
-		if (storage) {
-			const raw = serialize(next);
-			try {
-				storage.setItem(COLLECTIONS_STORAGE_KEY, raw);
-				synced = raw;
-			} catch (error) {
-				if (!warned) {
-					warned = true;
-					console.warn("[chat-rail] collections could not be saved; they will not persist", error);
-				}
-			}
-		}
-		emit();
-	};
-	/** Adopt a change another window made, and tell subscribers. */
-	const refresh = () => {
-		const before = state;
-		if (sync() !== before) emit();
-	};
-	const onStorage = (event) => {
-		if (event.key === "chat.collections.v1" || event.key === null) refresh();
-	};
-	const target = storage && typeof globalThis.addEventListener === "function" ? globalThis : void 0;
+	if (collections.length === 0) return void 0;
 	return {
-		list: () => state.collections,
-		create(name) {
-			const base = sync();
-			const collection = {
-				id: newId(),
-				name: cleanName(name) || "Untitled",
-				createdAt: Date.now()
-			};
-			commit({
-				collections: [...base.collections, collection],
-				assignments: base.assignments
-			});
-			return collection;
-		},
-		rename(id, name) {
-			const base = sync();
-			const next = cleanName(name);
-			const index = base.collections.findIndex((collection) => collection.id === id);
-			if (next === "" || index < 0 || base.collections[index].name === next) return;
-			const collections = base.collections.slice();
-			collections[index] = {
-				...collections[index],
-				name: next
-			};
-			commit({
-				collections,
-				assignments: base.assignments
-			});
-		},
-		remove(id) {
-			const base = sync();
-			if (!base.collections.some((collection) => collection.id === id)) return;
-			const assignments = /* @__PURE__ */ new Map();
-			for (const [sessionId, collectionId] of base.assignments) if (collectionId !== id) assignments.set(sessionId, collectionId);
-			commit({
-				collections: base.collections.filter((collection) => collection.id !== id),
-				assignments
-			});
-		},
-		assign(sessionId, collectionId) {
-			if (sessionId === "") return;
-			const base = sync();
-			if (collectionId !== null && !base.collections.some((collection) => collection.id === collectionId)) return;
-			if ((base.assignments.get(sessionId) ?? null) === collectionId) return;
-			const assignments = new Map(base.assignments);
-			if (collectionId === null) assignments.delete(sessionId);
-			else assignments.set(sessionId, collectionId);
-			commit({
-				collections: base.collections,
-				assignments
-			});
-		},
-		collectionOf: (sessionId) => state.assignments.get(sessionId) ?? null,
-		subscribe(fn) {
-			if (listeners.size === 0) {
-				sync();
-				target?.addEventListener("storage", onStorage);
-			}
-			listeners.add(fn);
-			return () => {
-				listeners.delete(fn);
-				if (listeners.size === 0) target?.removeEventListener("storage", onStorage);
-			};
-		}
+		kind: "import",
+		collections,
+		assignments: Object.fromEntries(Object.entries(isRecord(value.assignments) ? value.assignments : {}).filter((entry) => typeof entry[1] === "string"))
 	};
 }
-function ambientStorage() {
+async function importLegacyCollections(storage, change) {
+	const raw = storage.getItem(LEGACY_COLLECTIONS_KEY);
+	if (raw === null) return;
+	const legacy = parseLegacy(raw);
+	if (legacy === void 0) return;
+	await change(legacy);
+	storage.setItem(IMPORTED_COLLECTIONS_KEY, raw);
+	storage.removeItem(LEGACY_COLLECTIONS_KEY);
+}
+function browserStorage() {
 	try {
 		return globalThis.localStorage;
 	} catch {
 		return;
 	}
 }
-/** The one store the rail uses. */
-var collectionsStore = createCollectionsStore(ambientStorage());
+var NO_COLLECTIONS = {
+	collections: [],
+	assignments: {}
+};
+var PROBLEM_SHOWN_MS = 6e3;
+function useCollectionBook(saved, changeCollections) {
+	const { collections, assignments } = saved ?? NO_COLLECTIONS;
+	const [problem, setProblem] = useState();
+	useEffect(() => {
+		if (problem === void 0) return;
+		const timer = setTimeout(() => setProblem(void 0), PROBLEM_SHOWN_MS);
+		return () => clearTimeout(timer);
+	}, [problem]);
+	useEffect(() => {
+		const storage = browserStorage();
+		if (!changeCollections || !storage) return;
+		importLegacyCollections(storage, changeCollections).catch((error) => console.warn("[chat-rail] earlier collections were not imported yet; they are kept and tried again", error));
+	}, [changeCollections]);
+	const change = useCallback((request) => {
+		changeCollections?.(request).catch((error) => setProblem(error instanceof Error ? error.message : String(error)));
+	}, [changeCollections]);
+	const collectionOf = useCallback((sessionKey) => assignments[sessionKey] ?? null, [assignments]);
+	return useMemo(() => ({
+		collections,
+		collectionOf,
+		change: changeCollections ? change : void 0,
+		problem
+	}), [
+		collections,
+		collectionOf,
+		changeCollections,
+		change,
+		problem
+	]);
+}
 //#endregion
 //#region src/menu.tsx
 /** Where a menu opens for a click or a keyboard-summoned context menu. A
@@ -286,7 +232,7 @@ function MenuShell({ anchor, label, onClose, children }) {
 			onClose();
 			return;
 		}
-		const move = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+		const move = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : 0;
 		const edge = event.key === "Home" ? 0 : event.key === "End" ? -1 : void 0;
 		if (move === 0 && edge === void 0) return;
 		const items = [...event.currentTarget.querySelectorAll(ITEM_SELECTOR)];
@@ -310,30 +256,36 @@ function MenuShell({ anchor, label, onClose, children }) {
 		children
 	}), document.body);
 }
-function MenuItem({ icon, checked, tone, onSelect, children }) {
+function MenuItem({ icon, checked, accent, tone, onSelect, children }) {
 	return /* @__PURE__ */ jsxs("button", {
 		type: "button",
 		role: checked === void 0 ? "menuitem" : "menuitemradio",
 		"aria-checked": checked,
 		className: "erm-item",
 		"data-tone": tone,
+		"data-accent": accent,
 		onClick: onSelect,
-		children: [/* @__PURE__ */ jsx("span", {
-			className: "erm-glyph",
-			"aria-hidden": "true",
-			children: checked ? /* @__PURE__ */ jsx(Icon, {
+		children: [
+			/* @__PURE__ */ jsx("span", {
+				className: "erm-glyph",
+				"aria-hidden": "true",
+				children: icon ? /* @__PURE__ */ jsx(Icon, {
+					name: icon,
+					size: 13,
+					strokeWidth: 1.8
+				}) : null
+			}),
+			/* @__PURE__ */ jsx("span", {
+				className: "erm-label",
+				children
+			}),
+			checked ? /* @__PURE__ */ jsx(Icon, {
 				name: "check",
 				size: 13,
-				strokeWidth: 2
-			}) : icon ? /* @__PURE__ */ jsx(Icon, {
-				name: icon,
-				size: 13,
-				strokeWidth: 1.8
+				strokeWidth: 2,
+				"aria-hidden": "true"
 			}) : null
-		}), /* @__PURE__ */ jsx("span", {
-			className: "erm-label",
-			children
-		})]
+		]
 	});
 }
 function MenuHeading({ children }) {
@@ -347,6 +299,200 @@ function MenuRule() {
 	return /* @__PURE__ */ jsx("div", {
 		className: "erm-rule",
 		role: "separator"
+	});
+}
+//#endregion
+//#region src/collection-head.tsx
+var GROWTH_SHOWN_MS = 700;
+function useJustGrew(count) {
+	const previous = useRef(count);
+	const [grew, setGrew] = useState(false);
+	useEffect(() => {
+		const more = count > previous.current;
+		previous.current = count;
+		if (!more) return;
+		setGrew(true);
+		const timer = setTimeout(() => setGrew(false), GROWTH_SHOWN_MS);
+		return () => clearTimeout(timer);
+	}, [count]);
+	return grew;
+}
+function CollectionHead({ collection, count, open, live, unread, menuOpen, onToggle, onOpenMenu }) {
+	const { icon } = styleOf(collection);
+	const grew = useJustGrew(count);
+	return /* @__PURE__ */ jsxs("div", {
+		className: "er-section-head",
+		"data-manage": onOpenMenu ? "" : void 0,
+		children: [/* @__PURE__ */ jsxs("button", {
+			type: "button",
+			className: "er-section-toggle",
+			"aria-expanded": open,
+			onClick: () => onToggle(collection.id),
+			onContextMenu: (event) => {
+				if (!onOpenMenu) return;
+				event.preventDefault();
+				onOpenMenu(collection, anchorOf(event));
+			},
+			children: [
+				/* @__PURE__ */ jsx("span", {
+					className: "er-tile",
+					"data-grew": grew ? "" : void 0,
+					children: /* @__PURE__ */ jsx(Icon, {
+						name: icon,
+						size: 12,
+						strokeWidth: 2,
+						"aria-hidden": "true"
+					})
+				}),
+				/* @__PURE__ */ jsx("span", {
+					className: "er-section-name",
+					children: collection.name
+				}),
+				!open && live ? /* @__PURE__ */ jsx(ActivityDot, { state: live }) : null,
+				!open && !live && unread ? /* @__PURE__ */ jsx("span", {
+					className: "er-unread",
+					role: "img",
+					"aria-label": "Unread"
+				}) : null,
+				/* @__PURE__ */ jsx("span", {
+					className: "er-count",
+					children: count
+				})
+			]
+		}), onOpenMenu ? /* @__PURE__ */ jsx("button", {
+			type: "button",
+			className: "er-options",
+			"aria-label": `Options for ${collection.name}`,
+			"aria-haspopup": "menu",
+			"aria-expanded": menuOpen,
+			onClick: (event) => {
+				const rect = event.currentTarget.getBoundingClientRect();
+				onOpenMenu(collection, {
+					x: rect.right,
+					y: rect.bottom + 4
+				});
+			},
+			children: /* @__PURE__ */ jsx(Icon, {
+				name: "dots",
+				size: 16,
+				strokeWidth: 3.2,
+				"aria-hidden": "true"
+			})
+		}) : null]
+	});
+}
+//#endregion
+//#region src/collection-menu.tsx
+var ICON_LABELS = {
+	folder: "Folder",
+	globe: "Globe",
+	card: "Card",
+	calendar: "Calendar",
+	book: "Book",
+	smile: "Smile",
+	spark: "Spark",
+	star: "Star",
+	camera: "Camera",
+	play: "Play",
+	code: "Code",
+	hammer: "Hammer",
+	chart: "Chart",
+	bolt: "Bolt",
+	sun: "Sun",
+	moon: "Moon",
+	chat: "Chat",
+	tag: "Tag",
+	compose: "Pencil",
+	memory: "Memory"
+};
+function CollectionMenu({ anchor, collection, collections, change, onClose, onRename, onDelete }) {
+	const style = styleOf(collection);
+	const ids = collections.map(({ id }) => id);
+	const at = ids.indexOf(collection.id);
+	const moveTo = (position) => () => {
+		const order = ids.filter((id) => id !== collection.id);
+		order.splice(position, 0, collection.id);
+		change({
+			kind: "reorder",
+			ids: order
+		});
+		onClose();
+	};
+	return /* @__PURE__ */ jsxs(MenuShell, {
+		anchor,
+		label: `Options for ${collection.name}`,
+		onClose,
+		children: [
+			/* @__PURE__ */ jsx(MenuItem, {
+				icon: "edit",
+				onSelect: () => {
+					onClose();
+					onRename(collection);
+				},
+				children: "Rename"
+			}),
+			at > 0 ? /* @__PURE__ */ jsx(MenuItem, {
+				icon: "arrowU",
+				onSelect: moveTo(at - 1),
+				children: "Move up"
+			}) : null,
+			at < ids.length - 1 ? /* @__PURE__ */ jsx(MenuItem, {
+				icon: "arrowD",
+				onSelect: moveTo(at + 1),
+				children: "Move down"
+			}) : null,
+			/* @__PURE__ */ jsx(MenuRule, {}),
+			/* @__PURE__ */ jsx(MenuHeading, { children: "Color" }),
+			/* @__PURE__ */ jsx("div", {
+				className: "erm-swatches",
+				children: COLLECTION_COLORS.map((color) => /* @__PURE__ */ jsx("button", {
+					type: "button",
+					role: "menuitemradio",
+					"aria-checked": color === style.color,
+					"aria-label": color === "mono" ? "Neutral" : color[0]?.toUpperCase() + color.slice(1),
+					"data-accent": color,
+					className: "erm-swatch",
+					onClick: () => change({
+						kind: "update",
+						id: collection.id,
+						color
+					})
+				}, color))
+			}),
+			/* @__PURE__ */ jsx(MenuHeading, { children: "Icon" }),
+			/* @__PURE__ */ jsx("div", {
+				className: "erm-icons",
+				"data-accent": style.color,
+				children: COLLECTION_ICONS.map((icon) => /* @__PURE__ */ jsx("button", {
+					type: "button",
+					role: "menuitemradio",
+					"aria-checked": icon === style.icon,
+					"aria-label": ICON_LABELS[icon],
+					className: "erm-icon",
+					onClick: () => change({
+						kind: "update",
+						id: collection.id,
+						icon
+					}),
+					children: /* @__PURE__ */ jsx(Icon, {
+						name: icon,
+						size: 14,
+						strokeWidth: 1.8,
+						"aria-hidden": "true"
+					})
+				}, icon))
+			}),
+			/* @__PURE__ */ jsx(MenuRule, {}),
+			/* @__PURE__ */ jsx(MenuItem, {
+				icon: "trash",
+				tone: "danger",
+				onSelect: () => {
+					onClose();
+					onDelete(collection);
+				},
+				children: "Delete collection"
+			})
+		]
 	});
 }
 //#endregion
@@ -484,6 +630,36 @@ function clipRows(rows, limit) {
 	const active = rows.slice(limit).find((item) => item.active);
 	return active ? [...head, active] : head;
 }
+var DAYS_IN_WEEK = 7;
+function groupByAge(items, now) {
+	const startOfDay = (daysAgo) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo).getTime();
+	const today = startOfDay(0);
+	const yesterday = startOfDay(1);
+	const week = startOfDay(DAYS_IN_WEEK - 1);
+	const between = (from, until) => items.filter((item) => itemTime(item) >= from && itemTime(item) < until);
+	return [
+		{
+			id: "today",
+			label: "Today",
+			items: between(today, Number.POSITIVE_INFINITY)
+		},
+		{
+			id: "yesterday",
+			label: "Yesterday",
+			items: between(yesterday, today)
+		},
+		{
+			id: "week",
+			label: "This week",
+			items: between(week, yesterday)
+		},
+		{
+			id: "earlier",
+			label: "Earlier",
+			items: between(Number.NEGATIVE_INFINITY, week)
+		}
+	].filter((group) => group.items.length > 0);
+}
 //#endregion
 //#region src/styles.ts
 var STYLE_SLOT = "chat-rail-styles";
@@ -542,7 +718,6 @@ var EMBER_RAIL_CSS = `
 }
 
 /* A header row and a row share one skeleton: a 16px glyph slot, a 9px gap. */
-[data-slot="chat-rail"] .er-plain,
 [data-slot="chat-rail"] .er-section-toggle,
 [data-slot="chat-rail"] .er-more {
 	display: flex;
@@ -560,8 +735,6 @@ var EMBER_RAIL_CSS = `
 	cursor: pointer;
 	transition: background-color var(--fr-motion-fast), color var(--fr-motion-fast);
 }
-[data-slot="chat-rail"] .er-plain:hover,
-[data-slot="chat-rail"] .er-plain:focus-visible,
 [data-slot="chat-rail"] .er-section-toggle:hover,
 [data-slot="chat-rail"] .er-section-toggle:focus-visible,
 [data-slot="chat-rail"] .er-more:hover,
@@ -583,9 +756,68 @@ var EMBER_RAIL_CSS = `
 	line-height: var(--fr-rail-lh-xs);
 }
 
-/* Sections: a collection or Unfiled. */
+[data-slot="chat-rail"] .er-chats-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	margin: 6px 10px 0;
+	padding: 8px 0 2px 8px;
+	border-top: 1px solid var(--fr-border-soft);
+}
+[data-slot="chat-rail"] .er-chats-head h2 {
+	margin: 0;
+	font-size: var(--fr-fs-sm);
+	font-weight: 500;
+	line-height: var(--fr-rail-lh-base);
+	color: var(--fr-text-2);
+}
+[data-slot="chat-rail"] .er-age {
+	border-radius: var(--fr-r);
+	padding-bottom: 6px;
+}
+[data-slot="chat-rail"] .er-age-name {
+	margin: 0;
+	padding: 6px 10px 4px 35px;
+	font-size: var(--fr-fs-xs);
+	font-weight: 400;
+	line-height: var(--fr-rail-lh-xs);
+	color: var(--fr-text-3);
+}
+[data-slot="chat-rail"] .er-collections {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 4px 0 8px;
+}
+[data-slot="chat-rail"] [data-accent],
+[data-slot="chat-rail-menu"] [data-accent] {
+	--cr-wash: color-mix(in oklab, var(--fr-accent) 7%, transparent);
+	--cr-lift: color-mix(in oklab, var(--fr-accent) 13%, transparent);
+	--cr-open: color-mix(in oklab, var(--fr-accent) 17%, transparent);
+	--cr-line: color-mix(in oklab, var(--fr-accent) 55%, transparent);
+	--cr-ink: color-mix(in oklab, var(--fr-accent) 60%, var(--fr-text));
+}
+[data-theme="light"] [data-slot="chat-rail"] [data-accent="mono"],
+[data-theme="light"] [data-slot="chat-rail-menu"] [data-accent="mono"] {
+	--fr-accent: var(--fr-text);
+	--fr-accent-ink: var(--fr-surface);
+	--fr-accent-grad-on: linear-gradient(135deg, var(--fr-text-2), var(--fr-text));
+}
 [data-slot="chat-rail"] .er-section {
-	margin-top: 4px;
+	border-radius: var(--fr-r);
+	transition: background-color var(--fr-motion-fast), box-shadow var(--fr-motion-fast);
+}
+[data-slot="chat-rail"] .er-section[data-open] {
+	padding-bottom: 4px;
+	background: var(--cr-wash);
+}
+[data-slot="chat-rail"] .er-section[data-drop] {
+	background: var(--cr-lift);
+	box-shadow: inset 0 0 0 1px var(--cr-line);
+}
+[data-slot="chat-rail"] .er-age[data-drop] {
+	background: var(--fr-surface);
+	box-shadow: inset 0 0 0 1px var(--fr-border);
 }
 [data-slot="chat-rail"] .er-section-head {
 	position: relative;
@@ -593,14 +825,46 @@ var EMBER_RAIL_CSS = `
 	align-items: center;
 }
 [data-slot="chat-rail"] .er-section-toggle {
+	border-radius: var(--fr-r);
 	font-weight: 500;
-	color: var(--fr-text-2);
+	color: var(--fr-text);
 }
-[data-slot="chat-rail"] .er-section-toggle .er-caret {
-	transition: transform var(--fr-motion-fast);
+[data-slot="chat-rail"] .er-section-toggle:hover {
+	background: var(--cr-lift);
 }
-[data-slot="chat-rail"] .er-section[data-open] .er-section-toggle .er-caret {
-	transform: rotate(90deg);
+[data-slot="chat-rail"] .er-section-toggle:focus-visible {
+	background: var(--cr-lift);
+	box-shadow: inset 0 0 0 1px var(--cr-line);
+}
+[data-slot="chat-rail"] .er-tile {
+	display: flex;
+	width: 20px;
+	height: 20px;
+	margin: 0 -2px;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	border-radius: calc(var(--fr-r) - 4px);
+	background: var(--fr-accent-grad-on);
+	color: var(--fr-accent-ink);
+}
+[data-slot="chat-rail"] .er-tile[data-grew] {
+	animation: chat-rail-grew 700ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes chat-rail-grew {
+	0% {
+		box-shadow: 0 0 0 0 var(--cr-line);
+	}
+	100% {
+		box-shadow: 0 0 0 8px transparent;
+	}
+}
+[data-slot="chat-rail"] .er-unread {
+	width: 6px;
+	height: 6px;
+	flex-shrink: 0;
+	border-radius: 999px;
+	background: var(--fr-accent);
 }
 [data-slot="chat-rail"] .er-section-name {
 	overflow: hidden;
@@ -615,14 +879,38 @@ var EMBER_RAIL_CSS = `
 	font-size: var(--fr-fs-2xs);
 	font-weight: 400;
 	font-variant-numeric: tabular-nums;
-	color: var(--fr-text-3);
+	color: var(--cr-ink);
 	transition: opacity var(--fr-motion-fast);
+}
+[data-slot="chat-rail"] .er-section .er-row:hover,
+[data-slot="chat-rail"] .er-section .er-row:focus-within {
+	background: var(--cr-lift);
+}
+[data-slot="chat-rail"] .er-section .er-row[data-active] {
+	background: var(--cr-open);
+}
+[data-slot="chat-rail"] .er-section .er-more:hover,
+[data-slot="chat-rail"] .er-section .er-more:focus-visible {
+	background: var(--cr-lift);
+}
+[data-slot="chat-rail"] .er-section .er-more {
+	color: var(--cr-ink);
 }
 [data-slot="chat-rail"] .er-section-empty {
 	padding: 4px 10px 6px 35px;
 	font-size: var(--fr-fs-xs);
 	line-height: var(--fr-rail-lh-xs);
 	color: var(--fr-text-3);
+}
+[data-slot="chat-rail"] .er-problem {
+	margin: 0 10px 8px;
+	padding: 8px 10px;
+	border: 1px solid var(--fr-del-line);
+	border-radius: calc(var(--fr-r) - 2px);
+	background: var(--fr-surface);
+	font-size: var(--fr-fs-xs);
+	line-height: var(--fr-rail-lh-xs);
+	color: var(--fr-text);
 }
 
 /* Rows. The wrapper carries the chrome so the trailing "more" button can sit
@@ -902,7 +1190,7 @@ var EMBER_RAIL_CSS = `
 	display: flex;
 	min-width: 200px;
 	max-width: 280px;
-	max-height: min(60vh, 420px);
+	max-height: min(70vh, 480px);
 	flex-direction: column;
 	gap: 1px;
 	overflow-y: auto;
@@ -963,6 +1251,55 @@ var EMBER_RAIL_CSS = `
 	font-size: var(--fr-fs-2xs);
 	color: var(--fr-text-3);
 }
+[data-slot="chat-rail-menu"] .erm-item[data-accent] .erm-glyph {
+	color: var(--fr-accent);
+}
+[data-slot="chat-rail-menu"] .erm-swatches {
+	display: flex;
+	gap: 8px;
+	padding: 4px 8px 6px;
+}
+[data-slot="chat-rail-menu"] .erm-swatch {
+	width: 20px;
+	height: 20px;
+	border: 0;
+	border-radius: calc(var(--fr-r) - 4px);
+	background: var(--fr-accent-grad-on);
+	cursor: pointer;
+}
+[data-slot="chat-rail-menu"] .erm-swatch:focus-visible,
+[data-slot="chat-rail-menu"] .erm-swatch[aria-checked="true"] {
+	outline: 2px solid var(--fr-accent);
+	outline-offset: 2px;
+}
+[data-slot="chat-rail-menu"] .erm-icons {
+	display: grid;
+	grid-template-columns: repeat(7, 26px);
+	gap: 1px;
+	padding: 2px 5px 4px;
+}
+[data-slot="chat-rail-menu"] .erm-icon {
+	display: flex;
+	width: 26px;
+	height: 26px;
+	align-items: center;
+	justify-content: center;
+	border: 0;
+	border-radius: calc(var(--fr-r) - 4px);
+	background: transparent;
+	color: var(--fr-text-2);
+	cursor: pointer;
+}
+[data-slot="chat-rail-menu"] .erm-icon:hover,
+[data-slot="chat-rail-menu"] .erm-icon:focus-visible {
+	background: var(--fr-surface-3);
+	color: var(--fr-text);
+	outline: none;
+}
+[data-slot="chat-rail-menu"] .erm-icon[aria-checked="true"] {
+	background: var(--cr-open);
+	color: var(--fr-accent);
+}
 [data-slot="chat-rail-menu"] .erm-rule {
 	height: 1px;
 	margin: 3px 4px;
@@ -1007,15 +1344,17 @@ var EMBER_RAIL_CSS = `
 
 @media (prefers-reduced-motion: reduce) {
 	[data-slot="chat-rail"] .er-row,
-	[data-slot="chat-rail"] .er-plain,
 	[data-slot="chat-rail"] .er-section-toggle,
-	[data-slot="chat-rail"] .er-section-toggle .er-caret,
+	[data-slot="chat-rail"] .er-section,
 	[data-slot="chat-rail"] .er-compact-row,
 	[data-slot="chat-rail"] .er-options,
 	[data-slot="chat-rail"] .er-time,
 	[data-slot="chat-rail"] .er-count,
 	[data-slot="chat-rail-menu"] .erm-btn {
 		transition: none;
+	}
+	[data-slot="chat-rail"] .er-tile[data-grew] {
+		animation: none;
 	}
 }
 `;
@@ -1041,21 +1380,11 @@ function useMinute() {
 	}, []);
 	return minute;
 }
-/** A number that moves whenever the collections store changes, so a memo keyed
-*  on it re-folds. The store's own `list()` cannot be the key: `assign` changes
-*  the grouping without changing the list. */
-function useStoreVersion(store) {
-	const version = useRef(0);
-	return useSyncExternalStore(useCallback((notify) => store.subscribe(() => {
-		version.current += 1;
-		notify();
-	}), [store]), () => version.current, () => 0);
-}
 /** One text field for every "name this" moment (rename a session, rename a
 *  collection, create a collection): Enter commits, Escape cancels, and a blur
 *  commits what was typed — the shipped rail's rename convention. `doneRef`
 *  stops the blur an Escape-driven unmount fires from committing after all. */
-function InlineInput({ initial, label, placeholder, onCommit, onCancel, lead }) {
+function InlineInput({ initial, label, placeholder, maxLength = 120, onCommit, onCancel, lead }) {
 	const [value, setValue] = useState(initial);
 	const doneRef = useRef(false);
 	const finish = (commit) => {
@@ -1074,7 +1403,7 @@ function InlineInput({ initial, label, placeholder, onCommit, onCancel, lead }) 
 			"aria-label": label,
 			placeholder,
 			value,
-			maxLength: 120,
+			maxLength,
 			onChange: (event) => setValue(event.target.value),
 			onFocus: (event) => event.currentTarget.select(),
 			onClick: (event) => event.stopPropagation(),
@@ -1126,7 +1455,7 @@ function mailKey(item) {
 function sameRow(a, b) {
 	const x = a.item;
 	const y = b.item;
-	return (x === y || x.id === y.id && x.title === y.title && x.time === y.time && x.status === y.status && x.dotState === y.dotState && x.active === y.active && x.unread === y.unread && mailKey(x) === mailKey(y) && x.continuedInto?.toSessionId === y.continuedInto?.toSessionId && x.sessionRef?.sessionId === y.sessionRef?.sessionId && x.sessionRef?.workspaceId === y.sessionRef?.workspaceId && x.lineage?.rootRef.sessionId === y.lineage?.rootRef.sessionId && x.profile === y.profile) && a.actions === b.actions && samePresence(a.presence, b.presence) && a.renaming === b.renaming && a.menuOpen === b.menuOpen && a.onOpenMenu === b.onOpenMenu && a.onRenamed === b.onRenamed;
+	return (x === y || x.id === y.id && x.title === y.title && x.time === y.time && x.status === y.status && x.dotState === y.dotState && x.active === y.active && x.unread === y.unread && mailKey(x) === mailKey(y) && x.continuedInto?.toSessionId === y.continuedInto?.toSessionId && x.sessionRef?.sessionId === y.sessionRef?.sessionId && x.sessionRef?.workspaceId === y.sessionRef?.workspaceId && x.lineage?.rootRef.sessionId === y.lineage?.rootRef.sessionId && x.profile === y.profile) && a.actions === b.actions && samePresence(a.presence, b.presence) && a.renaming === b.renaming && a.menuOpen === b.menuOpen && a.draggable === b.draggable && a.onOpenMenu === b.onOpenMenu && a.onRenamed === b.onRenamed;
 }
 /** The dot slot: the handoff mark for a frozen row, else the host's presence
 *  answer (`useRailSessionPresence`, the only route to the vibr avatar), else the
@@ -1141,12 +1470,28 @@ function Lead({ item, presence }) {
 			"aria-hidden": "true"
 		})
 	});
+	const live = liveStateOf(item);
 	return /* @__PURE__ */ jsx("span", {
 		className: "er-glyph",
-		children: presence ?? /* @__PURE__ */ jsx(ActivityDot, { state: item.dotState ?? item.status })
+		children: presence ?? (live ? /* @__PURE__ */ jsx(ActivityDot, { state: live }) : item.unread ? /* @__PURE__ */ jsx("span", {
+			className: "er-unread",
+			role: "img",
+			"aria-label": "Unread"
+		}) : null)
 	});
 }
-var Row = memo(function Row({ item, actions, presence, renaming, menuOpen, onOpenMenu, onRenamed }) {
+var LIVE_STATES = {
+	working: true,
+	background: true,
+	"needs-you": true,
+	failed: true
+};
+function liveStateOf(item) {
+	const state = item.dotState ?? item.status;
+	return !item.continuedInto && LIVE_STATES[state] === true ? state : void 0;
+}
+var SESSION_DRAG_TYPE = "application/x-dimension-chat-session";
+var Row = memo(function Row({ item, actions, presence, renaming, menuOpen, draggable, onOpenMenu, onRenamed }) {
 	const ref = item.sessionRef;
 	const onClick = useCallback(() => actions.selectSession?.(item), [actions, item]);
 	const onContextMenu = useCallback((event) => {
@@ -1185,6 +1530,11 @@ var Row = memo(function Row({ item, actions, presence, renaming, menuOpen, onOpe
 		"data-active": item.active ? "" : void 0,
 		"data-unread": item.unread ? "" : void 0,
 		"data-frozen": item.continuedInto ? "" : void 0,
+		draggable,
+		onDragStart: (event) => {
+			event.dataTransfer.setData(SESSION_DRAG_TYPE, collectionKey(item));
+			event.dataTransfer.effectAllowed = "move";
+		},
 		children: [
 			/* @__PURE__ */ jsxs("button", {
 				type: "button",
@@ -1236,18 +1586,29 @@ var Row = memo(function Row({ item, actions, presence, renaming, menuOpen, onOpe
 		]
 	});
 }, sameRow);
-function SessionMenu({ anchor, item, collections, current, actions, store, onClose, onRename }) {
+function SessionMenu({ anchor, item, book, current, actions, onClose, onRename }) {
 	const [naming, setNaming] = useState(false);
 	const [name, setName] = useState("");
 	const key = collectionKey(item);
+	const { collections, change } = book;
 	const file = (collectionId) => () => {
-		store.assign(key, collectionId);
+		change?.({
+			kind: "file",
+			sessions: [key],
+			collection: collectionId
+		});
 		onClose();
 	};
 	const createAndFile = (event) => {
 		event.preventDefault();
 		if (name.trim() === "") return;
-		store.assign(key, store.create(name).id);
+		change?.({
+			kind: "create",
+			name,
+			color: leastUsedColor(collections),
+			icon: iconForName(name),
+			sessions: [key]
+		});
 		onClose();
 	};
 	return /* @__PURE__ */ jsx(MenuShell, {
@@ -1262,7 +1623,7 @@ function SessionMenu({ anchor, item, collections, current, actions, store, onClo
 				"aria-label": "Collection name",
 				placeholder: "Collection name",
 				value: name,
-				maxLength: 120,
+				maxLength: 60,
 				onChange: (event) => setName(event.target.value)
 			}), /* @__PURE__ */ jsxs("div", {
 				className: "erm-actions",
@@ -1296,22 +1657,26 @@ function SessionMenu({ anchor, item, collections, current, actions, store, onClo
 				children: "Archive"
 			}) : null,
 			actions.renameItem || actions.archiveSessions ? /* @__PURE__ */ jsx(MenuRule, {}) : null,
-			/* @__PURE__ */ jsx(MenuHeading, { children: "Move to collection" }),
-			collections.map((collection) => /* @__PURE__ */ jsx(MenuItem, {
-				checked: collection.id === current,
-				onSelect: file(collection.id),
-				children: collection.name
-			}, collection.id)),
-			current !== null ? /* @__PURE__ */ jsx(MenuItem, {
-				onSelect: file(null),
-				children: "Remove from collection"
-			}) : null,
-			/* @__PURE__ */ jsx(MenuItem, {
-				icon: "plus",
-				onSelect: () => setNaming(true),
-				children: "New collection…"
-			}),
-			/* @__PURE__ */ jsx(MenuRule, {}),
+			change ? /* @__PURE__ */ jsxs(Fragment, { children: [
+				/* @__PURE__ */ jsx(MenuHeading, { children: "Move to collection" }),
+				collections.map((collection) => /* @__PURE__ */ jsx(MenuItem, {
+					accent: styleOf(collection).color,
+					icon: styleOf(collection).icon,
+					checked: collection.id === current,
+					onSelect: file(collection.id),
+					children: collection.name
+				}, collection.id)),
+				current !== null ? /* @__PURE__ */ jsx(MenuItem, {
+					onSelect: file(null),
+					children: "Remove from collection"
+				}) : null,
+				/* @__PURE__ */ jsx(MenuItem, {
+					icon: "plus",
+					onSelect: () => setNaming(true),
+					children: "New collection…"
+				}),
+				/* @__PURE__ */ jsx(MenuRule, {})
+			] }) : null,
 			/* @__PURE__ */ jsx(MenuItem, {
 				onSelect: (event) => {
 					onClose();
@@ -1326,35 +1691,13 @@ function SessionMenu({ anchor, item, collections, current, actions, store, onClo
 		] })
 	});
 }
-function CollectionMenu({ anchor, collection, onClose, onRename, onDelete }) {
-	return /* @__PURE__ */ jsxs(MenuShell, {
-		anchor,
-		label: `Options for ${collection.name}`,
-		onClose,
-		children: [/* @__PURE__ */ jsx(MenuItem, {
-			icon: "edit",
-			onSelect: () => {
-				onClose();
-				onRename(collection);
-			},
-			children: "Rename"
-		}), /* @__PURE__ */ jsx(MenuItem, {
-			icon: "trash",
-			tone: "danger",
-			onSelect: () => {
-				onClose();
-				onDelete(collection);
-			},
-			children: "Delete collection"
-		})]
-	});
-}
 /** Rows a section shows before its "Show more" row. Searching lifts the fold: a
 *  search that stops at a limit is indistinguishable from one that found nothing
 *  more. */
-var SECTION_FOLD = 30;
-function SectionRows({ rows, sectionId, searching, expanded, onToggleExpanded, ctx }) {
-	const shown = clipRows(rows, searching || expanded ? Number.POSITIVE_INFINITY : SECTION_FOLD);
+var COLLECTION_FOLD = 6;
+var AGE_FOLD = 12;
+function SectionRows({ rows, sectionId, fold, searching, expanded, onToggleExpanded, ctx }) {
+	const shown = clipRows(rows, searching || expanded ? Number.POSITIVE_INFINITY : fold);
 	const hidden = rows.length - shown.length;
 	return /* @__PURE__ */ jsxs("div", {
 		className: "er-rows",
@@ -1364,9 +1707,10 @@ function SectionRows({ rows, sectionId, searching, expanded, onToggleExpanded, c
 			presence: item.continuedInto ? null : ctx.sessionPresence(item),
 			renaming: ctx.renamingId === item.id,
 			menuOpen: ctx.menuItemId === item.id,
+			draggable: ctx.draggable,
 			onOpenMenu: ctx.onOpenMenu,
 			onRenamed: ctx.onRenamed
-		}, item.id)), hidden > 0 || expanded && rows.length > SECTION_FOLD && !searching ? /* @__PURE__ */ jsxs("button", {
+		}, item.id)), hidden > 0 || expanded && rows.length > fold && !searching ? /* @__PURE__ */ jsxs("button", {
 			type: "button",
 			className: "er-more",
 			onClick: () => onToggleExpanded(sectionId),
@@ -1375,72 +1719,6 @@ function SectionRows({ rows, sectionId, searching, expanded, onToggleExpanded, c
 				"aria-hidden": "true"
 			}), expanded ? "Show less" : `Show ${hidden} more`]
 		}) : null]
-	});
-}
-function CollectionHead({ collection, count, open, renaming, onToggle, onOpenMenu, onRenamed }) {
-	if (renaming) return /* @__PURE__ */ jsx(InlineInput, {
-		initial: collection.name,
-		label: "Rename collection",
-		lead: /* @__PURE__ */ jsx(Icon, {
-			name: "folder",
-			size: 14,
-			strokeWidth: 1.8,
-			"aria-hidden": "true"
-		}),
-		onCommit: (value) => onRenamed(collection, value),
-		onCancel: () => onRenamed(collection, null)
-	});
-	return /* @__PURE__ */ jsxs("div", {
-		className: "er-section-head",
-		"data-manage": "",
-		children: [/* @__PURE__ */ jsxs("button", {
-			type: "button",
-			className: "er-section-toggle",
-			"aria-expanded": open,
-			onClick: () => onToggle(collection.id),
-			onContextMenu: (event) => {
-				event.preventDefault();
-				onOpenMenu(collection, anchorOf(event));
-			},
-			children: [
-				/* @__PURE__ */ jsx("span", {
-					className: "er-glyph",
-					children: /* @__PURE__ */ jsx(Icon, {
-						name: "caretR",
-						size: 12,
-						strokeWidth: 2.2,
-						className: "er-caret",
-						"aria-hidden": "true"
-					})
-				}),
-				/* @__PURE__ */ jsx("span", {
-					className: "er-section-name",
-					children: collection.name
-				}),
-				/* @__PURE__ */ jsx("span", {
-					className: "er-count",
-					children: count
-				})
-			]
-		}), /* @__PURE__ */ jsx("button", {
-			type: "button",
-			className: "er-options",
-			"aria-label": `Options for ${collection.name}`,
-			"aria-haspopup": "menu",
-			onClick: (event) => {
-				const rect = event.currentTarget.getBoundingClientRect();
-				onOpenMenu(collection, {
-					x: rect.right,
-					y: rect.bottom + 4
-				});
-			},
-			children: /* @__PURE__ */ jsx(Icon, {
-				name: "dots",
-				size: 16,
-				strokeWidth: 3.2,
-				"aria-hidden": "true"
-			})
-		})]
 	});
 }
 /** Rows the compact (56px) rail draws: one glyph each, so a long list is a
@@ -1453,6 +1731,23 @@ function toggled(set, id) {
 	return next;
 }
 var NO_RAW = [];
+var NO_ITEMS = [];
+var COLLAPSED_KEY = "chat.rail.collapsed.v1";
+function savedCollapsed() {
+	try {
+		const saved = JSON.parse(browserStorage()?.getItem(COLLAPSED_KEY) ?? "[]");
+		return new Set(Array.isArray(saved) ? saved.filter((id) => typeof id === "string") : []);
+	} catch {
+		return /* @__PURE__ */ new Set();
+	}
+}
+function saveCollapsed(collapsed) {
+	try {
+		browserStorage()?.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed]));
+	} catch (error) {
+		console.warn("[chat-rail] which collections are closed was not saved", error);
+	}
+}
 var NO_COLLECTED = {
 	collections: [],
 	collectionOf: () => null,
@@ -1461,7 +1756,8 @@ var NO_COLLECTED = {
 var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilities, switcher }) {
 	const facts = useObservable(rail);
 	const root = useStandardRootFacts();
-	const store = collectionsStore;
+	const book = useCollectionBook(facts.collections, actions.changeCollections);
+	const { collections, collectionOf, change } = book;
 	const compact = facts.mode.rail === "compact";
 	const query = facts.search.value;
 	const searching = query.trim() !== "";
@@ -1474,24 +1770,26 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 	]);
 	const scoped = useMemo(() => narrowToDesk(root.sessions ?? NO_RAW, desk), [root.sessions, desk]);
 	const activeRef = facts.activeSession ?? activeSessionOf(facts.sessions);
+	const activeId = activeRef ? `${activeRef.workspaceId}\u0000${activeRef.sessionId}` : "";
+	const minute = useMinute();
 	const items = useMemo(() => railItemsOf(sessionGroupsFromCatalog(scoped, activeRef)), [
 		scoped,
-		activeRef ? `${activeRef.workspaceId}\u0000${activeRef.sessionId}` : "",
-		useMinute()
+		activeId,
+		minute
 	]);
-	const storeVersion = useStoreVersion(store);
-	const collections = store.list();
 	const fold = useMemo(() => foldRail(items, {
 		collections,
-		collectionOf: store.collectionOf,
+		collectionOf,
 		query
 	}), [
 		items,
 		collections,
-		storeVersion,
-		query,
-		store
+		collectionOf,
+		query
 	]);
+	const filed = fold.sections.filter((section) => section.collection !== null);
+	const unfiled = fold.sections.find((section) => section.collection === null)?.items ?? NO_ITEMS;
+	const ages = useMemo(() => groupByAge(unfiled, /* @__PURE__ */ new Date()), [unfiled, minute]);
 	const flat = useMemo(() => compact ? foldRail(items, NO_COLLECTED).sections[0]?.items ?? [] : [], [compact, items]);
 	const sessionPresence = useRailSessionPresence(facts.presence);
 	const spaceActions = useRailActionSet(facts.spaces, facts.mode.app);
@@ -1528,7 +1826,9 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 	const [renamingCollection, setRenamingCollection] = useState(null);
 	const [creating, setCreating] = useState(false);
 	const [confirmDelete, setConfirmDelete] = useState(null);
-	const [collapsed, setCollapsed] = useState(() => /* @__PURE__ */ new Set());
+	const [collapsed, setCollapsed] = useState(savedCollapsed);
+	useEffect(() => saveCollapsed(collapsed), [collapsed]);
+	const [dropTarget, setDropTarget] = useState(null);
 	const [expanded, setExpanded] = useState(() => /* @__PURE__ */ new Set());
 	const toggleCollapsed = useCallback((id) => setCollapsed((current) => toggled(current, id)), []);
 	const toggleExpanded = useCallback((id) => setExpanded((current) => toggled(current, id)), []);
@@ -1554,16 +1854,28 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 	}, [actions]);
 	const onCollectionRenamed = useCallback((collection, name) => {
 		setRenamingCollection(null);
-		if (name !== null) store.rename(collection.id, name);
-	}, [store]);
+		if (name !== null) change?.({
+			kind: "update",
+			id: collection.id,
+			name
+		});
+	}, [change]);
 	const onCollectionCreated = useCallback((name) => {
 		setCreating(false);
-		if (name !== null) store.create(name);
-	}, [store]);
+		if (name !== null) change?.({
+			kind: "create",
+			name,
+			color: leastUsedColor(collections),
+			icon: iconForName(name)
+		});
+	}, [change, collections]);
 	const deleteCollection = useCallback((collection) => {
 		setConfirmDelete(null);
-		store.remove(collection.id);
-	}, [store]);
+		change?.({
+			kind: "remove",
+			id: collection.id
+		});
+	}, [change]);
 	const onSearchChange = useCallback((event) => actions.setSearch(event.currentTarget.value), [actions]);
 	const onSearchFocus = useCallback(() => actions.setSearchOpen(true), [actions]);
 	const onSearchKey = useCallback((event) => {
@@ -1584,6 +1896,7 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 		sessionPresence,
 		renamingId,
 		menuItemId: menu?.target.kind === "session" ? menu.target.item.id : null,
+		draggable: change !== void 0 && collections.length > 0,
 		onOpenMenu: openSessionMenu,
 		onRenamed: onSessionRenamed
 	}), [
@@ -1591,25 +1904,52 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 		sessionPresence,
 		renamingId,
 		menu,
+		change,
+		collections.length,
 		openSessionMenu,
 		onSessionRenamed
 	]);
-	const menuNode = menu === null ? null : menu.target.kind === "session" ? /* @__PURE__ */ jsx(SessionMenu, {
+	const target = menu?.target;
+	const styledCollection = target?.kind === "collection" ? collections.find(({ id }) => id === target.collection.id) : void 0;
+	const menuNode = !menu ? null : menu.target.kind === "session" ? /* @__PURE__ */ jsx(SessionMenu, {
 		anchor: menu.anchor,
 		item: menu.target.item,
-		collections,
-		current: store.collectionOf(collectionKey(menu.target.item)),
+		book,
+		current: collectionOf(collectionKey(menu.target.item)),
 		actions,
-		store,
 		onClose: closeMenu,
 		onRename: startRename
-	}) : /* @__PURE__ */ jsx(CollectionMenu, {
+	}) : change && styledCollection ? /* @__PURE__ */ jsx(CollectionMenu, {
 		anchor: menu.anchor,
-		collection: menu.target.collection,
+		collection: styledCollection,
+		collections,
+		change,
 		onClose: closeMenu,
 		onRename: (collection) => setRenamingCollection(collection.id),
 		onDelete: (collection) => setConfirmDelete(collection.id)
-	});
+	}) : null;
+	const dropZone = (zone, collection) => ctx.draggable && change ? {
+		"data-drop": dropTarget === zone ? "" : void 0,
+		onDragOver: (event) => {
+			if (!event.dataTransfer.types.includes(SESSION_DRAG_TYPE)) return;
+			event.preventDefault();
+			event.dataTransfer.dropEffect = "move";
+			setDropTarget(zone);
+		},
+		onDragLeave: (event) => {
+			if (!event.currentTarget.contains(event.relatedTarget)) setDropTarget(null);
+		},
+		onDrop: (event) => {
+			event.preventDefault();
+			setDropTarget(null);
+			const key = event.dataTransfer.getData(SESSION_DRAG_TYPE);
+			if (key !== "" && collectionOf(key) !== collection) change({
+				kind: "file",
+				sessions: [key],
+				collection
+			});
+		}
+	} : {};
 	if (compact) return /* @__PURE__ */ jsx(TooltipProvider, {
 		delayDuration: 350,
 		children: /* @__PURE__ */ jsxs("aside", {
@@ -1661,14 +2001,93 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 			]
 		})
 	});
-	const renderRows = (section) => /* @__PURE__ */ jsx(SectionRows, {
-		rows: section.items,
-		sectionId: section.id,
+	const renderRows = (rows, sectionId, foldAt) => /* @__PURE__ */ jsx(SectionRows, {
+		rows,
+		sectionId,
+		fold: foldAt,
 		searching,
-		expanded: expanded.has(section.id),
+		expanded: expanded.has(sectionId),
 		onToggleExpanded: toggleExpanded,
 		ctx
 	});
+	const renderCollection = ({ id, collection, items: rows }) => {
+		if (collection === null) return null;
+		const open = searching || !collapsed.has(id);
+		const style = styleOf(collection);
+		return /* @__PURE__ */ jsxs("section", {
+			className: "er-section",
+			"aria-label": collection.name,
+			"data-slot": "chat-collection",
+			"data-collection": id,
+			"data-accent": style.color,
+			"data-open": open ? "" : void 0,
+			...dropZone(id, id),
+			children: [
+				renamingCollection === id ? /* @__PURE__ */ jsx(InlineInput, {
+					initial: collection.name,
+					label: "Rename collection",
+					maxLength: 60,
+					lead: /* @__PURE__ */ jsx(Icon, {
+						name: style.icon,
+						size: 14,
+						strokeWidth: 1.8,
+						"aria-hidden": "true"
+					}),
+					onCommit: (value) => onCollectionRenamed(collection, value),
+					onCancel: () => onCollectionRenamed(collection, null)
+				}) : /* @__PURE__ */ jsx(CollectionHead, {
+					collection,
+					count: rows.length,
+					open,
+					live: rows.map(liveStateOf).find((state) => state !== void 0),
+					unread: rows.some((row) => row.unread),
+					menuOpen: target?.kind === "collection" && target.collection.id === id,
+					onToggle: toggleCollapsed,
+					onOpenMenu: change ? openCollectionMenu : void 0
+				}),
+				confirmDelete === id ? /* @__PURE__ */ jsxs("div", {
+					className: "er-confirm",
+					role: "alertdialog",
+					"aria-label": `Delete ${collection.name}`,
+					children: [/* @__PURE__ */ jsxs("span", { children: [
+						"Delete ",
+						/* @__PURE__ */ jsx("strong", { children: collection.name }),
+						"? Its chats stay in your list."
+					] }), /* @__PURE__ */ jsxs("span", {
+						className: "er-confirm-actions",
+						children: [/* @__PURE__ */ jsx("button", {
+							type: "button",
+							className: "er-btn",
+							"data-tone": "danger",
+							onClick: () => deleteCollection(collection),
+							children: "Delete"
+						}), /* @__PURE__ */ jsx("button", {
+							type: "button",
+							className: "er-btn",
+							onClick: () => setConfirmDelete(null),
+							children: "Cancel"
+						})]
+					})]
+				}) : null,
+				open ? rows.length === 0 ? /* @__PURE__ */ jsx("div", {
+					className: "er-section-empty",
+					children: "Drag a chat here"
+				}) : renderRows(rows, id, COLLECTION_FOLD) : null
+			]
+		}, id);
+	};
+	const renderAge = ({ id, label, items: rows }) => /* @__PURE__ */ jsxs("section", {
+		className: "er-age",
+		"aria-label": label,
+		"data-slot": "chat-age",
+		...dropZone(id, null),
+		children: [/* @__PURE__ */ jsx("h3", {
+			className: "er-age-name",
+			children: label
+		}), renderRows(rows, id, AGE_FOLD)]
+	}, id);
+	const fresh = ages.filter(({ id }) => id === "today" || id === "yesterday");
+	const older = ages.filter(({ id }) => id === "week" || id === "earlier");
 	return /* @__PURE__ */ jsx(TooltipProvider, {
 		delayDuration: 700,
 		children: /* @__PURE__ */ jsxs("aside", {
@@ -1723,118 +2142,64 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 					space: facts.mode.app
 				}) : null,
 				/* @__PURE__ */ jsxs("div", {
-					className: "er-list",
-					"data-slot": "chat-list",
-					children: [
-						searching ? null : creating ? /* @__PURE__ */ jsx(InlineInput, {
-							initial: "",
-							label: "New collection",
-							placeholder: "Collection name",
-							lead: /* @__PURE__ */ jsx(Icon, {
+					className: "er-chats-head",
+					children: [/* @__PURE__ */ jsx("h2", { children: "Chats" }), change ? /* @__PURE__ */ jsxs(Tooltip, { children: [/* @__PURE__ */ jsx(TooltipTrigger, {
+						asChild: true,
+						children: /* @__PURE__ */ jsx(IconButton, {
+							"aria-label": "New collection",
+							onClick: () => setCreating(true),
+							children: /* @__PURE__ */ jsx(Icon, {
 								name: "folder",
 								size: 14,
 								strokeWidth: 1.8,
 								"aria-hidden": "true"
-							}),
-							onCommit: (name) => onCollectionCreated(name),
-							onCancel: () => onCollectionCreated(null)
-						}) : /* @__PURE__ */ jsxs("button", {
-							type: "button",
-							className: "er-plain",
-							onClick: () => setCreating(true),
-							children: [/* @__PURE__ */ jsx("span", {
-								className: "er-glyph",
-								children: /* @__PURE__ */ jsx(Icon, {
-									name: "plus",
+							})
+						})
+					}), /* @__PURE__ */ jsx(TooltipContent, {
+						side: "bottom",
+						children: "New collection"
+					})] }) : null]
+				}),
+				/* @__PURE__ */ jsxs("div", {
+					className: "er-list",
+					"data-slot": "chat-list",
+					children: [
+						creating && !searching ? /* @__PURE__ */ jsx("div", {
+							className: "er-section",
+							"data-open": "",
+							"data-accent": leastUsedColor(collections),
+							children: /* @__PURE__ */ jsx(InlineInput, {
+								initial: "",
+								label: "New collection",
+								maxLength: 60,
+								placeholder: "Name this collection",
+								lead: /* @__PURE__ */ jsx(Icon, {
+									name: "folder",
 									size: 14,
 									strokeWidth: 1.8,
 									"aria-hidden": "true"
-								})
-							}), "New collection"]
-						}),
-						fold.total === 0 && (searching || !fold.grouped) ? /* @__PURE__ */ jsxs("div", {
-							className: "er-empty",
-							children: [/* @__PURE__ */ jsx("strong", { children: searching ? "No sessions match" : "No sessions yet" }), searching ? "Try a shorter query." : "Start a conversation and it will land here."]
+								}),
+								onCommit: (name) => onCollectionCreated(name),
+								onCancel: () => onCollectionCreated(null)
+							})
 						}) : null,
-						fold.grouped ? fold.sections.map((section) => {
-							const open = !collapsed.has(section.id);
-							const collection = section.collection;
-							return /* @__PURE__ */ jsxs("section", {
-								className: "er-section",
-								"data-slot": "chat-collection",
-								"data-collection": collection ? section.id : void 0,
-								"data-open": open ? "" : void 0,
-								children: [
-									collection ? /* @__PURE__ */ jsx(CollectionHead, {
-										collection,
-										count: section.items.length,
-										open,
-										renaming: renamingCollection === collection.id,
-										onToggle: toggleCollapsed,
-										onOpenMenu: openCollectionMenu,
-										onRenamed: onCollectionRenamed
-									}) : /* @__PURE__ */ jsx("div", {
-										className: "er-section-head",
-										children: /* @__PURE__ */ jsxs("button", {
-											type: "button",
-											className: "er-section-toggle",
-											"aria-expanded": open,
-											onClick: () => toggleCollapsed(section.id),
-											children: [
-												/* @__PURE__ */ jsx("span", {
-													className: "er-glyph",
-													children: /* @__PURE__ */ jsx(Icon, {
-														name: "caretR",
-														size: 12,
-														strokeWidth: 2.2,
-														className: "er-caret",
-														"aria-hidden": "true"
-													})
-												}),
-												/* @__PURE__ */ jsx("span", {
-													className: "er-section-name",
-													children: "Unfiled"
-												}),
-												/* @__PURE__ */ jsx("span", {
-													className: "er-count",
-													children: section.items.length
-												})
-											]
-										})
-									}),
-									collection && confirmDelete === collection.id ? /* @__PURE__ */ jsxs("div", {
-										className: "er-confirm",
-										role: "alertdialog",
-										"aria-label": `Delete ${collection.name}`,
-										children: [/* @__PURE__ */ jsxs("span", { children: [
-											"Delete ",
-											/* @__PURE__ */ jsx("strong", { children: collection.name }),
-											"? Its sessions stay, under Unfiled."
-										] }), /* @__PURE__ */ jsxs("span", {
-											className: "er-confirm-actions",
-											children: [/* @__PURE__ */ jsx("button", {
-												type: "button",
-												className: "er-btn",
-												"data-tone": "danger",
-												onClick: () => deleteCollection(collection),
-												children: "Delete"
-											}), /* @__PURE__ */ jsx("button", {
-												type: "button",
-												className: "er-btn",
-												onClick: () => setConfirmDelete(null),
-												children: "Cancel"
-											})]
-										})]
-									}) : null,
-									open ? section.items.length === 0 ? /* @__PURE__ */ jsx("div", {
-										className: "er-section-empty",
-										children: "Move a session here from its menu."
-									}) : renderRows(section) : null
-								]
-							}, section.id);
-						}) : fold.sections.map((section) => /* @__PURE__ */ jsx("div", { children: renderRows(section) }, section.id))
+						fold.total === 0 && (searching || filed.length === 0) ? /* @__PURE__ */ jsxs("div", {
+							className: "er-empty",
+							children: [/* @__PURE__ */ jsx("strong", { children: searching ? "No chats match" : "No chats yet" }), searching ? "Try a shorter search." : "Start one and it will land here."]
+						}) : null,
+						fresh.map(renderAge),
+						filed.length > 0 ? /* @__PURE__ */ jsx("div", {
+							className: "er-collections",
+							children: filed.map(renderCollection)
+						}) : null,
+						older.map(renderAge)
 					]
 				}),
+				book.problem !== void 0 ? /* @__PURE__ */ jsxs("div", {
+					className: "er-problem",
+					role: "status",
+					children: ["That change was not saved. ", book.problem]
+				}) : null,
 				footer,
 				menuNode
 			]

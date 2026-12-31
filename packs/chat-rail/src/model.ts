@@ -13,7 +13,7 @@
 // Typed STRUCTURALLY, for the reason every pack here is: the kit's `SessionItem`
 // and the driver's `SessionSnapshot` grow on the host's schedule, so each field a
 // rule reads is named below and every one degrades to "absent ⇒ not this".
-import type { Collection } from "./collections-store";
+import type { Collection } from "./collections";
 
 // ── The desk ────────────────────────────────────────────────────────────────
 
@@ -233,4 +233,28 @@ export function clipRows<Item extends RailItem>(rows: readonly Item[], limit: nu
 	const head = rows.slice(0, limit);
 	const active = rows.slice(limit).find(item => item.active);
 	return active ? [...head, active] : head;
+}
+
+export interface AgeGroup<Item extends RailItem = RailItem> {
+	readonly id: "today" | "yesterday" | "week" | "earlier";
+	readonly label: string;
+	readonly items: readonly Item[];
+}
+
+const DAYS_IN_WEEK = 7;
+
+export function groupByAge<Item extends RailItem>(items: readonly Item[], now: Date): readonly AgeGroup<Item>[] {
+	const startOfDay = (daysAgo: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo).getTime();
+	const today = startOfDay(0);
+	const yesterday = startOfDay(1);
+	const week = startOfDay(DAYS_IN_WEEK - 1);
+	const between = (from: number, until: number) =>
+		items.filter(item => itemTime(item) >= from && itemTime(item) < until);
+	const groups: readonly AgeGroup<Item>[] = [
+		{ id: "today", label: "Today", items: between(today, Number.POSITIVE_INFINITY) },
+		{ id: "yesterday", label: "Yesterday", items: between(yesterday, today) },
+		{ id: "week", label: "This week", items: between(week, yesterday) },
+		{ id: "earlier", label: "Earlier", items: between(Number.NEGATIVE_INFINITY, week) },
+	];
+	return groups.filter(group => group.items.length > 0);
 }

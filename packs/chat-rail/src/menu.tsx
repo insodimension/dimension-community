@@ -133,7 +133,7 @@ export function MenuShell({
 			onClose();
 			return;
 		}
-		const move = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+		const move = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : 0;
 		const edge = event.key === "Home" ? 0 : event.key === "End" ? -1 : undefined;
 		if (move === 0 && edge === undefined) return;
 		const items = [...event.currentTarget.querySelectorAll<HTMLElement>(ITEM_SELECTOR)];
@@ -165,6 +165,7 @@ export function MenuShell({
 export function MenuItem({
 	icon,
 	checked,
+	accent,
 	tone,
 	onSelect,
 	children,
@@ -172,6 +173,7 @@ export function MenuItem({
 	readonly icon?: ComponentProps<typeof Icon>["name"];
 	/** Present ⇒ a choice among siblings, drawn with a tick when it is the one. */
 	readonly checked?: boolean;
+	readonly accent?: string;
 	readonly tone?: "danger";
 	/** Receives the click, because "More actions" hands it to the host's own row
 	 *  menu, which opens where the pointer is. */
@@ -185,12 +187,14 @@ export function MenuItem({
 			aria-checked={checked}
 			className="erm-item"
 			data-tone={tone}
+			data-accent={accent}
 			onClick={onSelect}
 		>
 			<span className="erm-glyph" aria-hidden="true">
-				{checked ? <Icon name="check" size={13} strokeWidth={2} /> : icon ? <Icon name={icon} size={13} strokeWidth={1.8} /> : null}
+				{icon ? <Icon name={icon} size={13} strokeWidth={1.8} /> : null}
 			</span>
 			<span className="erm-label">{children}</span>
+			{checked ? <Icon name="check" size={13} strokeWidth={2} aria-hidden="true" /> : null}
 		</button>
 	);
 }
