@@ -69,7 +69,7 @@ export interface CodeSeam {
   /** A call is queued or running on the browser, or a task agent is driving it: nothing may close or freeze it under that work. */
   working(entry: CodeSeamEntry): boolean;
   /** Page work in the runtime's per-browser order. */
-  serialize<T>(entry: CodeSeamEntry, work: () => Promise<T>): Promise<T>;
+  serialize<T>(entry: CodeSeamEntry, session: string, work: () => Promise<T>): Promise<T>;
   onEnd(listener: EndListener): () => void;
   onViewed(listener: (browserId: string) => void): () => void;
   onContinued(listener: ContinueListener): () => void;
@@ -279,8 +279,8 @@ export class RuntimeCodeBrowsers implements CodeBrowserPort {
     if (this.#cmux.owns(browserId)) return await abortable(this.#cmux.openTab(browserId, o, signal), signal);
     const entry = this.#seam.require(browserId);
     // A browser the pack only attached to (the person's own Chrome, an application) hands over a page it already has; a Chromium of the pack's opens one.
-    if (this.#attachedEntry(entry)) return await abortable(this.#seam.serialize(entry, () => this.#adopt(entry, o, signal)), signal);
-    return await abortable(this.#seam.serialize(entry, async () => {
+    if (this.#attachedEntry(entry)) return await abortable(this.#seam.serialize(entry, o.session, () => this.#adopt(entry, o, signal)), signal);
+    return await abortable(this.#seam.serialize(entry, o.session, async () => {
       return await entry.driver.seat(o.session).openTab(o.url, {
         waitUntil: o.waitUntil ?? "load",
         timeoutMs: o.timeoutMs,
@@ -305,7 +305,7 @@ export class RuntimeCodeBrowsers implements CodeBrowserPort {
   async navigateTab(browserId: string, session: string, tabId: string, o: { url: string; waitUntil?: WaitUntil; timeoutMs: number }, signal: AbortSignal): Promise<TabRef> {
     if (this.#cmux.owns(browserId)) return await abortable(this.#cmux.navigateTab(browserId, tabId, o, signal), signal);
     const entry = this.#seam.require(browserId);
-    return await abortable(this.#seam.serialize(entry, () => entry.driver.seat(session).navigateTab(tabId, o.url, { waitUntil: o.waitUntil ?? "load", timeoutMs: o.timeoutMs, signal })), signal);
+    return await abortable(this.#seam.serialize(entry, session, () => entry.driver.seat(session).navigateTab(tabId, o.url, { waitUntil: o.waitUntil ?? "load", timeoutMs: o.timeoutMs, signal })), signal);
   }
 
   async findTab(browserId: string, session: string, match: string): Promise<TabRef | undefined> {
@@ -321,7 +321,7 @@ export class RuntimeCodeBrowsers implements CodeBrowserPort {
   async closeTab(browserId: string, session: string, tabId: string): Promise<void> {
     if (this.#cmux.owns(browserId)) return await this.#cmux.closeTab(browserId, tabId);
     const entry = this.#seam.require(browserId);
-    await this.#seam.serialize(entry, () => entry.driver.seat(session).closeTab(tabId));
+    await this.#seam.serialize(entry, session, () => entry.driver.seat(session).closeTab(tabId));
   }
 
   async setFrozen(browserId: string, session: string, tabId: string, frozen: boolean): Promise<void> {

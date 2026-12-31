@@ -110,6 +110,7 @@ import type { AttachTarget } from "./engines/attach.js";
 import { DEFAULT_SEAT, type EngineDriver, type EngineSeat, type EngineState, type EvalOutcome, type LiveFrame, type PageReader, type PasswordSource, type PerformOutcome, type UnsavedInput, type WaitCondition } from "./engines/types.js";
 import { AnnotationFiles } from "./annotation-file.js";
 import { clampRegion, MAX_FRAME_BYTES } from "./image.js";
+import { BrowserLanes } from "./lanes.js";
 import { type AdmittedInput, admitInput } from "./input.js";
 import { type Publication, cancel, confirm, isPending, prepare, publishRecord, requirePending, validateMode, validateRecipe, waitSettled } from "./publish.js";
 import { blockedReason, DEFAULT_READ_CHARS, MAX_READ_CHARS, READ_TIMEOUT_MS, readPolicy, TIMEOUT_REASON } from "./read.js";
@@ -273,6 +274,8 @@ interface StepDone { status: StepStatus; error?: string; credential?: Credential
 /** A dispatched action either completed or was reported `failed`/`unknown`, never a throw. */
 type Dispatched = { status: "completed"; credential?: CredentialUse; dialogs?: HandledDialog[] } | { status: "failed" | "unknown"; error: string };
 
+interface WorkOptions { evenIfClosed?: boolean; guard?: EffectGuard }
+
 /** A tab step after `admitTab`: `url`, when given, is already canonical. */
 interface PlannedTab { kind: "tab"; op: TabOp; tabId?: string; url?: string }
 
@@ -330,9 +333,8 @@ interface Entry {
 	wheelSeat: string | undefined;
 	release(): void;
 	frames: FrameRecord[];
-	/** Per-browser serializer: page reads and actions run in order. */
-	queue: Promise<unknown>;
-	/** The human's input batches, in order, apart from `queue`: input never waits for page work. */
+	lanes: BrowserLanes;
+	chatsWorkSideBySide: boolean;
 	inputQueue: Promise<unknown>;
 	closed: boolean;
 	/** The running or most recent task. */
@@ -379,7 +381,7 @@ interface Entry {
 	/** Set at launch when the browser build under this profile changed; handed to the opener once, by `open`. */
 	notice?: string;
 	/** The passive sign-in look: debounced after a page loads, one at a time, a miss on it looked at once more as the page is, once more as the browser closes. */
-	probe: { timer: NodeJS.Timeout | undefined; relook: NodeJS.Timeout | undefined; running: Promise<void> | undefined; again: boolean; seat: string };
+	probe: { timer: NodeJS.Timeout | undefined; relook: NodeJS.Timeout | undefined; running: Promise<void> | undefined; seat: string; settling: Set<string>; due: Set<string> };
 	/** Where the detail documents of what the human marks in this browser are kept: shared for a saved profile, its own throwaway folder otherwise. */
 	annotations: AnnotationFiles;
 	/** `performance.now()` when a call last reached this browser, from anyone: what the idle timeout and the least-recently-used order read. */
@@ -627,7 +629,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 				} catch (error) {
 					// Revoked authority must not prevent rollback of the entry this launch owns.
 					try {
-						await this.serialize(entry, () => this.teardown(entry), { evenIfClosed: true });
+						await this.alone(entry, () => this.teardown(entry), { evenIfClosed: true });
 					} catch (cleanupError) {
 						throw new AggregateError([error, cleanupError], "Browser open failed and owned browser cleanup could not be confirmed; its entry and profile lock remain held.");
 					}
@@ -695,10 +697,10 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			entry = {
 				browserId,
 				profile, engine, ownsProcess: ownsProcess(engine, attach), viewport: initial.viewport, driver, seats: new Map(), continued: new Map(), watching: new Map(), wheelSeat: undefined,
-				release, frames: [], queue: Promise.resolve(), inputQueue: Promise.resolve(), closed: false,
+				release, frames: [], lanes: new BrowserLanes(), chatsWorkSideBySide: engine === "chromium" && this.options.headless !== false, inputQueue: Promise.resolve(), closed: false,
 				task: null, worker: null, publish: null, secrets: new Set(), annotations,
 				openers, takenOver: false, starting: null, agentAt: null, look: profile === null || profile === RELAY_PROFILE ? null : resolveProfileMeta(profile, this.store.meta(profile)),
-				probe: { timer: undefined, relook: undefined, running: undefined, again: false, seat: launchingSeat },
+				probe: { timer: undefined, relook: undefined, running: undefined, seat: launchingSeat, settling: new Set(), due: new Set() },
 				lastUsed: performance.now(), viewers: 0, pending: 0, cells: 0, idle: undefined, retiring: undefined, closeFailed: false, wheelTimer: undefined,
 			};
 			if (code !== undefined) entry.code = code;
@@ -752,22 +754,21 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			fail("unknown_browser", "Unknown or already closed browserId.");
 		}
 		const mine = by === undefined ? undefined : openerKey(by);
-		let closed = false;
-		await this.serialize(entry, async () => {
+		const admitted = async (): Promise<void> => {
 			if (guard !== undefined) await guard();
 			guard?.assertCurrent();
-			if (mine !== undefined && by?.caller !== "app") {
-				// Not this hold's to give up (a caller that never opened this browser): nothing of anyone's is ended by it.
-				if (!entry.openers.has(mine)) return;
-				// Others still have work on it, the person is watching, or they have the wheel: stepping away leaves them alone. No refusal below
-				// may stop this — a chat is always free to leave, and what it leaves is another chat's tabs or the person's own hands.
-				if (entry.openers.size > 1 || entry.viewers > 0 || entry.takenOver) {
-					entry.openers.delete(mine);
-					await this.leaveSeat(entry, by?.session);
-					if (entry.openers.size === 0) this.watchUnheld(entry);
-					return;
-				}
-			}
+		};
+		if (mine !== undefined && by?.caller !== "app") {
+			const left = await this.onTab(entry, by?.session, async () => {
+				await admitted();
+				return await this.stepAway(entry, mine, by?.session);
+			}, { evenIfClosed: true });
+			if (left) return false;
+		}
+		let closed = false;
+		await this.alone(entry, async () => {
+			await admitted();
+			if (mine !== undefined && by?.caller !== "app" && (await this.stepAway(entry, mine, by?.session))) return;
 			if (!entry.closed) {
 				refuseWhilePublishing(entry, caller);
 				// An agent closing a browser the person took over would end what they are doing in it.
@@ -784,6 +785,17 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		// A throwaway browser's data is gone by the time its close resolves.
 		await Promise.allSettled(this.removals);
 		return closed;
+	}
+
+	private async stepAway(entry: Entry, mine: string, session: string | undefined): Promise<boolean> {
+		// Not this hold's to give up (a caller that never opened this browser): nothing of anyone's is ended by it.
+		if (!entry.openers.has(mine)) return true;
+		// may stop this — a chat is always free to leave, and what it leaves is another chat's tabs or the person's own hands.
+		if (entry.openers.size === 1 && entry.viewers === 0 && !entry.takenOver) return false;
+		entry.openers.delete(mine);
+		await this.leaveSeat(entry, session);
+		if (entry.openers.size === 0) this.watchUnheld(entry);
+		return true;
 	}
 
 	private async teardown(entry: Entry): Promise<void> {
@@ -834,7 +846,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		if (this.disposed) return;
 		clearTimeout(entry.idle);
 		entry.idle = setTimeout(() => {
-			void this.serialize(entry, () => this.teardown(entry), { evenIfClosed: true })
+			void this.alone(entry, () => this.teardown(entry), { evenIfClosed: true })
 				.then(() => Promise.allSettled(this.removals))
 				.catch((error: unknown) => console.error("A browser still would not close:", describe(error)));
 		}, Math.min(this.idleMs, CLOSE_RETRY_MS));
@@ -855,7 +867,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		const errors: string[] = [];
 		await this.closeReader().catch((err) => errors.push(describe(err)));
 		for (const entry of [...this.byId.values()]) {
-			await this.serialize(entry, () => this.teardown(entry), { evenIfClosed: true }).catch((err) =>
+			await this.alone(entry, () => this.teardown(entry), { evenIfClosed: true }).catch((err) =>
 				errors.push(describe(err)),
 			);
 		}
@@ -948,7 +960,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	private retire(entry: Entry, reason: string): Promise<void> {
 		entry.retiring ??= (async () => {
 			this.remember(entry.browserId, reason);
-			await this.serialize(entry, async () => {
+			await this.alone(entry, async () => {
 				if (!entry.closed) {
 					const lost = unsavedText(await this.unsavedOf(entry));
 					if (lost !== undefined) this.remember(entry.browserId, this.redact(entry, `${reason}. ${lost}`));
@@ -1024,7 +1036,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 
 	private dropIfLeft(entry: Entry, session: string): void {
 		if (entry.closed) return;
-		void this.serialize(entry, () => this.leaveSeat(entry, session)).catch((error: unknown) => console.error("A chat's tabs were not closed:", describe(error)));
+		void this.onTab(entry, session, () => this.leaveSeat(entry, session)).catch((error: unknown) => console.error("A chat's tabs were not closed:", describe(error)));
 	}
 
 	/** Look at `entry` again after `afterMs`. One timer per idle period, never one per call: a call only stamps `lastUsed`. */
@@ -1240,7 +1252,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			bindView: (session, browserId) => this.bindView(session, browserId),
 			hold: (entry) => this.holdWork(entry as Entry),
 			working: (entry) => this.working(entry as Entry),
-			serialize: (entry, work) => this.serialize(entry as Entry, work),
+			serialize: (entry, session, work) => this.onTab(entry as Entry, session, work),
 			onEnd: (listener) => {
 				this.endListeners.add(listener);
 				return () => void this.endListeners.delete(listener);
@@ -1261,7 +1273,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	// -----------------------------------------------------------------------
 
 	async state(browserId: string, guard?: EffectGuard, session?: string): Promise<BrowserState> {
-		return await this.serialize(this.require(browserId), async (entry) => this.redact(entry, await this.buildState(entry, this.seatOf(entry, session))), { guard });
+		return await this.onTab(this.require(browserId), session, async (entry) => this.redact(entry, await this.buildState(entry, this.seatOf(entry, session))), { guard });
 	}
 
 	watchFrames(browserId: string, session: string | undefined, onFrame: (frame: LiveFrame) => void, size?: "view" | { maxWidth: 480 | 1280 }): () => void {
@@ -1314,7 +1326,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	}
 
 	async frame(browserId: string, session?: string): Promise<BrowserFrame> {
-		return await this.serialize(this.require(browserId), async (entry) => {
+		return await this.onTab(this.require(browserId), session, async (entry) => {
 			const seat = this.seatOf(entry, session);
 			const before = await this.refreshState(entry, seat);
 			const revision = seat.revision;
@@ -1369,7 +1381,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		if (scale !== undefined && !(Number.isFinite(scale) && scale > 0 && scale <= 1)) fail("bad_shot", "scale must be above 0 and at most 1");
 		if (request.fullPage && request.selector !== undefined) fail("bad_shot", "pass fullPage or selector, not both");
 		const selector = request.selector === undefined ? undefined : requireReadSelector(request.selector);
-		return await this.serialize(this.require(browserId), async (entry) => {
+		return await this.onTab(this.require(browserId), session, async (entry) => {
 			const seat = this.seatOf(entry, session);
 			const state = await this.refreshState(entry, seat);
 			const picture = await seat.page.shotForModel({
@@ -1399,7 +1411,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	}
 
 	async snapshot(browserId: string, guard?: EffectGuard, session?: string): Promise<{ state: BrowserState; text: string }> {
-		return await this.serialize(this.require(browserId), async (entry) => {
+		return await this.onTab(this.require(browserId), session, async (entry) => {
 			const seat = this.seatOf(entry, session);
 			for (let attempt = 1; ; attempt += 1) {
 				await this.refreshState(entry, seat);
@@ -1417,7 +1429,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		if (!Array.isArray(regions) || regions.length === 0 || regions.length > MAX_ANNOTATION_REGIONS) {
 			fail("bad_region", `annotate needs between 1 and ${MAX_ANNOTATION_REGIONS} regions`);
 		}
-		return await this.serialize(entry, async () => {
+		return await this.onTab(entry, session, async () => {
 			const seat = this.seatOf(entry, session);
 			await this.refreshState(entry, seat);
 			const record = entry.frames.find((f) => f.id === frameId && f.seat === seat.key);
@@ -1465,7 +1477,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		for (const entry of [...this.byId.values()]) {
 			if (entry.worker && entry.taskSession === sessionId) await this.stopTask(entry);
 			if (releaseSessionHolds(entry, sessionId) && entry.openers.size === 0) this.watchUnheld(entry);
-			await this.serialize(entry, () => this.leaveSeat(entry, sessionId)).catch((error: unknown) => console.error("A session's tabs were not closed:", describe(error)));
+			await this.onTab(entry, sessionId, () => this.leaveSeat(entry, sessionId)).catch((error: unknown) => console.error("A session's tabs were not closed:", describe(error)));
 		}
 	}
 
@@ -1485,6 +1497,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			if (entry.taskSession === previous) entry.taskSession = successor;
 			if (entry.publish?.seat === previous) entry.publish.seat = successor;
 			if (entry.probe.seat === previous) entry.probe.seat = successor;
+			for (const chats of [entry.probe.settling, entry.probe.due]) if (chats.delete(previous)) chats.add(successor);
 			for (const frame of entry.frames) if (frame.seat === previous) frame.seat = successor;
 			if (entry.wheelSeat === previous) entry.wheelSeat = successor;
 			const seat = entry.seats.get(previous);
@@ -1500,6 +1513,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 					entry.watching.set(successor, (entry.watching.get(successor) ?? 0) + watched);
 				}
 			}
+			if (entry.chatsWorkSideBySide) entry.lanes.move(previous, successor);
 			entry.driver.moveSeat(previous, successor);
 		}
 	}
@@ -1854,9 +1868,14 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		if (this.disposed || entry.closed) return;
 		if (!entry.seats.has(seat)) return;
 		entry.probe.seat = seat;
+		entry.probe.settling.add(seat);
 		clearTimeout(entry.probe.timer);
 		clearTimeout(entry.probe.relook);
-		const timer = setTimeout(() => void this.probeLoaded(entry), PROBE_DEBOUNCE_MS);
+		const timer = setTimeout(() => {
+			for (const chat of entry.probe.settling) entry.probe.due.add(chat);
+			entry.probe.settling.clear();
+			void this.probeLoaded(entry);
+		}, PROBE_DEBOUNCE_MS);
 		timer.unref();
 		entry.probe.timer = timer;
 	}
@@ -1880,18 +1899,15 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	 */
 	private async probeLoaded(entry: Entry, missed?: MissedPage): Promise<void> {
 		const { probe } = entry;
-		if (probe.running !== undefined) {
-			if (missed === undefined) probe.again = true;
-			return;
-		}
+		if (probe.running !== undefined) return;
 		probe.running = (async () => {
 			try {
-				let relook = missed;
-				do {
-					probe.again = false;
-					await this.probeOnce(entry, relook === undefined ? this.pageSettleMs : 0, false, relook);
-					relook = undefined;
-				} while (probe.again && !entry.closed && !this.disposed);
+				if (missed !== undefined) await this.probeOnce(entry, missed.seat, 0, false, missed);
+				for (const seat of probe.due) {
+					if (entry.closed || this.disposed) break;
+					probe.due.delete(seat);
+					await this.probeOnce(entry, seat, this.pageSettleMs, false);
+				}
 			} finally {
 				probe.running = undefined;
 			}
@@ -1912,7 +1928,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			timer = setTimeout(resolve, PROBE_CLOSE_MS);
 		});
 		try {
-			await Promise.race([(async () => { await entry.probe.running; await this.probeOnce(entry, 0, true); })(), giveUp]);
+			await Promise.race([(async () => { await entry.probe.running; await this.probeOnce(entry, entry.probe.seat, 0, true); })(), giveUp]);
 		} finally {
 			clearTimeout(timer);
 		}
@@ -1923,12 +1939,12 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	 * its account, or signed out where that decides), any other public site is only "visited". Nothing here throws:
 	 * a page that changed under a read, or a browser going away, is simply not observed this time.
 	 */
-	private async probeOnce(entry: Entry, settleMs: number, closing: boolean, relook?: MissedPage): Promise<void> {
+	private async probeOnce(entry: Entry, key: string, settleMs: number, closing: boolean, relook?: MissedPage): Promise<void> {
 		const profile = entry.profile;
 		if (profile === null || profile === RELAY_PROFILE) return;
 		let looked: string | undefined;
 		try {
-			const seat = entry.seats.get(relook?.seat ?? entry.probe.seat);
+			const seat = entry.seats.get(key);
 			const page = seat?.page;
 			if (seat === undefined || page === undefined) return;
 			const before = await page.state();
@@ -2005,7 +2021,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		const entry = this.require(browserId);
 		const size = normalizeViewport(viewport);
 		const ratio = Number.isFinite(scale) ? Math.min(2, Math.max(1, Math.round(scale * 4) / 4)) : 1;
-		return await this.serialize(entry, async () => {
+		return await this.onTab(entry, session, async () => {
 			const seat = this.seatOf(entry, session);
 			await seat.page.resize(size, ratio);
 			return this.redact(entry, await this.buildState(entry, seat));
@@ -2020,7 +2036,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 
 	async tab(browserId: string, request: TabRequest, caller?: ToolCaller, session?: string): Promise<BrowserState> {
 		const entry = this.require(browserId);
-		return await this.serialize(entry, async () => {
+		return await this.onTab(entry, session, async () => {
 			admitCaller(entry, caller);
 			const seat = this.seatOf(entry, session);
 			const planned = admitTab(request);
@@ -2050,7 +2066,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 
 	async act(browserId: string, input: BrowserAction, caller?: ToolCaller, session?: string, guard?: EffectGuard, opening = false): Promise<ActionResult> {
 		const entry = this.require(browserId);
-		return await this.serialize(entry, async () => {
+		return await this.onTab(entry, session, async () => {
 			admitCaller(entry, caller, !opening);
 			const seat = this.seatOf(entry, session);
 			const action = this.admit(entry, input, caller);
@@ -2070,7 +2086,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 
 	async upload(browserId: string, request: UploadRequest, caller?: ToolCaller, session?: string, guard?: EffectGuard): Promise<ActionResult> {
 		const entry = this.require(browserId);
-		return await this.serialize(entry, async () => {
+		return await this.onTab(entry, session, async () => {
 			admitCaller(entry, caller);
 			if (caller === "app") fail("bad_action", "upload is the agent's: the person picks files with the page's own picker");
 			const seat = this.seatOf(entry, session);
@@ -2109,7 +2125,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	async actMany(browserId: string, steps: readonly BatchStep[], caller?: ToolCaller, session?: string, guard?: EffectGuard): Promise<ActManyResult> {
 		const entry = this.require(browserId);
 		if (!Array.isArray(steps) || steps.length < 1 || steps.length > MAX_BATCH_STEPS) fail("bad_action", `actions must be 1-${MAX_BATCH_STEPS} steps`);
-		return await this.serialize(entry, async () => {
+		return await this.onTab(entry, session, async () => {
 			admitCaller(entry, caller);
 			const seat = this.seatOf(entry, session);
 			const plan = steps.map((step) => this.admitStep(entry, step, caller));
@@ -2291,7 +2307,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	async wait(browserId: string, request: WaitRequest, caller?: ToolCaller, session?: string): Promise<WaitResult> {
 		const entry = this.require(browserId);
 		const { condition, timeoutMs } = validateWait(request);
-		return await this.serialize(entry, async () => {
+		return await this.onTab(entry, session, async () => {
 			admitCaller(entry, caller);
 			const seat = this.seatOf(entry, session);
 			const held = await seat.page.waitFor(condition, timeoutMs, (value) => this.redact(entry, value));
@@ -2302,7 +2318,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	async inspect(browserId: string, selector: string, guard?: EffectGuard, session?: string): Promise<InspectResult> {
 		const entry = this.require(browserId);
 		const css = requireReadSelector(selector);
-		return await this.serialize(entry, async () => this.redact(entry, (await this.seatOf(entry, session).page.inspect(css)) ?? { found: false as const }), { guard });
+		return await this.onTab(entry, session, async () => this.redact(entry, (await this.seatOf(entry, session).page.inspect(css)) ?? { found: false as const }), { guard });
 	}
 
 	// -----------------------------------------------------------------------
@@ -2347,7 +2363,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		const maxSteps = Math.min(MAX_TASK_STEPS, Math.max(1, Math.floor(request.maxSteps ?? DEFAULT_TASK_STEPS)));
 		if (request.credential !== undefined) credentialOrigin(request.credential.origin);
 
-		return await this.serialize(entry, async () => {
+		return await this.alone(entry, async () => {
 			if (entry.worker) fail("task_running", "a task is already running on this browser");
 			refuseWhilePublishing(entry, caller);
 			refuseWhileTakenOver(entry, caller);
@@ -2420,8 +2436,6 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			entry.task = run;
 			entry.worker = { process: worker, finished };
 			this.wake(entry.browserId);
-			// Returned wrapped so the serializer is released now: the task runs
-			// outside the page queue, and frames keep flowing while it works.
 			return { run, finished };
 			} catch (error) {
 				endpoint?.close();
@@ -2482,7 +2496,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		const profile = this.savedProfile(entry, "publishing");
 		const valid = validateRecipe(recipe);
 		const selected = validateMode(mode);
-		return await this.serialize(entry, async () => {
+		return await this.alone(entry, async () => {
 			refuseWhileBusy(entry, caller);
 			// Even from the View: a check or a second post would navigate away from the page awaiting confirmation.
 			if (isPending(entry.publish)) {
@@ -2516,7 +2530,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 
 	async confirmPublish(browserId: string, publishId: string, caller?: ToolCaller, guard?: EffectGuard): Promise<PublishRecord> {
 		const entry = this.require(browserId);
-		return await this.serialize(entry, async () => {
+		return await this.alone(entry, async () => {
 			const publication = requirePending(entry.publish, publishId);
 			refuseWhileTakenOver(entry, caller);
 			if (entry.task?.status === "running") {
@@ -2534,7 +2548,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 
 	async cancelPublish(browserId: string, publishId: string, guard?: EffectGuard): Promise<PublishRecord> {
 		const entry = this.require(browserId);
-		return await this.serialize(entry, async () => {
+		return await this.alone(entry, async () => {
 			const publication = requirePending(entry.publish, publishId);
 			cancel(publication);
 			return this.redact(entry, publishRecord(publication));
@@ -2626,18 +2640,17 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		fail("unknown_browser", why === undefined ? "unknown or already closed browserId" : `unknown or already closed browserId: ${why}`);
 	}
 
-	/**
-	 * All page work for one browser runs strictly in order, never concurrently.
-	 * The closed check is re-taken when the work actually starts: the browser
-	 * may have been closed (or have crashed) while this call sat in the queue.
-	 */
-	private serialize<T>(
-		entry: Entry,
-		work: (entry: Entry) => Promise<T>,
-		options: { evenIfClosed?: boolean; guard?: EffectGuard } = {},
-	): Promise<T> {
+	private onTab<T>(entry: Entry, session: string | undefined, work: (entry: Entry) => Promise<T>, options: WorkOptions = {}): Promise<T> {
+		return entry.lanes.tab(entry.chatsWorkSideBySide ? session ?? DEFAULT_SEAT : DEFAULT_SEAT, this.admitted(entry, work, options));
+	}
+
+	private alone<T>(entry: Entry, work: (entry: Entry) => Promise<T>, options: WorkOptions = {}): Promise<T> {
+		return entry.lanes.alone(this.admitted(entry, work, options));
+	}
+
+	private admitted<T>(entry: Entry, work: (entry: Entry) => Promise<T>, options: WorkOptions): () => Promise<T> {
 		entry.pending += 1;
-		const run = async (): Promise<T> => {
+		return async () => {
 			try {
 				if (entry.closed && !options.evenIfClosed) this.refuseGone(entry.browserId);
 				const authorization = options.guard?.();
@@ -2652,9 +2665,6 @@ export class BrowserRuntime implements BrowserRuntimePort {
 				entry.lastUsed = performance.now();
 			}
 		};
-		const next = entry.queue.then(run, run);
-		entry.queue = next.catch(() => undefined);
-		return next;
 	}
 
 	private async refreshState(entry: Entry, seat: Seat): Promise<EngineState> {

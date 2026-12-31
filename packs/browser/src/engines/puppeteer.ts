@@ -833,6 +833,7 @@ class PuppeteerDriver implements EngineDriver {
 	/** The launch tab while it is still blank and has not been handed to a code worker (`openTab` with `reuseBlank`); then undefined. */
 	#fresh: Tab | undefined;
 	#opensInFlight = 0;
+	#tabStripTail: Promise<unknown> = Promise.resolve();
 	readonly #deferredOpenTargets = new Set<Target>();
 
 	/** Exact IDs we created but could not yet register or confirm reclaimed. */
@@ -906,14 +907,16 @@ class PuppeteerDriver implements EngineDriver {
 		this.#seats.delete(key);
 		for (const [claim, holder] of this.#taskClaims) if (holder === seat) this.#taskClaims.delete(claim);
 		await this.#silence(seat);
-		const leaving = this.#tabsOf(seat);
-		if (leaving.length === 0) return;
-		const keepsBrowser = this.#tabs.some((tab) => tab.seat !== seat && !tab.foreign);
-		if (!keepsBrowser && (this.#ownsBrowser || leaving.some((tab) => !tab.foreign))) await this.#openKeepAlive();
-		await Promise.all(leaving.map(async (tab) => {
-			if (tab.foreign) this.#forget(tab);
-			else await tab.page.close().catch(() => undefined);
-		}));
+		await this.#inTabStripOrder(async () => {
+			const leaving = this.#tabsOf(seat);
+			if (leaving.length === 0 || this.#closed) return;
+			const keepsBrowser = this.#tabs.some((tab) => tab.seat !== seat && !tab.foreign);
+			if (!keepsBrowser && (this.#ownsBrowser || leaving.some((tab) => !tab.foreign))) await this.#openKeepAlive();
+			await Promise.all(leaving.map(async (tab) => {
+				if (tab.foreign) this.#forget(tab);
+				else await tab.page.close().catch(() => undefined);
+			}));
+		});
 	}
 
 	moveSeat(from: string, to: string): void {
@@ -1966,6 +1969,37 @@ class PuppeteerDriver implements EngineDriver {
 
 	async #openTab(seat: Seat, url?: string, options: OpenTabOptions = {}, guard?: EffectGuard): Promise<TabRef> {
 		this.#assertOpen();
+		const tab = await this.#inTabStripOrder(() => this.#newTab(seat, options, guard));
+		if (options.dialogs !== undefined) tab.dialogs.policy = options.dialogs;
+		if (url === undefined) return await this.#refOf(tab);
+		if (guard !== undefined) {
+			try {
+				await this.#goto(tab, url, options, guard);
+				const historyAdmission = guard();
+				if (historyAdmission !== undefined) await historyAdmission;
+				guard.assertCurrent();
+				await tab.cdp.send("Page.resetNavigationHistory");
+			} catch (error) {
+				if (error instanceof ActionNotDispatched) throw new Error(`tab creation or activation may have occurred: ${describe(error)}`);
+				throw error;
+			}
+			return await this.#refOf(tab);
+		}
+		await this.#goto(tab, url, options);
+		// A tab opened at a URL starts there: the blank page it was born on is
+		// not a place "back" should lead to.
+		await tab.cdp.send("Page.resetNavigationHistory").catch(() => undefined);
+		return await this.#refOf(tab);
+	}
+
+	#inTabStripOrder<T>(work: () => Promise<T>): Promise<T> {
+		const next = this.#tabStripTail.then(work);
+		this.#tabStripTail = next.catch(() => undefined);
+		return next;
+	}
+
+	async #newTab(seat: Seat, options: OpenTabOptions = {}, guard?: EffectGuard): Promise<Tab> {
+		this.#assertOpen();
 		if (guard !== undefined) {
 			let effectsStarted = false;
 			let delegated = false;
@@ -2018,15 +2052,7 @@ class PuppeteerDriver implements EngineDriver {
 					this.#releaseKeepAlive();
 					await this.#activate(seat, tab, guard);
 				}
-				if (options.dialogs !== undefined) tab.dialogs.policy = options.dialogs;
-				if (url !== undefined) {
-					await this.#goto(tab, url, options, guard);
-					const historyAdmission = guard();
-					if (historyAdmission !== undefined) await historyAdmission;
-					guard.assertCurrent();
-					await tab.cdp.send("Page.resetNavigationHistory");
-				}
-				return await this.#refOf(tab);
+				return tab;
 			} catch (error) {
 				// Before registration we still own the exact created target: reclaim
 				// it as compensation. Afterwards retain it for state/explicit close.
@@ -2042,28 +2068,21 @@ class PuppeteerDriver implements EngineDriver {
 				if (creating) await this.#endOpen();
 			}
 		}
+		options.signal?.throwIfAborted();
 		const fresh = options.reuseBlank === true && this.#fresh?.seat === seat ? this.#fresh : undefined;
-		let tab: Tab;
 		if (fresh !== undefined && !fresh.page.isClosed() && fresh.page.url() === "about:blank") {
 			this.#fresh = undefined;
-			tab = fresh;
-			await this.#activate(seat, tab);
-		} else {
-			tab = await this.#opening(async () => {
-				const page = await this.#browser.newPage(this.#newPageOptions());
-				const adopted = await this.#adopt(page.target(), seat, true);
-				if (!adopted) fail("tab_closed", "the new tab closed before it could be shown");
-				return adopted;
-			});
-			this.#releaseKeepAlive();
+			await this.#activate(seat, fresh);
+			return fresh;
 		}
-		if (options.dialogs !== undefined) tab.dialogs.policy = options.dialogs;
-		if (url === undefined) return await this.#refOf(tab);
-		await this.#goto(tab, url, options);
-		// A tab opened at a URL starts there: the blank page it was born on is
-		// not a place "back" should lead to.
-		await tab.cdp.send("Page.resetNavigationHistory").catch(() => undefined);
-		return await this.#refOf(tab);
+		const tab = await this.#opening(async () => {
+			const page = await this.#browser.newPage(this.#newPageOptions());
+			const adopted = await this.#adopt(page.target(), seat, true);
+			if (!adopted) fail("tab_closed", "the new tab closed before it could be shown");
+			return adopted;
+		});
+		this.#releaseKeepAlive();
+		return tab;
 	}
 
 	async #tabRefs(seat: Seat): Promise<TabRef[]> {
@@ -2164,10 +2183,14 @@ class PuppeteerDriver implements EngineDriver {
 
 	async #activateTab(seat: Seat, tabId: string, guard?: EffectGuard): Promise<void> {
 		this.#assertOpen();
-		await this.#activate(seat, this.#ownTab(seat, tabId), guard);
+		await this.#inTabStripOrder(() => this.#activate(seat, this.#ownTab(seat, tabId), guard));
 	}
 
-	async #closeTab(seat: Seat, tabId: string, guard?: EffectGuard): Promise<void> {
+	#closeTab(seat: Seat, tabId: string, guard?: EffectGuard): Promise<void> {
+		return this.#inTabStripOrder(() => this.#endTab(seat, tabId, guard));
+	}
+
+	async #endTab(seat: Seat, tabId: string, guard?: EffectGuard): Promise<void> {
 		this.#assertOpen();
 		const tab = this.#ownTab(seat, tabId);
 		if (guard !== undefined) {
@@ -2177,7 +2200,7 @@ class PuppeteerDriver implements EngineDriver {
 			try {
 				if (!tab.foreign && this.#tabs.length === 1) {
 					delegated = true;
-					await this.#openTab(seat, undefined, {}, guard);
+					await this.#newTab(seat, {}, guard);
 					effectsStarted = true;
 				}
 				const next = this.#neighbour(tab);
@@ -2223,7 +2246,7 @@ class PuppeteerDriver implements EngineDriver {
 			this.#forget(tab);
 			return;
 		}
-		if (this.#tabs.length === 1) await this.#openTab(seat);
+		if (this.#tabs.length === 1) await this.#newTab(seat);
 		await tab.page.close();
 		this.#forget(tab);
 	}

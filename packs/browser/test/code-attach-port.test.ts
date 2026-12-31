@@ -64,7 +64,7 @@ describe("which page of an attached browser a cell gets", () => {
     const ref = { tabId: "t", targetId: "t", url: "about:blank", title: "", active: true };
     const seat = { adoptTab: async (call: AdoptCall) => (adopted.push(call), ref), setDialogPolicy: () => undefined, navigateTab: async () => ref };
     const entry = { browserId: "b", code: { idleMs: 1, persist: false, kind }, driver: { seat: () => seat } };
-    const seam = { require: () => entry, serialize: async <T>(_entry: unknown, work: () => Promise<T>) => await work() } as unknown as CodeSeam;
+    const seam = { require: () => entry, serialize: async <T>(_entry: unknown, _session: string, work: () => Promise<T>) => await work() } as unknown as CodeSeam;
     return { port: new RuntimeCodeBrowsers(seam), adopted };
   }
 

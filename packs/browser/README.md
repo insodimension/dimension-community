@@ -422,8 +422,8 @@ runs only in a throwaway browser (`eval_needs_throwaway` otherwise).
 
 ### One call for a job
 
-`browser_act({ browserId, actions })` runs 1–25 steps in order under one lock
-(another caller's action cannot land between two of them), checks every step
+`browser_act({ browserId, actions })` runs 1–25 steps in order, holding your
+chat's own tabs (no other call on them lands between two steps), checks every step
 before the first runs, stops at the first that is not `completed`, and answers
 once with where the page is now: `{ status, completed, url, title }`, plus
 `steps` and `error` when one stopped it, `dialogs`, `credentials`, `values` and
@@ -435,6 +435,19 @@ timeout stops the batch as `timeout`), `tab` (`op`: new, activate, close) and
 the batch). A batch takes no new step after 20 s, because hosts time a call out
 and a caller that never heard back would send the same submit again: it answers
 `timeout` and the rest is sent in a new call. `browser_act` has no upload step.
+
+### Who waits for whom
+
+Chats that share a saved profile work side by side: a call waits only for the
+earlier calls of its own chat, so one chat's `wait` or slow page holds nobody
+else's click, read or screenshot. Opening, raising and closing a tab take a short
+turn across the whole browser; loading the page in it does not. Closing the
+browser, preparing, submitting or cancelling a post and starting a task run
+alone: after everything asked for before them, before everything asked for
+after. A person taking over waits for nobody: no chat's next step starts from
+that moment. A browser with a window on the screen
+(`DIMENSION_BROWSER_HEADLESS=false`) and your own Chrome (`chrome-relay`) keep one
+line for all page work, because their tabs share one front.
 
 ### Uploading files
 
