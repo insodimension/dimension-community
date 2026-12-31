@@ -29,10 +29,11 @@ function site(): { url(path: string): string; asked: string[] } {
 			const [, kind, name = ""] = pathname.split("/");
 			if (kind === "tab") {
 				const colour = name === "a" ? "rgb(255,0,0)" : "rgb(0,0,255)";
-				return html(`<body style="margin:0;background:${colour}"><input id="field"><p id="who">${name}</p><script>
+				return html(`<body style="margin:0;background:${colour}"><input id="field"><p id="who">${name}</p><p id="drawn" style="color:transparent"></p><script>
 					window.frames_ = 0; window.blurs = 0;
 					addEventListener("blur", () => { window.blurs += 1; });
-					const draw = () => { window.frames_ += 1; requestAnimationFrame(draw); }; draw();
+					const drawn = document.getElementById("drawn");
+					const draw = () => { window.frames_ += 1; drawn.textContent = "frames:" + window.frames_ + " blurs:" + window.blurs + " focus:" + document.hasFocus(); requestAnimationFrame(draw); }; draw();
 				</script>`);
 			}
 			if (kind === "set") return html(`<script>localStorage.setItem("who", "${name}"); sessionStorage.setItem("who", "${name}");</script>stored ${name}`, { "set-cookie": `who=${name}; Path=/` });
@@ -109,6 +110,13 @@ describeWithChrome("agents side by side in a real Chrome", () => {
 				await runtime.act(browserId, { kind: "click", selector: "#field" }, "model", chat);
 			}
 			await go(runtime, browserId, "c", url("/tab/c"));
+			const page = async (chat: string): Promise<{ frames: number; blurs: number; focus: boolean }> => {
+				const { text } = await runtime.snapshot(browserId, undefined, chat);
+				const seen = /frames:(\d+) blurs:(\d+) focus:(true|false)/.exec(text);
+				if (seen === null) throw new Error(`${chat}'s page does not say what it drew: ${text}`);
+				return { frames: Number(seen[1]), blurs: Number(seen[2]), focus: seen[3] === "true" };
+			};
+			const before = { a: await page("a"), b: await page("b") };
 
 			let working = true;
 			const strip = (async () => {
@@ -134,13 +142,17 @@ describeWithChrome("agents side by side in a real Chrome", () => {
 				return { colours };
 			};
 			const [a, b] = await Promise.all([type("a"), type("b")]);
+			const after = { a: await page("a"), b: await page("b") };
 			working = false;
 			expect(await strip).toBeGreaterThan(0);
+			console.log("two tabs of one Chrome while both typed:", JSON.stringify({ before, after }));
 
 			for (const chat of ["a", "b"] as const) {
 				const seen = await runtime.snapshot(browserId, undefined, chat);
 				expect(seen.state.tabs).toHaveLength(1);
 				expect(seen.text).toContain(typed[chat]);
+				expect(after[chat].frames).toBeGreaterThan(before[chat].frames);
+				expect(after[chat]).toMatchObject({ blurs: before[chat].blurs, focus: true });
 			}
 			expect(a.colours.filter((picture) => b.colours.includes(picture))).toEqual([]);
 			expect(new Set([...a.colours, ...b.colours]).size).toBeGreaterThan(2);
