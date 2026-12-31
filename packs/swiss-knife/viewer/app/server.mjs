@@ -23612,7 +23612,7 @@ var StdioServerTransport = class {
 // src/server.ts
 import { readdir as readdir2, readFile as readFile3 } from "node:fs/promises";
 import { homedir as homedir2 } from "node:os";
-import { extname as extname2, join as join6 } from "node:path";
+import { extname as extname2, join as join7 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // ../../../../packages/sdk/src/artifactory/artifactory-decl.ts
@@ -33939,9 +33939,21 @@ import { createHash as createHash2, createHmac, randomBytes as randomBytes2 } fr
 import { constants as constants3 } from "node:fs";
 import { open as open3, readFile, realpath as realpath2 } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname as dirname3, isAbsolute as isAbsolute2, join as join3, parse as parse3, relative } from "node:path";
+import { dirname as dirname4, isAbsolute as isAbsolute2, join as join4, parse as parse3, relative } from "node:path";
 import { createServer } from "node:http";
 import { pipeline } from "node:stream/promises";
+
+// ../src/large-copy-file.ts
+import { utimes } from "node:fs/promises";
+import { basename as basename5, dirname as dirname3, join as join3, sep } from "node:path";
+var LARGE_COPY_FOLDER = join3("presented", "blobs");
+var COPY_NAME = /^[a-f0-9]{64}\.[a-z0-9][a-z0-9._-]{0,31}$/;
+function isLargeCopyFile(path3) {
+  return COPY_NAME.test(basename5(path3)) && dirname3(path3).endsWith(`${sep}${LARGE_COPY_FOLDER}`);
+}
+async function markUsed(path3, mtimeMs) {
+  await utimes(path3, Date.now() / 1e3, mtimeMs / 1e3);
+}
 
 // src/page-recordings.ts
 var MAX_PAGE_RECORDINGS = 256;
@@ -34027,6 +34039,10 @@ var MAX_THUMB_CALLERS = 64;
 function matchesRevision(info, size, mtimeMs) {
   return info.size === size && info.mtimeMs === mtimeMs;
 }
+async function markPlaying(lease) {
+  if (!isLargeCopyFile(lease.path)) return;
+  await markUsed(lease.path, lease.mtimeMs).catch(() => void 0);
+}
 async function admitRecording(fence, path3, size, mtimeMs, meta3) {
   const verdict = await fence.check(path3, meta3);
   if (!verdict.ok) throw new Error(verdict.reason);
@@ -34063,7 +34079,7 @@ async function presentedFrom(copy, size, origin) {
 }
 function lendsFolder(folder, home) {
   if (parse3(folder).root === folder || insideRoot(home, folder, process.platform)) return false;
-  return UNLENT_HOME_FOLDERS.every((name) => relative(join3(home, name), folder) !== "");
+  return UNLENT_HOME_FOLDERS.every((name) => relative(join4(home, name), folder) !== "");
 }
 async function admitPage(fence, path3, meta3, origin, home) {
   const verdict = await fence.check(path3, meta3);
@@ -34072,7 +34088,7 @@ async function admitPage(fence, path3, meta3, origin, home) {
   if (detectKind(verdict.real, page.bytes.subarray(0, KIND_HEAD_BYTES), page.size) !== "html") throw new Error("This file is not a page.");
   const recordings = pageRecordings(page.bytes.toString("utf8"));
   if (recordings.size === 0) return void 0;
-  const folder = dirname3(origin === void 0 ? verdict.real : await presentedFrom(verdict.real, page.size, origin));
+  const folder = dirname4(origin === void 0 ? verdict.real : await presentedFrom(verdict.real, page.size, origin));
   if (!lendsFolder(folder, home)) throw new Error("A page in a home, Downloads or Desktop folder, or at a drive's root, does not lend its recordings.");
   return { kind: "page", path: verdict.real, folder, recordings, meta: meta3, responses: /* @__PURE__ */ new Set(), lastSeen: 0 };
 }
@@ -34148,7 +34164,7 @@ async function streamRecording(req, res, lease) {
 async function streamPageRecording(req, res, page, route) {
   const segments = routeSegments(route);
   if (segments === void 0 || !page.recordings.has(segments.join("/"))) return false;
-  const real = await realpath2(join3(page.folder, ...segments)).catch(() => void 0);
+  const real = await realpath2(join4(page.folder, ...segments)).catch(() => void 0);
   if (real === void 0 || !insideRoot(real, page.folder, process.platform) || denyReason(real) !== void 0) return false;
   const file2 = await open3(real, OPEN_FLAGS2).catch(() => void 0);
   if (file2 === void 0) return false;
@@ -34313,6 +34329,7 @@ async function startMediaServer(fence, now = Date.now, thumbPath, home = homedir
     async acquire(path3, size, mtimeMs, meta3, token) {
       const lease = await hold(token, () => admitRecording(fence, path3, size, mtimeMs, meta3));
       if (lease === void 0) throw new Error("Recording opening was cancelled.");
+      await markPlaying(lease);
       return { url: `${origin}/media/${token}`, token, mime: lease.mime };
     },
     async acquirePage(path3, meta3, token, from) {
@@ -34324,6 +34341,7 @@ async function startMediaServer(fence, now = Date.now, thumbPath, home = homedir
       const lease = leases.get(token);
       if (lease !== void 0) {
         lease.lastSeen = now();
+        if (lease.kind === "recording") void markPlaying(lease);
         return true;
       }
       return pendingAdmissions.has(token);
@@ -34932,7 +34950,7 @@ var HostClient = class {
 };
 
 // src/share/hosts.ts
-import { join as join4 } from "node:path";
+import { join as join5 } from "node:path";
 
 // src/share/fs-json.ts
 var StoredFileError = class extends Error {
@@ -35041,7 +35059,7 @@ var HostStore = class {
   path;
   #queue = Promise.resolve();
   constructor(home) {
-    this.path = join4(home, "artifacts", "hosts.json");
+    this.path = join5(home, "artifacts", "hosts.json");
   }
   async read() {
     return await readJsonFile(this.path, hostsFileSchema, { holdsSecret: true }) ?? { hosts: [] };
@@ -36421,7 +36439,7 @@ var P2pRuntime = class {
 
 // src/share/p2p-store.ts
 import { readdir } from "node:fs/promises";
-import { join as join5 } from "node:path";
+import { join as join6 } from "node:path";
 var STATE_ID_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
 var shareStateSchema = external_exports.object({
   version: external_exports.number().int().positive(),
@@ -36441,12 +36459,12 @@ var P2pStore = class {
   #dir;
   #tunnelPath;
   constructor(home) {
-    this.#dir = join5(home, "artifacts", "p2p");
-    this.#tunnelPath = join5(home, "artifacts", "tunnel.json");
+    this.#dir = join6(home, "artifacts", "p2p");
+    this.#tunnelPath = join6(home, "artifacts", "tunnel.json");
   }
   #sharePath(id2) {
     if (!STATE_ID_PATTERN.test(id2)) throw new StoredFileError("a share id contains characters that cannot name a file");
-    return join5(this.#dir, `${id2}.json`);
+    return join6(this.#dir, `${id2}.json`);
   }
   async readShare(id2) {
     try {
@@ -37264,7 +37282,7 @@ async function createViewerServer(options2 = {}) {
     await Promise.all([media?.close(), share?.close()]);
   }
   try {
-    const html = await readFile3(join6(viewDir, "index.html"), "utf8");
+    const html = await readFile3(join7(viewDir, "index.html"), "utf8");
     media = await startMediaServer(fence, Date.now, (ref, id2) => library.thumbPath(ref, id2));
     server2.server.setNotificationHandler(
       external_exports.object({ method: external_exports.literal(ARTIFACTORY_HOST_CONTEXT_ENDED_METHOD), params: external_exports.object({ sessionId: external_exports.string() }).passthrough() }),
@@ -37290,7 +37308,7 @@ async function registerViewer(server2, { fence, html, viewDir, media, library, w
     if (!entry.isFile() || entry.name === "index.html") continue;
     const mimeType = MIME[extname2(entry.name)];
     if (mimeType === void 0) throw new Error(`Unsupported viewer View asset: ${entry.name}`);
-    const path3 = join6(entry.parentPath, entry.name);
+    const path3 = join7(entry.parentPath, entry.name);
     const relative2 = path3.slice(viewDir.replace(/[\\/]$/, "").length + 1).replaceAll("\\", "/");
     const uri = `ui://viewer/${relative2}`;
     server2.registerResource(relative2, uri, { mimeType }, async () => {

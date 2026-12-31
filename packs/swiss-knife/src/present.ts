@@ -10,8 +10,10 @@
 // has asked for it: at most `MAX_PRESENTED_ITEMS` paths are looked at; a file is
 // read for its first `HEAD_BYTES`, an image whole up to `MAX_THUMB_SOURCE_BYTES`
 // and a file the Viewer could open as a copy whole up to `MAX_SNAPSHOT_BYTES`,
-// one at a time; the thumbnails of a result share one `MAX_RESULT_THUMB_BYTES`
-// budget and the copies one `MAX_RESULT_SNAPSHOT_BYTES`. A path the tool refuses never
+// one at a time; a larger one is streamed to its copy (`large-copy.ts`), never held
+// whole. The thumbnails of a result share one `MAX_RESULT_THUMB_BYTES` budget, the
+// copies one `MAX_RESULT_SNAPSHOT_BYTES` and the large copies one
+// `MAX_RESULT_LARGE_BYTES`. A path the tool refuses never
 // costs a read, and a file whose copy the Viewer would refuse is read only for its first
 // block (or, as an image, for its thumbnail).
 //
@@ -28,7 +30,7 @@
 import { constants, type Stats } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { open, realpath, stat } from "node:fs/promises";
-import { basename, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import {
 	classifyFile,
 	formatByteSize,
@@ -39,6 +41,7 @@ import {
 	type PresentedSnapshot,
 } from "@dimension/sdk/presentation";
 import { blobCopyExtension, denyReason, textRefusal as windowsSpellingRefusal } from "../viewer/src/fence";
+import type { LargeCopies, LargeSource } from "./large-copy";
 import { imageFacts, MAX_THUMB_BYTES, MAX_THUMB_SOURCE_BYTES, type Thumbnail } from "./thumbnail";
 
 /** Bytes of a file's start read to classify it. */
@@ -47,6 +50,8 @@ const HEAD_BYTES = 512;
 const MAX_RESULT_THUMB_BYTES = 600 * 1024;
 export const MAX_SNAPSHOT_BYTES = 25 * 1024 * 1024;
 export const MAX_RESULT_SNAPSHOT_BYTES = 100 * 1024 * 1024;
+/** What the copies over `MAX_SNAPSHOT_BYTES` of one result may take: the call waits while they are written. */
+export const MAX_RESULT_LARGE_BYTES = 4 * 1024 ** 3;
 /** Code points of a requested path, or of a file name, quoted back in the result. */
 const MAX_ECHO = 200;
 const SVG = "image/svg+xml";
@@ -103,6 +108,8 @@ export interface PresentOptions {
 	/** `fs.promises.open`: the call a test puts a swapped-in FIFO behind. A test seam. */
 	readonly open?: OpenFile;
 	readonly snapshot?: KeepSnapshot;
+	/** Where a file over `MAX_SNAPSHOT_BYTES` is copied. */
+	readonly large?: LargeCopies;
 }
 
 /** What one call of `presentPaths` shares across its paths. */
@@ -113,6 +120,8 @@ interface Run {
 	/** Real paths already presented: a file named twice is one card. */
 	readonly seen: Set<string>;
 	readonly snapshot: KeepSnapshot | undefined;
+	readonly large: LargeCopies | undefined;
+	readonly signal: AbortSignal | undefined;
 }
 
 type Refused = { readonly refused: string };
@@ -120,24 +129,37 @@ interface Presented {
 	readonly item: PresentedItem;
 	readonly thumb?: Thumbnail;
 	readonly snapshotFailure?: string;
+	readonly removedCopies?: number;
 }
 
 interface Budget {
 	readonly thumbBytes: number;
 	readonly snapshotBytes: number;
+	readonly largeBytes: number;
 }
 
-type SnapshotOutcome = { readonly snapshot?: PresentedSnapshot; readonly snapshotFailure?: string };
+type SnapshotOutcome = { readonly snapshot?: PresentedSnapshot; readonly snapshotFailure?: string; readonly removed?: number };
+
+const VIEWER_REFUSES_COPY = "the viewer would not open the copy";
 
 async function keepSnapshot(keep: KeepSnapshot, bytes: Buffer, extension: string): Promise<SnapshotOutcome> {
 	try {
 		const snapshot = await keep(bytes, extension);
 		return denyReason(snapshot.path, { allowBlobCopy: true }) === undefined
 			? { snapshot }
-			: { snapshotFailure: "the viewer would not open the copy" };
+			: { snapshotFailure: VIEWER_REFUSES_COPY };
 	} catch (error) {
 		return { snapshotFailure: error instanceof Error && error.message !== "" ? error.message : String(error) };
 	}
+}
+
+/** The copy of a file over `MAX_SNAPSHOT_BYTES`, streamed. */
+async function keepLarge(large: LargeCopies, source: LargeSource, kind: PresentedItem["kind"], run: Run, budget: Budget): Promise<SnapshotOutcome> {
+	if (kind === "html") return { snapshotFailure: "a copy of a page this large would lose the recordings beside it" };
+	if (source.size > budget.largeBytes) return { snapshotFailure: `one call copies at most ${formatByteSize(MAX_RESULT_LARGE_BYTES)} of large files` };
+	const named = join(large.folder, `${"0".repeat(64)}.${source.extension}`);
+	if (denyReason(named, { allowBlobCopy: true }) !== undefined) return { snapshotFailure: VIEWER_REFUSES_COPY };
+	return large.keep(source, run.signal);
 }
 
 /** C0 and C1 controls, line and paragraph separators, and the bidirectional overrides and isolates. */
@@ -230,6 +252,18 @@ async function findMoov(handle: FileHandle, fileSize: number): Promise<MoovSearc
 	return "undecided";
 }
 
+/** Whether an item's copy is a large one, kept outside the session's blob store. */
+export function isLargeCopy(item: PresentedItem): boolean {
+	return item.snapshot !== undefined && item.size > MAX_SNAPSHOT_BYTES;
+}
+
+/** Why a file the blob store was not given has no copy. */
+function uncopiedReason(extension: string | undefined, size: number): string {
+	if (extension === undefined) return "a file with this name is never copied";
+	if (size > MAX_SNAPSHOT_BYTES) return `it is larger than ${formatByteSize(MAX_SNAPSHOT_BYTES)}`;
+	return `one call copies at most ${formatByteSize(MAX_RESULT_SNAPSHOT_BYTES)} of smaller files`;
+}
+
 /**
  * One requested path, to a presented item or a stated refusal. `undefined` when
  * an earlier path already resolved to the same file.
@@ -291,14 +325,20 @@ async function presentOne(requested: unknown, run: Run, budget: Budget): Promise
 		const name = oneLine(fileName, MAX_ECHO);
 		const base: PresentedItem = { path: real, name, kind, mime, size: opened.size, mtimeMs: opened.mtimeMs };
 		const extension = blobCopyExtension(fileName);
+		if (opened.size > MAX_SNAPSHOT_BYTES && run.large !== undefined && extension !== undefined) {
+			const source: LargeSource = { handle, size: opened.size, mtimeMs: opened.mtimeMs, extension };
+			const { snapshot, snapshotFailure, removed } = await keepLarge(run.large, source, kind, run, budget);
+			return { item: snapshot === undefined ? base : { ...base, snapshot }, snapshotFailure, removedCopies: removed };
+		}
 		const copy =
 			run.snapshot !== undefined && extension !== undefined && opened.size <= Math.min(MAX_SNAPSHOT_BYTES, budget.snapshotBytes)
 				? { keep: run.snapshot, extension }
 				: undefined;
 		const thumbnails = kind === "image" && mime !== SVG && opened.size <= MAX_THUMB_SOURCE_BYTES;
-		if (copy === undefined && !thumbnails) return { item: base };
+		const uncopied = run.snapshot === undefined ? undefined : uncopiedReason(extension, opened.size);
+		if (copy === undefined && !thumbnails) return { item: base, snapshotFailure: uncopied };
 		const bytes = await readWhole(handle, opened.size);
-		const kept: SnapshotOutcome = copy === undefined ? {} : await keepSnapshot(copy.keep, bytes, copy.extension);
+		const kept: SnapshotOutcome = copy === undefined ? { snapshotFailure: uncopied } : await keepSnapshot(copy.keep, bytes, copy.extension);
 		const item = kept.snapshot === undefined ? base : { ...base, snapshot: kept.snapshot };
 		const facts = thumbnails ? await imageFacts(bytes, Math.min(MAX_THUMB_BYTES, budget.thumbBytes)) : undefined;
 		if (facts === undefined) return { item, snapshotFailure: kept.snapshotFailure };
@@ -326,15 +366,20 @@ export async function presentPaths(input: string | readonly string[], options: P
 		open: options.open ?? open,
 		seen: new Set(),
 		snapshot: options.snapshot,
+		large: options.large,
+		signal: options.signal,
 	};
 	let thumbBytes = 0;
 	let snapshotBytes = 0;
+	let largeBytes = 0;
+	let removedCopies = 0;
 
 	for (const path of requested) {
 		options.signal?.throwIfAborted();
 		const outcome = await presentOne(path, run, {
 			thumbBytes: MAX_RESULT_THUMB_BYTES - thumbBytes,
 			snapshotBytes: MAX_RESULT_SNAPSHOT_BYTES - snapshotBytes,
+			largeBytes: MAX_RESULT_LARGE_BYTES - largeBytes,
 		});
 		if (outcome === undefined) continue;
 		if ("refused" in outcome) {
@@ -343,7 +388,11 @@ export async function presentPaths(input: string | readonly string[], options: P
 			continue;
 		}
 		const { item, thumb, snapshotFailure } = outcome;
-		if (item.snapshot !== undefined) snapshotBytes += item.size;
+		removedCopies += outcome.removedCopies ?? 0;
+		if (item.snapshot !== undefined) {
+			if (isLargeCopy(item)) largeBytes += item.size;
+			else snapshotBytes += item.size;
+		}
 		if (thumb !== undefined) {
 			thumbBytes += thumb.bytes;
 			images.push({ data: thumb.data, mimeType: thumb.mimeType });
@@ -353,8 +402,12 @@ export async function presentPaths(input: string | readonly string[], options: P
 		lines.push(
 			snapshotFailure === undefined
 				? `${presented}.`
-				: `${presented}; no copy was kept (${oneLine(snapshotFailure, MAX_ECHO)}), so its card opens the file as it is when clicked.`,
+				: `${presented}; it is only linked, no copy was kept (${oneLine(snapshotFailure, MAX_ECHO)}), so its card opens the file as it is when clicked and stops working if the file is moved or deleted.`,
 		);
+	}
+	if (removedCopies > 0) {
+		const copies = removedCopies === 1 ? "the kept copy of 1 file" : `the kept copies of ${removedCopies} files`;
+		lines.push(`To make room, ${copies} presented earlier ${removedCopies === 1 ? "was" : "were"} removed; opening ${removedCopies === 1 ? "its card" : "one of their cards"} says the file is gone.`);
 	}
 	if (all.length > requested.length) {
 		lines.push(`Only the first ${requested.length} of ${all.length} paths were presented.`);

@@ -1,3 +1,7 @@
+// src/index.ts
+import { homedir as homedir2 } from "node:os";
+import { join as join7 } from "node:path";
+
 // ../../../packages/session-protocol/src/ns.ts
 var PROTOCOL_NS = {
   scope: "inso",
@@ -774,7 +778,7 @@ function palaceHostDoor() {
 
 // src/artifacts.ts
 import { realpath as realpath2 } from "node:fs/promises";
-import { basename as basename2, dirname, join, resolve as resolve2 } from "node:path";
+import { basename as basename2, dirname, join as join2, resolve as resolve2 } from "node:path";
 
 // ../../../packages/sdk/src/artifact-share/index.ts
 var ASP_CHUNK_BYTES = 1 << 20;
@@ -1272,7 +1276,7 @@ function hasCode(error, ...codes) {
 // src/present.ts
 import { constants } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
-import { basename, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 // viewer/src/fence.ts
 import * as nodePath from "node:path";
@@ -1448,6 +1452,7 @@ var HEAD_BYTES = 512;
 var MAX_RESULT_THUMB_BYTES = 600 * 1024;
 var MAX_SNAPSHOT_BYTES = 25 * 1024 * 1024;
 var MAX_RESULT_SNAPSHOT_BYTES = 100 * 1024 * 1024;
+var MAX_RESULT_LARGE_BYTES = 4 * 1024 ** 3;
 var MAX_ECHO = 200;
 var SVG = "image/svg+xml";
 var EMPTY_FILE = "it is empty (0 bytes)";
@@ -1464,13 +1469,21 @@ function textRefusal2(requested, platform) {
   if (requested.includes("\0")) return "the path contains a NUL byte";
   return textRefusal(requested, platform, "presentable");
 }
+var VIEWER_REFUSES_COPY = "the viewer would not open the copy";
 async function keepSnapshot(keep, bytes, extension) {
   try {
     const snapshot = await keep(bytes, extension);
-    return denyReason(snapshot.path, { allowBlobCopy: true }) === void 0 ? { snapshot } : { snapshotFailure: "the viewer would not open the copy" };
+    return denyReason(snapshot.path, { allowBlobCopy: true }) === void 0 ? { snapshot } : { snapshotFailure: VIEWER_REFUSES_COPY };
   } catch (error) {
     return { snapshotFailure: error instanceof Error && error.message !== "" ? error.message : String(error) };
   }
+}
+async function keepLarge(large, source, kind, run2, budget) {
+  if (kind === "html") return { snapshotFailure: "a copy of a page this large would lose the recordings beside it" };
+  if (source.size > budget.largeBytes) return { snapshotFailure: `one call copies at most ${formatByteSize(MAX_RESULT_LARGE_BYTES)} of large files` };
+  const named = join(large.folder, `${"0".repeat(64)}.${source.extension}`);
+  if (denyReason(named, { allowBlobCopy: true }) !== void 0) return { snapshotFailure: VIEWER_REFUSES_COPY };
+  return large.keep(source, run2.signal);
 }
 var UNSAFE_IN_A_LINE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
 function oneLine(text2, max) {
@@ -1535,6 +1548,14 @@ async function findMoov(handle, fileSize) {
   }
   return "undecided";
 }
+function isLargeCopy(item) {
+  return item.snapshot !== void 0 && item.size > MAX_SNAPSHOT_BYTES;
+}
+function uncopiedReason(extension, size) {
+  if (extension === void 0) return "a file with this name is never copied";
+  if (size > MAX_SNAPSHOT_BYTES) return `it is larger than ${formatByteSize(MAX_SNAPSHOT_BYTES)}`;
+  return `one call copies at most ${formatByteSize(MAX_RESULT_SNAPSHOT_BYTES)} of smaller files`;
+}
 async function presentOne(requested, run2, budget) {
   if (typeof requested !== "string") return { refused: "it is not a path" };
   const textual = textRefusal2(requested, run2.platform);
@@ -1579,11 +1600,17 @@ async function presentOne(requested, run2, budget) {
     const name = oneLine(fileName, MAX_ECHO);
     const base = { path: real, name, kind, mime, size: opened.size, mtimeMs: opened.mtimeMs };
     const extension = blobCopyExtension(fileName);
+    if (opened.size > MAX_SNAPSHOT_BYTES && run2.large !== void 0 && extension !== void 0) {
+      const source = { handle, size: opened.size, mtimeMs: opened.mtimeMs, extension };
+      const { snapshot, snapshotFailure, removed } = await keepLarge(run2.large, source, kind, run2, budget);
+      return { item: snapshot === void 0 ? base : { ...base, snapshot }, snapshotFailure, removedCopies: removed };
+    }
     const copy = run2.snapshot !== void 0 && extension !== void 0 && opened.size <= Math.min(MAX_SNAPSHOT_BYTES, budget.snapshotBytes) ? { keep: run2.snapshot, extension } : void 0;
     const thumbnails = kind === "image" && mime !== SVG && opened.size <= MAX_THUMB_SOURCE_BYTES;
-    if (copy === void 0 && !thumbnails) return { item: base };
+    const uncopied = run2.snapshot === void 0 ? void 0 : uncopiedReason(extension, opened.size);
+    if (copy === void 0 && !thumbnails) return { item: base, snapshotFailure: uncopied };
     const bytes = await readWhole(handle, opened.size);
-    const kept = copy === void 0 ? {} : await keepSnapshot(copy.keep, bytes, copy.extension);
+    const kept = copy === void 0 ? { snapshotFailure: uncopied } : await keepSnapshot(copy.keep, bytes, copy.extension);
     const item = kept.snapshot === void 0 ? base : { ...base, snapshot: kept.snapshot };
     const facts = thumbnails ? await imageFacts(bytes, Math.min(MAX_THUMB_BYTES, budget.thumbBytes)) : void 0;
     if (facts === void 0) return { item, snapshotFailure: kept.snapshotFailure };
@@ -1603,15 +1630,20 @@ async function presentPaths(input, options) {
     platform: options.platform ?? process.platform,
     open: options.open ?? open,
     seen: /* @__PURE__ */ new Set(),
-    snapshot: options.snapshot
+    snapshot: options.snapshot,
+    large: options.large,
+    signal: options.signal
   };
   let thumbBytes = 0;
   let snapshotBytes = 0;
+  let largeBytes = 0;
+  let removedCopies = 0;
   for (const path2 of requested) {
     options.signal?.throwIfAborted();
     const outcome = await presentOne(path2, run2, {
       thumbBytes: MAX_RESULT_THUMB_BYTES - thumbBytes,
-      snapshotBytes: MAX_RESULT_SNAPSHOT_BYTES - snapshotBytes
+      snapshotBytes: MAX_RESULT_SNAPSHOT_BYTES - snapshotBytes,
+      largeBytes: MAX_RESULT_LARGE_BYTES - largeBytes
     });
     if (outcome === void 0) continue;
     if ("refused" in outcome) {
@@ -1620,7 +1652,11 @@ async function presentPaths(input, options) {
       continue;
     }
     const { item, thumb, snapshotFailure } = outcome;
-    if (item.snapshot !== void 0) snapshotBytes += item.size;
+    removedCopies += outcome.removedCopies ?? 0;
+    if (item.snapshot !== void 0) {
+      if (isLargeCopy(item)) largeBytes += item.size;
+      else snapshotBytes += item.size;
+    }
     if (thumb !== void 0) {
       thumbBytes += thumb.bytes;
       images.push({ data: thumb.data, mimeType: thumb.mimeType });
@@ -1628,8 +1664,12 @@ async function presentPaths(input, options) {
     items2.push(thumb === void 0 ? item : { ...item, thumb: images.length - 1 });
     const presented = `Presented ${item.name} (${PRESENTED_KIND_LABELS[item.kind]}, ${formatByteSize(item.size)})`;
     lines.push(
-      snapshotFailure === void 0 ? `${presented}.` : `${presented}; no copy was kept (${oneLine(snapshotFailure, MAX_ECHO)}), so its card opens the file as it is when clicked.`
+      snapshotFailure === void 0 ? `${presented}.` : `${presented}; it is only linked, no copy was kept (${oneLine(snapshotFailure, MAX_ECHO)}), so its card opens the file as it is when clicked and stops working if the file is moved or deleted.`
     );
+  }
+  if (removedCopies > 0) {
+    const copies = removedCopies === 1 ? "the kept copy of 1 file" : `the kept copies of ${removedCopies} files`;
+    lines.push(`To make room, ${copies} presented earlier ${removedCopies === 1 ? "was" : "were"} removed; opening ${removedCopies === 1 ? "its card" : "one of their cards"} says the file is gone.`);
   }
   if (all.length > requested.length) {
     lines.push(`Only the first ${requested.length} of ${all.length} paths were presented.`);
@@ -1705,7 +1745,7 @@ async function locate(library, ref, params, cwd) {
   }
   if (params.path === void 0) throw new LibraryError("pass id or path");
   const lexical = resolve2(cwd, params.path);
-  const real = await realpath2(lexical).catch(async () => join(await realpath2(dirname(lexical)).catch(() => dirname(lexical)), basename2(lexical)));
+  const real = await realpath2(lexical).catch(async () => join2(await realpath2(dirname(lexical)).catch(() => dirname(lexical)), basename2(lexical)));
   const found = await library.getByPath(ref, real);
   if (found === void 0) throw new LibraryError(`${oneLine(params.path, MAX_PATH)} is not in the library`);
   return found;
@@ -1824,6 +1864,175 @@ function registerArtifactsTool(pi, library) {
   });
 }
 
+// src/large-copy.ts
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, open as open2, readdir, rename, rm, stat as stat2, statfs, unlink, utimes as utimes2 } from "node:fs/promises";
+import { join as join4 } from "node:path";
+
+// src/large-copy-file.ts
+import { utimes } from "node:fs/promises";
+import { basename as basename3, dirname as dirname2, join as join3, sep } from "node:path";
+var LARGE_COPY_FOLDER = join3("presented", "blobs");
+var COPY_NAME = /^[a-f0-9]{64}\.[a-z0-9][a-z0-9._-]{0,31}$/;
+async function markUsed(path2, mtimeMs) {
+  await utimes(path2, Date.now() / 1e3, mtimeMs / 1e3);
+}
+
+// src/large-copy.ts
+var GIB = 1024 ** 3;
+var LARGE_COPY_LIMITS = {
+  fileBytes: 2 * GIB,
+  totalBytes: 10 * GIB,
+  freeBytes: 10 * GIB,
+  settledMs: 60 * 6e4
+};
+var CHUNK_BYTES = 1024 * 1024;
+var PARTIAL_SUFFIX = ".partial";
+var STAT_BLOCK_BYTES = 512;
+var CHANGED = "it changed while it was being copied";
+async function diskFree(folder) {
+  const { bavail, bsize } = await statfs(folder);
+  return bavail * bsize;
+}
+function codeOf(error) {
+  return error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : void 0;
+}
+async function readThrough(source, sink, signal) {
+  const chunk = Buffer.allocUnsafe(Math.min(CHUNK_BYTES, source.size));
+  const hash = createHash("sha256");
+  for (let at = 0; at < source.size; ) {
+    signal?.throwIfAborted();
+    const { bytesRead } = await source.handle.read(chunk, 0, Math.min(chunk.length, source.size - at), at);
+    if (bytesRead === 0) throw new Error(CHANGED);
+    const bytes = chunk.subarray(0, bytesRead);
+    hash.update(bytes);
+    for (let written = 0; sink !== void 0 && written < bytesRead; ) {
+      written += (await sink.write(bytes, written, bytesRead - written, at + written)).bytesWritten;
+    }
+    at += bytesRead;
+  }
+  const after = await source.handle.stat();
+  if (after.size !== source.size || after.mtimeMs !== source.mtimeMs) throw new Error(CHANGED);
+  return hash.digest("hex");
+}
+function largeCopies({ folder, limits = LARGE_COPY_LIMITS, freeBytes = diskFree }) {
+  const settled = (usedMs) => Date.now() - usedMs > limits.settledMs;
+  async function survey() {
+    const copies = [];
+    let bytes = 0;
+    let unwritten = 0;
+    for (const name of await readdir(folder)) {
+      const finished = COPY_NAME.test(name);
+      if (!finished && !name.endsWith(PARTIAL_SUFFIX)) continue;
+      const path2 = join4(folder, name);
+      const info = await stat2(path2).catch(() => void 0);
+      if (info === void 0) continue;
+      if (finished) copies.push({ path: path2, size: info.size, usedMs: info.atimeMs });
+      else if (settled(info.mtimeMs)) {
+        await rm(path2, { force: true });
+        continue;
+      } else unwritten += Math.max(0, info.size - info.blocks * STAT_BLOCK_BYTES);
+      bytes += info.size;
+    }
+    return { copies, bytes, unwritten };
+  }
+  async function makeRoom(copies, needed) {
+    if (needed <= 0) return { enough: true, removed: 0 };
+    const unused = copies.filter((copy) => settled(copy.usedMs)).sort((a, b) => a.usedMs - b.usedMs);
+    if (unused.reduce((total, copy) => total + copy.size, 0) < needed) return { enough: false, removed: 0 };
+    let freed = 0;
+    let removed = 0;
+    for (const copy of unused) {
+      if (freed >= needed) break;
+      try {
+        if (!settled((await stat2(copy.path)).atimeMs)) continue;
+        await unlink(copy.path);
+        removed++;
+      } catch (error) {
+        if (codeOf(error) !== "ENOENT") continue;
+      }
+      freed += copy.size;
+    }
+    return { enough: freed >= needed, removed };
+  }
+  async function reuse(digest, source) {
+    const path2 = join4(folder, `${digest}.${source.extension}`);
+    try {
+      const { size, mtimeMs } = await stat2(path2);
+      if (size !== source.size) return void 0;
+      await markUsed(path2, mtimeMs);
+    } catch (error) {
+      if (codeOf(error) === "ENOENT") return void 0;
+      throw error;
+    }
+    return { path: path2, ref: `blob:sha256:${digest}` };
+  }
+  async function write(source, signal) {
+    const partial = join4(folder, `${randomUUID()}${PARTIAL_SUFFIX}`);
+    try {
+      const sink = await open2(partial, "wx");
+      let digest;
+      try {
+        await sink.truncate(source.size);
+        digest = await readThrough(source, sink, signal);
+        await sink.sync();
+      } finally {
+        await sink.close();
+      }
+      const twin = await reuse(digest, source);
+      if (twin !== void 0) return twin;
+      const now = Math.floor(Date.now() / 1e3);
+      await utimes2(partial, now, now);
+      const path2 = join4(folder, `${digest}.${source.extension}`);
+      try {
+        await rename(partial, path2);
+      } catch (error) {
+        const late = await reuse(digest, source);
+        if (late === void 0) throw error;
+        return late;
+      }
+      return { path: path2, ref: `blob:sha256:${digest}` };
+    } finally {
+      await rm(partial, { force: true });
+    }
+  }
+  async function alreadyHeld(copies, source, signal) {
+    if (!copies.some((copy) => copy.size === source.size && copy.path.endsWith(`.${source.extension}`))) return void 0;
+    return reuse(await readThrough(source, void 0, signal), source);
+  }
+  async function keep(source, signal) {
+    if (source.size > limits.fileBytes) return { snapshotFailure: `it is larger than ${formatByteSize(limits.fileBytes)}`, removed: 0 };
+    let removed = 0;
+    try {
+      await mkdir(folder, { recursive: true });
+      const held = await alreadyHeld((await survey()).copies, source, signal);
+      if (held !== void 0) return { snapshot: held, removed };
+      const { copies, bytes, unwritten } = await survey();
+      const overTotal = bytes + source.size - limits.totalBytes;
+      const overDisk = source.size + limits.freeBytes + unwritten - await freeBytes(folder);
+      const room = await makeRoom(copies, Math.max(overTotal, overDisk));
+      removed = room.removed;
+      if (!room.enough) {
+        const full = overDisk > overTotal ? "the disk is too full for a copy" : "the space for copies is full of newer ones";
+        return { snapshotFailure: full, removed };
+      }
+      return { snapshot: await write(source, signal), removed };
+    } catch (error) {
+      signal?.throwIfAborted();
+      return { snapshotFailure: error instanceof Error && error.message !== "" ? error.message : String(error), removed };
+    }
+  }
+  return { folder, keep };
+}
+
+// src/library/paths.ts
+import { resolve as resolve3 } from "node:path";
+function engineHome(env, userHome) {
+  const explicit = env.INSO_HOME?.trim();
+  if (explicit) return resolve3(explicit);
+  return resolve3(userHome, env.PI_CONFIG_DIR?.trim() || ".inso");
+}
+
 // ../../../packages/palace-store/src/ports.ts
 var PERSONAL_ORG = "personal";
 
@@ -1831,7 +2040,7 @@ var PERSONAL_ORG = "personal";
 var SNAPSHOT_REF = /^blob:sha256:([0-9a-f]{64})$/;
 function presentedFileWrites(details, sessionId) {
   return details.presentation.items.map((item) => {
-    const sha256 = item.snapshot === void 0 ? void 0 : SNAPSHOT_REF.exec(item.snapshot.ref)?.[1];
+    const sha256 = item.snapshot === void 0 || isLargeCopy(item) ? void 0 : SNAPSHOT_REF.exec(item.snapshot.ref)?.[1];
     const kept = item.snapshot !== void 0 && sha256 !== void 0;
     return {
       w: "file.put",
@@ -1868,10 +2077,10 @@ import { homedir } from "node:os";
 
 // src/library/palace-library.ts
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createHash } from "node:crypto";
+import { createHash as createHash2 } from "node:crypto";
 import { constants as constants2 } from "node:fs";
-import { open as open2, realpath as realpath3, stat as stat2 } from "node:fs/promises";
-import { basename as basename4, isAbsolute, join as join3, resolve as resolve3 } from "node:path";
+import { open as open3, realpath as realpath3, stat as stat3 } from "node:fs/promises";
+import { basename as basename5, isAbsolute, join as join6, resolve as resolve4 } from "node:path";
 
 // ../../../packages/palace-store/src/anchors.ts
 var AnchorError = class extends Error {
@@ -2006,9 +2215,9 @@ var filesHaveNoModes = process.platform === "win32";
 function backupPathOf(filePath) {
   return `${filePath}${BACKUP_SUFFIX}`;
 }
-var codeOf = (error) => typeof error === "object" && error !== null ? error.code : void 0;
-var isMissing = (error) => codeOf(error) === "ENOENT";
-var isHeldByAnotherProcess = (error) => Object.hasOwn(RENAME_RETRY_CODES, codeOf(error));
+var codeOf2 = (error) => typeof error === "object" && error !== null ? error.code : void 0;
+var isMissing = (error) => codeOf2(error) === "ENOENT";
+var isHeldByAnotherProcess = (error) => Object.hasOwn(RENAME_RETRY_CODES, codeOf2(error));
 var stagingPathOf = (filePath) => `${filePath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
 var toBuffer = (data) => typeof data === "string" ? Buffer.from(data, "utf8") : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
 function defectOf(bytes) {
@@ -2259,7 +2468,7 @@ function shareUrl(baseUrl, remoteId) {
   return `${baseUrl.replace(/\/+$/, "")}/a/${encodeURIComponent(remoteId)}`;
 }
 function keptBlobFile(palaceBlobsDir, sha256) {
-  return join3(palaceBlobsDir, "sha256", sha256.slice(0, 2), sha256.slice(2, 4), sha256);
+  return join6(palaceBlobsDir, "sha256", sha256.slice(0, 2), sha256.slice(2, 4), sha256);
 }
 function anchorOf(view) {
   const typed = view.anchor;
@@ -2481,8 +2690,8 @@ function createPalaceLibrary(options) {
     }
     if (thumbMimeOf(bytes) !== mime) throw new LibraryError(`the thumbnail bytes are not ${mime}`);
     const { blobsDir } = blobDirsOf(ref);
-    const sha = createHash("sha256").update(bytes).digest("hex");
-    const target = join3(blobsDir, `${sha}.${THUMB_EXTENSIONS[mime]}`);
+    const sha = createHash2("sha256").update(bytes).digest("hex");
+    const target = join6(blobsDir, `${sha}.${THUMB_EXTENSIONS[mime]}`);
     await writeFileAtomic(target, bytes);
     return target;
   }
@@ -2498,23 +2707,23 @@ function createPalaceLibrary(options) {
     if (!isAbsolute(requested)) throw refuse(`"${requested}" is not an absolute path`);
     const spelling = textRefusal(requested, platform, "presentable");
     if (spelling !== void 0) throw refuse(spelling);
-    const early = denyReason(resolve3(requested));
+    const early = denyReason(resolve4(requested));
     if (early !== void 0) throw refuse(early);
     let real;
     try {
-      real = await realpath3(resolve3(requested));
+      real = await realpath3(resolve4(requested));
     } catch (error) {
       throw refuse(hasCode(error, "ENOENT", "ENOTDIR") ? `no such file: "${requested}"` : `"${requested}" cannot be resolved (${errorMessage(error)})`);
     }
     if (denyReason(real) !== void 0) throw refuse("it resolves to a protected location (credentials, keys or engine state)");
-    const handle = await open2(real, READ_FLAGS);
+    const handle = await open3(real, READ_FLAGS);
     let facts;
     try {
       const opened = await handle.stat();
       if (!opened.isFile()) throw refuse("it is not a regular file");
       const head = Buffer.allocUnsafe(Math.min(HEAD_BYTES2, opened.size));
       const { bytesRead } = await handle.read(head, 0, head.length, 0);
-      const { kind, mime } = classifyFile(basename4(real), head.subarray(0, bytesRead));
+      const { kind, mime } = classifyFile(basename5(real), head.subarray(0, bytesRead));
       facts = { kind, mime, size: opened.size, mtimeMs: opened.mtimeMs };
     } finally {
       await handle.close();
@@ -2530,7 +2739,7 @@ function createPalaceLibrary(options) {
           madeIn: ref.sessionId,
           kind: facts.kind,
           fileKind: facts.kind,
-          name: basename4(real),
+          name: basename5(real),
           ...title === void 0 ? {} : { title },
           ...note === void 0 ? {} : { note },
           storage: "linked",
@@ -2562,7 +2771,7 @@ function createPalaceLibrary(options) {
   }
   async function verifiedFile(item) {
     const real = await realpath3(item.path);
-    const unchanged = pathKey(real, platform) === pathKey(item.path, platform) && denyReason(real) === void 0 && (await stat2(real)).isFile();
+    const unchanged = pathKey(real, platform) === pathKey(item.path, platform) && denyReason(real) === void 0 && (await stat3(real)).isFile();
     if (!unchanged) throw new LibraryError("the path no longer leads to the file that was added, so it was left in place");
     return real;
   }
@@ -2615,7 +2824,7 @@ function createPalaceLibrary(options) {
           }
           let next = known;
           try {
-            const info = await stat2(file.file.originPath);
+            const info = await stat3(file.file.originPath);
             const kept = file.file.storage === "kept";
             next = info.isFile() ? { id: file.recordId, state: "live", size: kept ? known.size : info.size, mtimeMs: info.mtimeMs } : { ...known, state: "missing" };
           } catch (error) {
@@ -2793,28 +3002,20 @@ function createPalaceLibrary(options) {
   };
 }
 
-// src/library/paths.ts
-import { resolve as resolve4 } from "node:path";
-function engineHome(env, userHome) {
-  const explicit = env.INSO_HOME?.trim();
-  if (explicit) return resolve4(explicit);
-  return resolve4(userHome, env.PI_CONFIG_DIR?.trim() || ".inso");
-}
-
 // src/library/shared.ts
 function hostDoorLink(door) {
   const sessionOf = (ref) => {
     if ("principal" in ref) throw new LibraryError("the in-process palace door acts only for a session");
     return ref.sessionId;
   };
-  const open3 = () => {
+  const open4 = () => {
     const found = door();
     if (found === null) throw new LibraryError("the palace is not open on this host, so the library is unavailable");
     return found;
   };
   return {
-    query: (ref, q) => open3().query(sessionOf(ref), PERSONAL_ORG, q),
-    write: (ref, batch, cause) => open3().write(sessionOf(ref), PERSONAL_ORG, batch, cause),
+    query: (ref, q) => open4().query(sessionOf(ref), PERSONAL_ORG, q),
+    write: (ref, batch, cause) => open4().write(sessionOf(ref), PERSONAL_ORG, batch, cause),
     blobDirs: () => door()?.blobDirs
   };
 }
@@ -2833,6 +3034,7 @@ function blobSnapshots(ctx) {
 }
 function swissKnife(pi, deps = { library: sharedLibrary }) {
   const z = pi.zod;
+  const large = deps.large ?? largeCopies({ folder: join7(engineHome(process.env, homedir2()), LARGE_COPY_FOLDER) });
   pi.registerTool({
     name: "present",
     label: "Present",
@@ -2842,7 +3044,7 @@ function swissKnife(pi, deps = { library: sharedLibrary }) {
       path: z.union([z.string(), z.array(z.string())]).describe("Absolute file path, or an array of up to 12 paths.")
     }),
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
-      const { text: text2, details } = await presentPaths(params.path, { cwd: ctx.cwd, signal, snapshot: blobSnapshots(ctx) });
+      const { text: text2, details } = await presentPaths(params.path, { cwd: ctx.cwd, signal, snapshot: blobSnapshots(ctx), large });
       const palace = (deps.palace ?? palaceHostDoor)();
       if (palace !== null) {
         try {
