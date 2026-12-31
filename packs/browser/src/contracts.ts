@@ -581,6 +581,6 @@ export interface BrowserRuntimePort {
   /** The publish's record once it is terminal or `ms` has passed, whichever is first. */
   waitPublish(browserId: string, publishId: string, ms: number): Promise<PublishRecord>;
   /** Read a public page in this server's own headless reader: a fresh incognito context, never a profile or a Browser View browser. */
-  read(request: ReadRequest): Promise<ReadResult>;
+  read(request: ReadRequest, signal?: AbortSignal): Promise<ReadResult>;
   dispose(): Promise<void>;
 }

@@ -115,6 +115,7 @@ import { type Publication, cancel, confirm, isPending, prepare, publishRecord, r
 import { blockedReason, DEFAULT_READ_CHARS, MAX_READ_CHARS, READ_TIMEOUT_MS, readPolicy, TIMEOUT_REASON } from "./read.js";
 import { ActionNotDispatched, fail, MAX_PROFILES, ProfileStore, validateProfile } from "./store.js";
 import { describeMachineHold, type MachineHoldChannel, machineHoldReader, stopHoldRefusal } from "@dimension/sdk/process";
+import { SharedReader } from "./shared-reader.js";
 import { type RunningWorker, releaseSpare, startWorker } from "./task.js";
 import { createGuardedTaskEndpoint } from "./task-authority.js";
 import type { CodeLifetime, CodeSeam, ContinueListener, EndListener, EndWhy } from "./code/host/runtime-port.js";
@@ -260,6 +261,7 @@ export interface BrowserRuntimeOptions {
 	 */
 	probes?: { table?: readonly SiteProbe[]; settleMs?: number; relookMs?: number; recordVisit?: (url: string) => boolean; looked?: (url: string) => void };
 	machineHold?: MachineHoldChannel;
+	testLaunchers?: { driver?: typeof createEngineDriver; reader?: typeof launchReader };
 }
 
 /** A wait step after `validateWait`. */
@@ -451,15 +453,9 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	private readonly opening = new Map<string, Promise<{ entry: Entry; state: BrowserState }>>();
 	/**
 	 * browser_read's headless reader (no profile; a fresh incognito context per
-	 * read). It takes one slot of MAX_BROWSERS while it lives, closes after
-	 * READER_IDLE_MS without a read, and is evicted for a Browser View open when
-	 * the pool is full. Its launch, its reads and its close run in order on
-	 * `readerQueue`.
+	 * read).
 	 */
-	private pageReader: PageReader | null = null;
-	private readerLaunching = false;
-	private readerQueue: Promise<unknown> = Promise.resolve();
-	private readerIdle: NodeJS.Timeout | undefined;
+	private readonly reader = new SharedReader(() => this.launchReader(), READER_IDLE_MS);
 	/**
 	 * Drivers whose rollback close failed during launch. Their shutdown is
 	 * unconfirmed, so their profile lock is deliberately retained; keeping the
@@ -578,7 +574,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		}
 		for (;;) {
 			// browser_read's reader never keeps the human from a browser: when it holds the last slot it is closed (after any read in progress) first.
-			if (this.byId.size + this.opening.size >= MAX_BROWSERS - 1 && this.readerHeld()) await this.closeReader();
+			if (this.byId.size + this.opening.size >= MAX_BROWSERS - 1 && this.reader.held) await this.closeReader();
 			if (this.disposed) fail("disposed", "runtime has been disposed");
 			if (guard !== undefined) await guard();
 			guard?.assertCurrent();
@@ -600,7 +596,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 				return await this.state(live.browserId, guardedBy(guard, () => this.requireOpen(live.browserId)), opener.session);
 			}
 			// Count launches in flight too: four concurrent opens must not slip past the bound just because none of them has finished launching yet.
-			if (this.byId.size + this.opening.size + (this.readerHeld() ? 1 : 0) < MAX_BROWSERS) break;
+			if (this.byId.size + this.opening.size + (this.reader.held ? 1 : 0) < MAX_BROWSERS) break;
 			// Full. The browser the person is leaving gives up its slot first when leaving it would close it (it is the one slot they can have without taking an agent's);
 			// otherwise give up the least recently used throwaway nothing is happening on, or refuse naming what this chat holds. Then look again from the top.
 			if (await this.leaveForRoom(options.leaving, opener)) continue;
@@ -677,7 +673,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			if (entry) this.detach(entry);
 		};
 		try {
-			driver = await createEngineDriver(engine, {
+			driver = await (this.options.testLaunchers?.driver ?? createEngineDriver)(engine, {
 				profileDirectory: directory, viewport, onClosed: release,
 				...(this.hostSessions === undefined ? {} : { region: this.hostSessions.region(opener.session) }),
 				// The passive sign-in look: a saved profile on our own Chrome, never the relay's and never a throwaway.
@@ -857,7 +853,6 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		// disposing would otherwise outlive the runtime holding its lock.
 		await Promise.allSettled(this.opening.values());
 		const errors: string[] = [];
-		// Queued behind any read in flight, so the reader is not closed under it.
 		await this.closeReader().catch((err) => errors.push(describe(err)));
 		for (const entry of [...this.byId.values()]) {
 			await this.serialize(entry, () => this.teardown(entry), { evenIfClosed: true }).catch((err) =>
@@ -2567,7 +2562,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	 * comes back `blocked` with the reason, never retried. No profile and no
 	 * Browser View browser is ever involved.
 	 */
-	async read(request: ReadRequest): Promise<ReadResult> {
+	async read(request: ReadRequest, signal?: AbortSignal): Promise<ReadResult> {
 		if (this.disposed) fail("disposed", "runtime has been disposed");
 		if (!request || typeof request !== "object") fail("bad_read", "read request must be an object");
 		const url = navigationUrl(request.url, "url", "bad_url");
@@ -2578,75 +2573,36 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		const policy = readPolicy(this.options.allowPrivateReadHosts);
 		const refused = await policy.navigation(url);
 		if (refused !== null) return { status: "blocked", url, reason: refused };
-		return await this.onReader(async () => {
-			if (this.disposed) fail("disposed", "runtime has been disposed");
-			clearTimeout(this.readerIdle);
-			try {
-				const reader = await this.liveReader();
-				const outcome = await reader.read(url, maxChars, READ_TIMEOUT_MS, policy);
-				if (outcome.kind === "timeout") return { status: "blocked", url, reason: TIMEOUT_REASON };
-				if (outcome.kind === "refused") return { status: "blocked", url: outcome.url, reason: outcome.reason };
-				const seen = outcome.page;
-				// The mirror check again, on where the page landed: a redirect the
-				// policy did not see (a same-document URL change) is still a mirror.
-				const landed = await policy.navigation(seen.url);
-				const reason = landed ?? blockedReason(seen);
-				if (reason !== null) return { status: "blocked", url: seen.url, reason };
-				return { status: "ok", url: seen.url, title: seen.title, text: seen.text, ...(seen.truncated ? { truncated: true as const } : {}) };
-			} finally {
-				this.readerIdle = setTimeout(() => void this.closeReader().catch((err) => console.error("browser_read reader close failed:", describe(err))), READER_IDLE_MS);
-				this.readerIdle.unref();
-			}
-		});
+		return await this.reader.use(async (reader): Promise<ReadResult> => {
+			const outcome = await reader.read(url, maxChars, READ_TIMEOUT_MS, policy, signal);
+			if (outcome.kind === "timeout") return { status: "blocked", url, reason: TIMEOUT_REASON };
+			if (outcome.kind === "refused") return { status: "blocked", url: outcome.url, reason: outcome.reason };
+			const seen = outcome.page;
+			// The mirror check again, on where the page landed: a redirect the
+			// policy did not see (a same-document URL change) is still a mirror.
+			const landed = await policy.navigation(seen.url);
+			const reason = landed ?? blockedReason(seen);
+			if (reason !== null) return { status: "blocked", url: seen.url, reason };
+			return { status: "ok", url: seen.url, title: seen.title, text: seen.text, ...(seen.truncated ? { truncated: true as const } : {}) };
+		}, signal);
 	}
 
-	/** The reader, launched when there is none (or the last one died). Runs on `readerQueue`. */
-	private async liveReader(): Promise<PageReader> {
-		const current = this.pageReader;
-		if (current?.usable) return current;
-		if (current) {
-			await current.close();
-			this.pageReader = null;
-		}
+	private async launchReader(): Promise<PageReader> {
+		if (this.disposed) fail("disposed", "runtime has been disposed");
 		// A full pool gives up an abandoned throwaway for the reader the same way it does for an open.
 		while (this.byId.size + this.opening.size >= MAX_BROWSERS) {
 			await this.makeRoom(undefined);
 			if (this.disposed) fail("disposed", "runtime has been disposed");
 		}
 		this.assertMachineHoldAdmits("reader browser");
-		this.readerLaunching = true;
-		try {
-			this.pageReader = await launchReader({
-				...(this.options.executablePath ? { executablePath: this.options.executablePath } : {}),
-				...(this.options.launchArgs ? { launchArgs: this.options.launchArgs } : {}),
-			});
-		} finally {
-			this.readerLaunching = false;
-		}
-		return this.pageReader;
-	}
-
-	/** Whether the reader holds (or is taking) a browser slot. */
-	private readerHeld(): boolean {
-		return this.pageReader !== null || this.readerLaunching;
-	}
-
-	/** Close the reader after any read in flight; a failed close keeps it, to be retried. */
-	private closeReader(): Promise<void> {
-		return this.onReader(async () => {
-			clearTimeout(this.readerIdle);
-			const reader = this.pageReader;
-			if (!reader) return;
-			await reader.close();
-			this.pageReader = null;
+		return await (this.options.testLaunchers?.reader ?? launchReader)({
+			...(this.options.executablePath ? { executablePath: this.options.executablePath } : {}),
+			...(this.options.launchArgs ? { launchArgs: this.options.launchArgs } : {}),
 		});
 	}
 
-	/** The reader's launch, reads and close run strictly in order. */
-	private onReader<T>(work: () => Promise<T>): Promise<T> {
-		const next = this.readerQueue.then(work, work);
-		this.readerQueue = next.catch(() => undefined);
-		return next;
+	private closeReader(): Promise<void> {
+		return this.reader.close();
 	}
 
 	// -----------------------------------------------------------------------

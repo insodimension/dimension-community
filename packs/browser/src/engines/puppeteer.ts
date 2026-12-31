@@ -503,10 +503,10 @@ class PuppeteerReader implements PageReader {
 		return !this.#spent && this.#browser.connected;
 	}
 
-	async read(url: string, limit: number, timeoutMs: number, policy: ReadPolicy): Promise<ReadOutcome> {
+	async read(url: string, limit: number, timeoutMs: number, policy: ReadPolicy, signal?: AbortSignal): Promise<ReadOutcome> {
 		const context = await this.#browser.createBrowserContext();
 		try {
-			return await this.#readIn(context, url, limit, timeoutMs, policy);
+			return await this.#readIn(context, url, limit, timeoutMs, policy, signal);
 		} finally {
 			// A context that will not close may still hold a page and its cookies:
 			// retire the whole browser rather than read beside it.
@@ -516,7 +516,7 @@ class PuppeteerReader implements PageReader {
 		}
 	}
 
-	async #readIn(context: BrowserContext, url: string, limit: number, timeoutMs: number, policy: ReadPolicy): Promise<ReadOutcome> {
+	async #readIn(context: BrowserContext, url: string, limit: number, timeoutMs: number, policy: ReadPolicy, signal: AbortSignal | undefined): Promise<ReadOutcome> {
 		// Nothing a page serves is written to disk.
 		const cdp = await this.#browser.target().createCDPSession();
 		try {
@@ -566,7 +566,7 @@ class PuppeteerReader implements PageReader {
 
 		let response: HTTPResponse | null;
 		try {
-			response = await page.goto(url, { waitUntil: "load", timeout: timeoutMs });
+			response = await page.goto(url, { waitUntil: "load", timeout: timeoutMs, ...(signal === undefined ? {} : { signal }) });
 		} catch (err) {
 			if (refusal) return { kind: "refused", ...refusal };
 			if (isTimeout(err)) return { kind: "timeout" };

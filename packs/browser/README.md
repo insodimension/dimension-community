@@ -726,7 +726,11 @@ launches:
   The address Chrome actually connected to is checked again, so a DNS answer
   that changes after the check is refused too.
 
-The reader keeps one tab: Chrome's popup blocker stays on and any other page
+Up to six reads load at once, from any number of chats, each in a context of
+its own; more wait in the order they were asked. A caller that cancels its read
+gives up its place, or stops the page it was loading.
+
+A read keeps one tab: Chrome's popup blocker stays on and any other page
 is closed, and downloads are denied. The reader browser takes one of the four
 browser slots while it lives, closes after 60 s without a read, and gives its
 slot up to a `browser_open` when the pool is full.
