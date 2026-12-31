@@ -76,8 +76,9 @@ a `present` card or an Open button, and the Viewer is not a tool the model calls
 - **A film is copied too, within limits.** A file above 25 MiB is copied to `<engine home>/presented/blobs`, up to 2 GiB
   each and 4 GiB per call; an HTML page that large is only linked, because it plays the recordings beside it. All
   these copies together take at most 10 GiB, and a copy always leaves 10 GiB free on the disk. When a new one does not
-  fit, the copies shown or played longest ago are removed first, never one from the last hour, and the model's line
-  says how many; opening the card of a removed copy says the file is not there any more, even if the original still
+  fit, the copies presented or played longest ago are removed first, never one from the last hour, and the model's line
+  says how many. A recording open in the Viewer counts as played for as long as it is open, so a film is not removed
+  while it plays. Opening the card of a removed copy says the file is not there any more, even if the original still
   is. If removing them would not be enough, none is removed and the new file is only linked. The call waits while the
   copy is written. The Library keeps such a file as a link to the original, not to the copy.
 - **The Viewer reads only what it is lent**: the vault, folders in `VIEWER_ROOTS`, the one file a person clicks

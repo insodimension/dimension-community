@@ -5,6 +5,7 @@ import { type PalaceHostDoor, palaceHostDoor } from "@inso/palace-store/host-doo
 import type { AgentToolResult, ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { registerArtifactsTool } from "./artifacts";
 import { type LargeCopies, largeCopies } from "./large-copy";
+import { LARGE_COPY_FOLDER } from "./large-copy-file";
 import { errorMessage } from "./library/errors";
 import { engineHome } from "./library/paths";
 import { filePresented } from "./library/present-file";
@@ -27,7 +28,7 @@ export interface SwissKnifeDeps {
 
 export default function swissKnife(pi: ExtensionAPI, deps: SwissKnifeDeps = { library: sharedLibrary }): void {
 	const z = pi.zod;
-	const large = deps.large ?? largeCopies({ folder: join(engineHome(process.env, homedir()), "presented", "blobs") });
+	const large = deps.large ?? largeCopies({ folder: join(engineHome(process.env, homedir()), LARGE_COPY_FOLDER) });
 
 	pi.registerTool({
 		name: "present",

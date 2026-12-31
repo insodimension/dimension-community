@@ -1,6 +1,6 @@
 // src/index.ts
 import { homedir as homedir2 } from "node:os";
-import { join as join6 } from "node:path";
+import { join as join7 } from "node:path";
 
 // ../../../packages/session-protocol/src/ns.ts
 var PROTOCOL_NS = {
@@ -1866,8 +1866,19 @@ function registerArtifactsTool(pi, library) {
 
 // src/large-copy.ts
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, open as open2, readdir, rename, rm, stat as stat2, statfs, unlink, utimes } from "node:fs/promises";
-import { join as join3 } from "node:path";
+import { mkdir, open as open2, readdir, rename, rm, stat as stat2, statfs, unlink, utimes as utimes2 } from "node:fs/promises";
+import { join as join4 } from "node:path";
+
+// src/large-copy-file.ts
+import { utimes } from "node:fs/promises";
+import { basename as basename3, dirname as dirname2, join as join3, sep } from "node:path";
+var LARGE_COPY_FOLDER = join3("presented", "blobs");
+var COPY_NAME = /^[a-f0-9]{64}\.[a-z0-9][a-z0-9._-]{0,31}$/;
+async function markUsed(path2, mtimeMs) {
+  await utimes(path2, Date.now() / 1e3, mtimeMs / 1e3);
+}
+
+// src/large-copy.ts
 var GIB = 1024 ** 3;
 var LARGE_COPY_LIMITS = {
   fileBytes: 2 * GIB,
@@ -1876,8 +1887,8 @@ var LARGE_COPY_LIMITS = {
   settledMs: 60 * 6e4
 };
 var CHUNK_BYTES = 1024 * 1024;
-var COPY_NAME = /^[a-f0-9]{64}\.[a-z0-9][a-z0-9._-]{0,31}$/;
 var PARTIAL_SUFFIX = ".partial";
+var STAT_BLOCK_BYTES = 512;
 var CHANGED = "it changed while it was being copied";
 async function diskFree(folder) {
   const { bavail, bsize } = await statfs(folder);
@@ -1904,37 +1915,37 @@ async function readThrough(source, sink, signal) {
   if (after.size !== source.size || after.mtimeMs !== source.mtimeMs) throw new Error(CHANGED);
   return hash.digest("hex");
 }
-async function markShown(copy) {
-  await utimes(copy.path, Date.now() / 1e3, copy.mtimeMs / 1e3);
-}
 function largeCopies({ folder, limits = LARGE_COPY_LIMITS, freeBytes = diskFree }) {
+  const settled = (usedMs) => Date.now() - usedMs > limits.settledMs;
   async function survey() {
     const copies = [];
     let bytes = 0;
+    let unwritten = 0;
     for (const name of await readdir(folder)) {
-      const partial = name.endsWith(PARTIAL_SUFFIX);
-      if (!partial && !COPY_NAME.test(name)) continue;
-      const path2 = join3(folder, name);
+      const finished = COPY_NAME.test(name);
+      if (!finished && !name.endsWith(PARTIAL_SUFFIX)) continue;
+      const path2 = join4(folder, name);
       const info = await stat2(path2).catch(() => void 0);
       if (info === void 0) continue;
-      if (!partial) copies.push({ path: path2, size: info.size, mtimeMs: info.mtimeMs, usedMs: info.atimeMs });
-      else if (Date.now() - info.mtimeMs > limits.settledMs) {
+      if (finished) copies.push({ path: path2, size: info.size, usedMs: info.atimeMs });
+      else if (settled(info.mtimeMs)) {
         await rm(path2, { force: true });
         continue;
-      }
+      } else unwritten += Math.max(0, info.size - info.blocks * STAT_BLOCK_BYTES);
       bytes += info.size;
     }
-    return { copies, bytes };
+    return { copies, bytes, unwritten };
   }
   async function makeRoom(copies, needed) {
     if (needed <= 0) return { enough: true, removed: 0 };
-    const settled = copies.filter((copy) => Date.now() - copy.usedMs > limits.settledMs).sort((a, b) => a.usedMs - b.usedMs);
-    if (settled.reduce((total, copy) => total + copy.size, 0) < needed) return { enough: false, removed: 0 };
+    const unused = copies.filter((copy) => settled(copy.usedMs)).sort((a, b) => a.usedMs - b.usedMs);
+    if (unused.reduce((total, copy) => total + copy.size, 0) < needed) return { enough: false, removed: 0 };
     let freed = 0;
     let removed = 0;
-    for (const copy of settled) {
+    for (const copy of unused) {
       if (freed >= needed) break;
       try {
+        if (!settled((await stat2(copy.path)).atimeMs)) continue;
         await unlink(copy.path);
         removed++;
       } catch (error) {
@@ -1944,8 +1955,20 @@ function largeCopies({ folder, limits = LARGE_COPY_LIMITS, freeBytes = diskFree 
     }
     return { enough: freed >= needed, removed };
   }
+  async function reuse(digest, source) {
+    const path2 = join4(folder, `${digest}.${source.extension}`);
+    try {
+      const { size, mtimeMs } = await stat2(path2);
+      if (size !== source.size) return void 0;
+      await markUsed(path2, mtimeMs);
+    } catch (error) {
+      if (codeOf(error) === "ENOENT") return void 0;
+      throw error;
+    }
+    return { path: path2, ref: `blob:sha256:${digest}` };
+  }
   async function write(source, signal) {
-    const partial = join3(folder, `${randomUUID()}${PARTIAL_SUFFIX}`);
+    const partial = join4(folder, `${randomUUID()}${PARTIAL_SUFFIX}`);
     try {
       const sink = await open2(partial, "wx");
       let digest;
@@ -1956,36 +1979,37 @@ function largeCopies({ folder, limits = LARGE_COPY_LIMITS, freeBytes = diskFree 
       } finally {
         await sink.close();
       }
+      const twin = await reuse(digest, source);
+      if (twin !== void 0) return twin;
       const now = Math.floor(Date.now() / 1e3);
-      await utimes(partial, now, now);
-      const path2 = join3(folder, `${digest}.${source.extension}`);
-      await rename(partial, path2);
+      await utimes2(partial, now, now);
+      const path2 = join4(folder, `${digest}.${source.extension}`);
+      try {
+        await rename(partial, path2);
+      } catch (error) {
+        const late = await reuse(digest, source);
+        if (late === void 0) throw error;
+        return late;
+      }
       return { path: path2, ref: `blob:sha256:${digest}` };
-    } catch (error) {
+    } finally {
       await rm(partial, { force: true });
-      throw error;
     }
   }
   async function alreadyHeld(copies, source, signal) {
-    const twins = copies.filter((copy) => copy.size === source.size && copy.path.endsWith(`.${source.extension}`));
-    if (twins.length === 0) return void 0;
-    const digest = await readThrough(source, void 0, signal);
-    const path2 = join3(folder, `${digest}.${source.extension}`);
-    const twin = twins.find((copy) => copy.path === path2);
-    if (twin === void 0) return void 0;
-    await markShown(twin);
-    return { path: path2, ref: `blob:sha256:${digest}` };
+    if (!copies.some((copy) => copy.size === source.size && copy.path.endsWith(`.${source.extension}`))) return void 0;
+    return reuse(await readThrough(source, void 0, signal), source);
   }
   async function keep(source, signal) {
     if (source.size > limits.fileBytes) return { snapshotFailure: `it is larger than ${formatByteSize(limits.fileBytes)}`, removed: 0 };
     let removed = 0;
     try {
       await mkdir(folder, { recursive: true });
-      const { copies, bytes } = await survey();
-      const held = await alreadyHeld(copies, source, signal);
+      const held = await alreadyHeld((await survey()).copies, source, signal);
       if (held !== void 0) return { snapshot: held, removed };
+      const { copies, bytes, unwritten } = await survey();
       const overTotal = bytes + source.size - limits.totalBytes;
-      const overDisk = source.size + limits.freeBytes - await freeBytes(folder);
+      const overDisk = source.size + limits.freeBytes + unwritten - await freeBytes(folder);
       const room = await makeRoom(copies, Math.max(overTotal, overDisk));
       removed = room.removed;
       if (!room.enough) {
@@ -2056,7 +2080,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash as createHash2 } from "node:crypto";
 import { constants as constants2 } from "node:fs";
 import { open as open3, realpath as realpath3, stat as stat3 } from "node:fs/promises";
-import { basename as basename4, isAbsolute, join as join5, resolve as resolve4 } from "node:path";
+import { basename as basename5, isAbsolute, join as join6, resolve as resolve4 } from "node:path";
 
 // ../../../packages/palace-store/src/anchors.ts
 var AnchorError = class extends Error {
@@ -2444,7 +2468,7 @@ function shareUrl(baseUrl, remoteId) {
   return `${baseUrl.replace(/\/+$/, "")}/a/${encodeURIComponent(remoteId)}`;
 }
 function keptBlobFile(palaceBlobsDir, sha256) {
-  return join5(palaceBlobsDir, "sha256", sha256.slice(0, 2), sha256.slice(2, 4), sha256);
+  return join6(palaceBlobsDir, "sha256", sha256.slice(0, 2), sha256.slice(2, 4), sha256);
 }
 function anchorOf(view) {
   const typed = view.anchor;
@@ -2667,7 +2691,7 @@ function createPalaceLibrary(options) {
     if (thumbMimeOf(bytes) !== mime) throw new LibraryError(`the thumbnail bytes are not ${mime}`);
     const { blobsDir } = blobDirsOf(ref);
     const sha = createHash2("sha256").update(bytes).digest("hex");
-    const target = join5(blobsDir, `${sha}.${THUMB_EXTENSIONS[mime]}`);
+    const target = join6(blobsDir, `${sha}.${THUMB_EXTENSIONS[mime]}`);
     await writeFileAtomic(target, bytes);
     return target;
   }
@@ -2699,7 +2723,7 @@ function createPalaceLibrary(options) {
       if (!opened.isFile()) throw refuse("it is not a regular file");
       const head = Buffer.allocUnsafe(Math.min(HEAD_BYTES2, opened.size));
       const { bytesRead } = await handle.read(head, 0, head.length, 0);
-      const { kind, mime } = classifyFile(basename4(real), head.subarray(0, bytesRead));
+      const { kind, mime } = classifyFile(basename5(real), head.subarray(0, bytesRead));
       facts = { kind, mime, size: opened.size, mtimeMs: opened.mtimeMs };
     } finally {
       await handle.close();
@@ -2715,7 +2739,7 @@ function createPalaceLibrary(options) {
           madeIn: ref.sessionId,
           kind: facts.kind,
           fileKind: facts.kind,
-          name: basename4(real),
+          name: basename5(real),
           ...title === void 0 ? {} : { title },
           ...note === void 0 ? {} : { note },
           storage: "linked",
@@ -3010,7 +3034,7 @@ function blobSnapshots(ctx) {
 }
 function swissKnife(pi, deps = { library: sharedLibrary }) {
   const z = pi.zod;
-  const large = deps.large ?? largeCopies({ folder: join6(engineHome(process.env, homedir2()), "presented", "blobs") });
+  const large = deps.large ?? largeCopies({ folder: join7(engineHome(process.env, homedir2()), LARGE_COPY_FOLDER) });
   pi.registerTool({
     name: "present",
     label: "Present",

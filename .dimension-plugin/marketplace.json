@@ -2011,8 +2011,8 @@
 					"release": {
 						"source": "release",
 						"url": "https://github.com/insodimension/dimension-community/releases/download/swiss-knife-v0.8.6/swiss-knife-0.8.6.tgz",
-						"sha256": "e43d99f5f358ede2358f2f31096aebfe821c5fc4ebf7f06a5fb84960b7ccfa0f",
-						"size": 2214162
+						"sha256": "b29feb19623cfcc5ed4dab02166f3d021f526a6dba81622d9ba16ce13a697fc1",
+						"size": 2217329
 					},
 					"requires": {
 						"dimension": ">=0.12.37"
