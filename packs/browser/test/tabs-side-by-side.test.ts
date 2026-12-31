@@ -114,6 +114,16 @@ describe("chats on one browser", () => {
 		expect(s.driver.calls.slice(-2)).toEqual(["a:left", "browser:closed"]);
 	});
 
+	test("what the last chat asks for after its close finds the browser gone, asked in the same breath or not", async () => {
+		const s = await shared();
+		for (const chat of ["b", "c"]) await s.runtime.close(s.browserId, "model", undefined, as(chat));
+		const closed = s.runtime.close(s.browserId, "model", undefined, as("a"));
+		const after = s.runtime.act(s.browserId, { kind: "press", key: "Enter" }, "model", "a").then(() => "done", (error: Error) => error.message);
+		expect(await closed).toBe(true);
+		expect(await after).toContain("unknown or already closed browserId");
+		expect(s.driver.calls).not.toContain("a:press");
+	});
+
 	test("a chat that goes on in a new session keeps its place: its next step waits for the one under way", async () => {
 		const s = await shared();
 		const slow = forText(s, "a");

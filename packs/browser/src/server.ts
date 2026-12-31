@@ -394,7 +394,13 @@ export async function createBrowserServer(options: BrowserServerOptions = {}): P
   const openAt = async (profile: string | undefined, create: boolean | undefined, engine: BrowserEngine | undefined, url: string | undefined, opener: BrowserOpener, extra: CallExtra, leaving?: string, activity?: { signal: AbortSignal; opened: (browserId: string) => void }): Promise<BrowserState> => {
     if (url !== undefined) navigateStep.parse({ kind: "navigate", url });
     activity?.signal.throwIfAborted();
-    const state = await runtime.open({ ...(profile === undefined ? {} : { profile }), ...(create === true ? { create } : {}), ...(engine ? { engine } : {}), ...(leaving === undefined ? {} : { leaving }) }, opener, undefined, undefined, undefined, activity?.signal ?? extra.signal);
+    const signal = activity?.signal ?? extra.signal;
+    const state = await runtime.open({ ...(profile === undefined ? {} : { profile }), ...(create === true ? { create } : {}), ...(engine ? { engine } : {}), ...(leaving === undefined ? {} : { leaving }) }, opener, undefined, undefined, undefined, signal);
+    // Cancelled while it was coming up: nobody was handed this throwaway, so it would only hold a place until its idle clock.
+    if (signal?.aborted && state.profile === null) {
+      await runtime.close(state.browserId, opener.caller, undefined, opener);
+      signal.throwIfAborted();
+    }
     activity?.opened(state.browserId);
     activity?.signal.throwIfAborted();
     return url === undefined ? state : await navigateOpened(state, url, opener, extra);

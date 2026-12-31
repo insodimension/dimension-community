@@ -3,8 +3,10 @@ import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { BrowserOpener, BrowserState } from "../src/contracts";
 import type { LiveFrame } from "../src/engines/types";
+import { launchReader } from "../src/engines/puppeteer";
+import { readPolicy } from "../src/read";
 import type { BrowserRuntime } from "../src/runtime";
-import { BROWSER_TEST_TIMEOUT_MS, createRoot, describeWithChrome, newRuntime, teardown, waitUntil } from "./fixture";
+import { BROWSER_TEST_TIMEOUT_MS, chromePath, createRoot, describeWithChrome, newRuntime, teardown, waitUntil } from "./fixture";
 
 const servers: Array<{ stop(force?: boolean): unknown }> = [];
 afterEach(async () => {
@@ -96,6 +98,24 @@ const evaluated = async (runtime: BrowserRuntime, browserId: string, chat: strin
 };
 
 describeWithChrome("agents side by side in a real Chrome", () => {
+	test(
+		"a read cancelled before its page was asked for ends then, not when the page times out",
+		async () => {
+			const { url, asked } = site();
+			const reader = await launchReader({ ...(chromePath ? { executablePath: chromePath } : {}), launchArgs: QUIET.launchArgs });
+			try {
+				const stop = new AbortController();
+				const read = reader.read(url("/both/a"), 1_000, 8_000, readPolicy(["127.0.0.1"]), stop.signal);
+				stop.abort(new Error("cancelled by its caller"));
+				expect(await read.then((outcome) => outcome.kind, (error: Error) => error.message)).toBe("cancelled by its caller");
+				expect(asked).toEqual([]);
+			} finally {
+				await reader.close();
+			}
+		},
+		BROWSER_TEST_TIMEOUT_MS,
+	);
+
 	test(
 		"one chat waits 5 s on its tab of a shared profile and another's state read answers in under a second",
 		async () => {

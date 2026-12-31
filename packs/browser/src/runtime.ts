@@ -585,13 +585,13 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		// A caller that cancels stops counting for those behind it at once, not when the host has answered.
 		signal?.addEventListener("abort", leaveLine, { once: true });
 		const stillNeedsPlace = (): boolean => !this.disposed && signal?.aborted !== true && !underWay.sessionEnded && place !== undefined && this.pool.needsOneClosed(place, this.leaving());
-		let started: Promise<{ entry: Entry; state: BrowserState }>;
 		try {
 			for (;;) {
 				if (this.disposed) fail("disposed", "runtime has been disposed");
 				if (guard !== undefined) await guard();
 				guard?.assertCurrent();
 				if (this.disposed) fail("disposed", "runtime has been disposed");
+				signal?.throwIfAborted();
 				if (underWay.sessionEnded) fail("cancelled", "Browser operation was cancelled; anything already dispatched may have happened.");
 				// Everything between these checks and the launch below is synchronous: a second open cannot take the slot or the profile in between.
 				const launching = profile === null ? undefined : this.opening.get(profile);
@@ -638,7 +638,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			// The chats on their way up on this slot. Joiners above add themselves to it, and it becomes the entry's own set of openers.
 			const openers = new Map<string, BrowserOpener>([[openerKey(opener), opener]]);
 			this.starting.add(openers);
-			started = this.launch(profile, options.create === true || profile === DEFAULT_PROFILE || profile === RELAY_PROFILE, engine, viewport, openers, code, attach)
+			const started = this.launch(profile, options.create === true || profile === DEFAULT_PROFILE || profile === RELAY_PROFILE, engine, viewport, openers, code, attach)
 				.then(async (entry) => {
 					try {
 						const authorize: EffectGuard = guardedBy(guard, () => {
@@ -672,12 +672,15 @@ export class BrowserRuntime implements BrowserRuntimePort {
 				});
 			this.opening.set(slot, started);
 			this.openers.set(slot, openers);
+			leaveLine();
+			return (await started).state;
 		} finally {
 			this.opensUnderWay.delete(underWay);
 			signal?.removeEventListener("abort", leaveLine);
 			leaveLine();
+			// Its session ended while the browser was coming up, so that end did not find it: the hold it took is given up now.
+			if (underWay.sessionEnded && opener.session !== undefined) await this.endProfileSession(opener.session);
 		}
-		return (await started).state;
 	}
 
 	private async launch(profile: string | null, mayCreate: boolean, engine: BrowserEngine, viewport: Viewport, openers: Map<string, BrowserOpener>, code?: CodeLifetime, attach?: AttachTarget): Promise<Entry> {
@@ -793,7 +796,8 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			if (guard !== undefined) await guard();
 			guard?.assertCurrent();
 		};
-		if (mine !== undefined && by?.caller !== "app") {
+		// Decided before anything is awaited: the last one on it takes its place in line now, so what its chat asks for next comes after the close.
+		if (mine !== undefined && by?.caller !== "app" && !(entry.openers.has(mine) && this.lastOneOn(entry))) {
 			const left = await this.onTab(entry, by?.session, async () => {
 				await admitted();
 				return await this.stepAway(entry, mine, by?.session);
@@ -825,12 +829,15 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	private async stepAway(entry: Entry, mine: string, session: string | undefined): Promise<boolean> {
 		// Not this hold's to give up (a caller that never opened this browser): nothing of anyone's is ended by it.
 		if (!entry.openers.has(mine)) return true;
-		const lastOneOnIt = entry.openers.size === 1 && entry.viewers === 0 && !entry.takenOver;
-		if (lastOneOnIt) return false;
+		if (this.lastOneOn(entry)) return false;
 		entry.openers.delete(mine);
 		await this.leaveSeat(entry, session);
 		if (entry.openers.size === 0) this.watchUnheld(entry);
 		return true;
+	}
+
+	private lastOneOn(entry: Entry): boolean {
+		return entry.openers.size === 1 && entry.viewers === 0 && !entry.takenOver;
 	}
 
 	private async teardown(entry: Entry): Promise<void> {

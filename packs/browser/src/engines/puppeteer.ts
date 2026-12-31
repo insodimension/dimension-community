@@ -558,6 +558,8 @@ class PuppeteerReader implements PageReader {
 			if (reason !== null) refusal ??= { url: response.url(), reason };
 		});
 
+		// puppeteer only listens for the abort: one that came during the setup above would leave the page loading until its timeout.
+		signal?.throwIfAborted();
 		let response: HTTPResponse | null;
 		try {
 			response = await page.goto(url, { waitUntil: "load", timeout: timeoutMs, ...(signal === undefined ? {} : { signal }) });

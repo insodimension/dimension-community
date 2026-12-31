@@ -553,6 +553,46 @@ describe("an open waiting in line", () => {
 		await client.close();
 	});
 
+	test("a caller that cancels while a browser is closed to make room for it gets none", async () => {
+		const r = await rig({ limit: 1, waitMs: 5_000 });
+		await r.open("s1");
+		await r.runtime.endProfileSession("s1");
+		const stop = new AbortController();
+		const asked = r.open("s2", "model", stop.signal);
+		stop.abort(new Error("cancelled by its caller"));
+		expect(await asked.then(() => "opened", (error: Error) => error.message)).toBe("cancelled by its caller");
+		expect(r.drivers).toHaveLength(1);
+	});
+
+	test("a caller that cancels while its throwaway is coming up leaves no browser behind", async () => {
+		const launched = Promise.withResolvers<void>();
+		const r = await rig({ limit: 1, waitMs: 5_000 }, {}, launched.promise);
+		const client = await overMcp(r);
+		const stop = new AbortController();
+		const asked = client.callTool({ name: "browser_open", arguments: {}, _meta: stamped("s1") }, undefined, { signal: stop.signal });
+		await settle();
+		expect(r.drivers).toHaveLength(1);
+		stop.abort();
+		expect(asked).rejects.toThrow();
+		await settle();
+		launched.resolve();
+		await settle();
+		expect(r.drivers.map((driver) => driver.closed)).toEqual([true]);
+		await client.close();
+	});
+
+	test("a chat that ends while its browser is coming up does not keep the place: the next open gets it", async () => {
+		const launched = Promise.withResolvers<void>();
+		const r = await rig({ limit: 1, waitMs: 300 }, {}, launched.promise);
+		const asked = r.open("s1");
+		await settle();
+		await r.runtime.endProfileSession("s1");
+		launched.resolve();
+		await asked;
+		await within(1_000, "the next open", r.open("s2"));
+		expect(r.drivers.map((driver) => driver.closed)).toEqual([true, false]);
+	});
+
 	test("a cell that is stopped gets no browser when a place comes free, throwaway or saved profile", async () => {
 		const r = await rig({ limit: 1, waitMs: 5_000 });
 		const only = await r.open("s1");
