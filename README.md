@@ -22,8 +22,8 @@ packs/
   artifactory-threejs/
                   An ARTIFACTORY — an MCP App, the reference three.js server
                   from modelcontextprotocol/ext-apps, byte-for-byte. Packaging
-                  only: `.mcp.json` names the server, `dimension.plugin.json`
-                  says `artifactories: [{ mcpServer }]`. Rendered live in the
+                  only: `mcp.json` names the server, `plugin.json` says
+                  `artifactories: [{ mcpServer }]`. Rendered live in the
                   artifact-view seat 2026-09-07.
   artifactory-system-monitor/
                   The second artifactory pilot: an app-only tool the model never
@@ -37,25 +37,30 @@ packs/
                     from the packs by `scripts/build-index.ts` (see below).
 ```
 
-Each pack declares itself in ONE file — `dimension.plugin.json` — validated by
-the engine at plugin load with the same pure validators `@dimension/sdk`
-re-exports (`validateComponentDecl`, `validateLayoutDef`,
-`validateSpaceDefs`). The full authoring walkthrough
-lives in the Dimension repository: `docs/guides/building-a-custom-space.md`.
+Each pack has two files, with the same name and version. `plugin.json` says what
+the pack is, with everything specific to Dimension under
+`extensions["ai.insodimension.dimension"]`. `package.json` makes it installable
+and needs a `"dimension": { "name": "<pack>" }` block.
+
+To build one, ask Dimension: its `create-dimension-plugin` skill has a template
+for each kind of pack, and `plugins {"op":"check","name":"<folder>"}` reads the
+pack with the app's own code and lists every mistake with its fix.
 
 ## The three tiers, by import surface
 
 | Tier | Import surface | Worked example |
 |---|---|---|
 | **Zero-import floor** | `react` only — the Store arrives as a prop/context value; styling on the host's `--fr-*` custom properties | `pulse-mark` |
-| **In-tree** | `react` + enumerated `@fraym/ui` VALUES (each one a permanent capability grant, settled per component) | `independent-composer` · `independent-thread` (granted PARTS + bricks) |
+| **In-tree** | `react` + enumerated `@insodimension/ui` VALUES (older packs here still write `@fraym/ui`) (each one a permanent capability grant, settled per component) | `independent-composer` · `independent-thread` (granted PARTS + bricks) |
 | **Sandboxed** | zero imports — the wire is MCP Apps (`io.modelcontextprotocol/ui`), the platform's Phase 4; a pack is a real MCP server plus a `ui://` View, and the engine hosts it | `artifactory-threejs` · `artifactory-system-monitor` (both `defaultEnabled: false`) |
 
 ## How a pack gets in
 
-1. **Declare it.** `dimension.plugin.json` with `"type": "component"` (+ `slot`)
-   or `"type": "layout"` (+ `slots`) or `spaces` — or, for an MCP App,
-   `artifactories: [{ mcpServer }]` naming a server in the pack's `.mcp.json`.
+1. **Declare it.** In `plugin.json`, under `extensions["ai.insodimension.dimension"]`:
+   `"type": "component"` (+ `components`), `"type": "layout"` (+ `slots`) or
+   `spaces` — or, for an MCP App, `artifactories: [{ mcpServer }]` naming a
+   server in the pack's `mcp.json`. Then run the check until it says `ok: true`
+   with no warnings.
 2. **Build against the published surface.** Facts come from the Store's
    published key table (`catalogue.json` in the Dimension repo — typed via
    `readFact`/`watchFact`); pixels are yours, drawn on `--fr-*` design tokens
@@ -76,7 +81,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 `.dimension-plugin/marketplace.json` is a **derived index** — never hand-edited.
 `bun scripts/build-index.ts` walks `packs/*/` and writes one entry per pack from
 that pack's own files (`package.json` for version/description/author/license/
-category/tags, `dimension.plugin.json` for `pluginId`/`title`/`icon`/`requires`
+category/tags, `plugin.json` for `pluginId`/`title`/`icon`/`requires`
 and the `spaces[]` listings, with asset paths rewritten catalog-root-relative,
 plus a `generalAgents[]` listing from each `general-agents/<name>/agent.md`, and
 a `providers` listing of the voice and generator providers a pack declares).
@@ -97,10 +102,10 @@ build"); a Dimension that predates that field installs from the entry's
 ### `requires.dimension`
 
 A pack that needs a platform capability declares the minimum Dimension it runs
-on, top-level in its `dimension.plugin.json`:
+on, in the inner object of its `plugin.json`:
 
 ```json
-{ "plugin": "build", "requires": { "dimension": ">=0.10.5" } }
+"requires": { "dimension": ">=0.10.5" }
 ```
 
 The generator lifts it into the pack's catalog entry, so the Store can say
@@ -109,8 +114,7 @@ downloaded, and the engine refuses install/load when the host is older. The valu
 is any semver range; it is matched against the Dimension PRODUCT version by the
 engine and the plugin manager (`Bun.semver.satisfies`) — never by the UI. A host
 whose version is unknown is never gated. Omit the field when your pack has no
-floor; `packs/build` is the worked example (it pins the bundled `general-chat`
-companion, which first ships in Dimension 0.10.5).
+floor; `packs/build` is the worked example.
 
 ### `requires.plugins`
 
@@ -130,8 +134,8 @@ characters, at most 32 entries). Declare only packs yours cannot work without.
 
 ### `channel` — keep samples and work in progress off stable
 
-A pack that is not a user feature on its own declares `"channel": "canary"` in its
-`dimension.plugin.json` block: work in progress (`build`, `phone`) and every
+A pack that is not a user feature on its own declares `"channel": "canary"` in the
+inner object of its `plugin.json`: work in progress (`build`, `phone`) and every
 sample, demo, reference or fixture pack (`example-agents`, `mochi-mark`,
 `pulse-mark`, `artifactory-threejs`, `artifactory-system-monitor`). The
 generator carries it into the catalog entry and the engine hides the pack — its
@@ -163,7 +167,7 @@ and see [CONTRIBUTING.md](CONTRIBUTING.md#contribute-a-general-agent).
 - The **artifactory** contribution kind was **retired 2026-09-02** (the old
   lane never worked and was deleted) and **returned 2026-09-06/07 as an MCP
   App on the open standard** — nothing bespoke: a plugin names which of its
-  `.mcp.json` servers the engine hosts (`artifactories: [{ mcpServer, label?,
+  `mcp.json` servers the engine hosts (`artifactories: [{ mcpServer, label?,
   icon? }]`), the engine spawns it once, reads the `ui://` View in-band, lends
   the tools to every ACP harness through a proxy, and renders the View in the
   `artifact-view` seat. The two packs above are the sandboxed tier's first
@@ -172,10 +176,11 @@ and see [CONTRIBUTING.md](CONTRIBUTING.md#contribute-a-general-agent).
   a harness other than OMP.
 - Runtime installation of UI component packs WORKS: a pack ships a committed
   `dist/` bundle, the app installs it from a marketplace source, and the loader
-  resolves its imports through the host externals contract. `@dimension/sdk`
-  is still workspace-private until the publish lane lands; type declarations
-  for the granted surface are generated by `fraym/packages/ui`'s
-  `emit-contract-types.ts` if you want them vendored.
+  resolves its imports through the host externals contract. The
+  libraries are on npm, each with its own documentation in
+  `node_modules/<package>/docs/index.md`: `@insodimension/ui` (components, icons,
+  tokens), `@insodimension/mcp-app-kit` (the window of an MCP App) and
+  `@insodimension/sdk` (session data and types).
 
 ## Using the marketplace
 
