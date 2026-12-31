@@ -407,8 +407,8 @@
 					"release": {
 						"source": "release",
 						"url": "https://github.com/insodimension/dimension-community/releases/download/chat-rail-v0.2.0/chat-rail-0.2.0.tgz",
-						"sha256": "f358cbbc9e34a25b0ee01712b6fcfe04df2c58835f700909f4d5bcfd6040865c",
-						"size": 48100
+						"sha256": "34e4d8e3c22cc12591c4001b5582d515380e8d0fa65f0b961f169bcbbc7150ce",
+						"size": 48178
 					},
 					"requires": {
 						"dimension": ">=0.12.45"
