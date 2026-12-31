@@ -400,7 +400,21 @@
 			],
 			"requires": {
 				"dimension": ">=0.11.23"
-			}
+			},
+			"newer": [
+				{
+					"version": "0.2.0",
+					"release": {
+						"source": "release",
+						"url": "https://github.com/insodimension/dimension-community/releases/download/chat-rail-v0.2.0/chat-rail-0.2.0.tgz",
+						"sha256": "39da26adbdf38d9bf6587d3db0d8bbb9e339853fe8486cf84cbaffbb9cf367e8",
+						"size": 58175
+					},
+					"requires": {
+						"dimension": ">=0.12.44"
+					}
+				}
+			]
 		},
 		{
 			"name": "chat-thread",
