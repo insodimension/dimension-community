@@ -35,14 +35,13 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { CollectionMenu } from "./collection-menu";
+import { CollectionMenu, CollectionNameForm } from "./collection-menu";
 import {
 	type ChangeCollections,
 	type Collection,
 	type CollectionBook,
-	iconForName,
-	leastUsedColor,
 	MAX_COLLECTION_NAME_LENGTH,
+	newCollection,
 	type SpaceCollections,
 	styleOf,
 	useCollectionBook,
@@ -260,43 +259,26 @@ function SessionMenu({
 		change?.({ kind: "file", sessions, collection: collectionId });
 		onClose();
 	};
-	const createAndFile = (event: FormEvent) => {
-		event.preventDefault();
-		if (name.trim() === "") return;
-		change?.({
-			kind: "create",
-			name,
-			color: leastUsedColor(collections),
-			icon: iconForName(name),
-			sessions,
-		});
+	const createAndFile = () => {
+		change?.({ ...newCollection(collections, name), sessions });
 		onClose();
 	};
+	const canRename = single && actions.renameItem !== undefined;
+	const canArchive = actions.archiveSessions !== undefined && !item.archived;
 	return (
 		<MenuShell anchor={anchor} label={single ? `Options for ${item.title}` : `Options for ${items.length} chats`} onClose={onClose}>
 			{naming ? (
-				<form className="erm-new" onSubmit={createAndFile}>
-					<input
-						// biome-ignore lint/a11y/noAutofocus: the user just chose "New collection…"
-						autoFocus
-						aria-label="Collection name"
-						placeholder="Collection name"
-						value={name}
-						maxLength={MAX_COLLECTION_NAME_LENGTH}
-						onChange={event => setName(event.target.value)}
-					/>
-					<div className="erm-actions">
-						<button type="submit" className="erm-btn" disabled={name.trim() === ""}>
-							Create and add
-						</button>
-						<button type="button" className="erm-btn" onClick={() => setNaming(false)}>
-							Back
-						</button>
-					</div>
-				</form>
+				<CollectionNameForm
+					name={name}
+					placeholder="Collection name"
+					submitLabel="Create and add"
+					onChange={setName}
+					onSubmit={createAndFile}
+					onBack={() => setNaming(false)}
+				/>
 			) : (
 				<>
-					{single && actions.renameItem ? (
+					{canRename ? (
 						<MenuItem
 							icon="edit"
 							onSelect={() => {
@@ -307,7 +289,7 @@ function SessionMenu({
 							Rename
 						</MenuItem>
 					) : null}
-					{actions.archiveSessions && !item.archived ? (
+					{canArchive ? (
 						<MenuItem
 							icon="archive"
 							onSelect={() => {
@@ -318,7 +300,7 @@ function SessionMenu({
 							Archive
 						</MenuItem>
 					) : null}
-					{(single && actions.renameItem) || (actions.archiveSessions && !item.archived) ? <MenuRule /> : null}
+					{canRename || canArchive ? <MenuRule /> : null}
 					{change ? (
 						<>
 					<MenuHeading>Move to collection</MenuHeading>
@@ -364,6 +346,13 @@ function SessionMenu({
 	);
 }
 
+/** Why the list is empty, as a heading and what to do about it. */
+function emptyCopy(searching: boolean, archive: boolean): readonly [string, string] {
+	if (searching) return ["No chats match", "Try a shorter search."];
+	if (archive) return ["Nothing archived", "Chats you archive are kept here."];
+	return ["No chats yet", "Start one and it will land here."];
+}
+
 // ── The rail ────────────────────────────────────────────────────────────────
 
 const ROWS_SHOWN_UNGROUPED = 30;
@@ -386,6 +375,58 @@ function draggedSessionId(transfer: DataTransfer): string | undefined {
 	} catch {
 		return undefined;
 	}
+}
+
+/** The kit's rows are already draggable; a collection's header is where they land. */
+function useCollectionDrop({
+	change,
+	items,
+	filed,
+	collectionOf,
+}: {
+	readonly change: CollectionBook["change"];
+	readonly items: readonly RailRow[];
+	/** The collections drawn on the rail, in the order of their headers. */
+	readonly filed: readonly Collection[];
+	readonly collectionOf: CollectionBook["collectionOf"];
+}) {
+	const dropHead = useRef<Element | null>(null);
+	const markDrop = (head: Element | null) => {
+		if (dropHead.current === head) return;
+		dropHead.current?.removeAttribute("data-drop");
+		head?.setAttribute("data-drop", "");
+		dropHead.current = head;
+	};
+	const headUnder = (event: DragEvent<HTMLElement>): Element | null =>
+		change && event.dataTransfer.types.includes(SESSION_DRAG_TYPE) && event.target instanceof Element
+			? event.target.closest(".fr-rail-head")
+			: null;
+	const onDragOver = (event: DragEvent<HTMLElement>) => {
+		const head = headUnder(event);
+		markDrop(head);
+		if (!head) return;
+		event.preventDefault();
+		event.dataTransfer.dropEffect = "move";
+	};
+	const onDrop = (event: DragEvent<HTMLElement>) => {
+		const head = headUnder(event);
+		markDrop(null);
+		if (!head) return;
+		event.preventDefault();
+		const sessionId = draggedSessionId(event.dataTransfer);
+		if (sessionId === undefined) return;
+		const item = items.find(row => row.sessionRef?.sessionId === sessionId);
+		if (!item) return;
+		const marks = [...event.currentTarget.querySelectorAll('.fr-rail-head [data-slot="rail-group-mark"]')];
+		const at = marks.findIndex(mark => head.contains(mark));
+		const collection = at === -1 ? null : (filed[at]?.id ?? null);
+		if (collectionOf(collectionKey(item)) !== collection)
+			change?.({ kind: "file", sessions: [collectionKey(item)], collection });
+	};
+	const onDragLeave = (event: DragEvent<HTMLElement>) => {
+		if (!event.currentTarget.contains(event.relatedTarget as Node | null)) markDrop(null);
+	};
+	return { onDragOver, onDragLeave, onDrop };
 }
 
 export const ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilities, switcher }: RailSectionProps) {
@@ -420,7 +461,9 @@ export const ChatRailSection = memo(function ChatRailSection({ rail, actions, ca
 	);
 	const filed = useMemo(() => fold.sections.flatMap(({ collection }) => (collection ? [collection] : [])), [fold]);
 	const groups = useMemo((): RailGroup[] => {
-		const limit = searching ? Number.POSITIVE_INFINITY : fold.grouped ? (rowsShown === "all" ? Number.POSITIVE_INFINITY : Number(rowsShown)) : ROWS_SHOWN_UNGROUPED;
+		const page = rowsShown === "all" ? Number.POSITIVE_INFINITY : Number(rowsShown);
+		const browsing = fold.grouped ? page : ROWS_SHOWN_UNGROUPED;
+		const limit = searching ? Number.POSITIVE_INFINITY : browsing;
 		const drawn = fold.sections.map(({ id, collection, items: rows }) => {
 			const base = { branch: id, dot: "", items: rows, collapseAfter: limit };
 			if (!collection) return { ...base, repo: archive ? "Archived" : "Recents", icon: archive ? "archive" : "chat" };
@@ -540,51 +583,16 @@ export const ChatRailSection = memo(function ChatRailSection({ rail, actions, ca
 		[toggleSearch],
 	);
 
-	// The kit's rows are already draggable; a collection's header is where they land.
-	const dropHead = useRef<Element | null>(null);
-	const markDrop = (head: Element | null) => {
-		if (dropHead.current === head) return;
-		dropHead.current?.removeAttribute("data-drop");
-		head?.setAttribute("data-drop", "");
-		dropHead.current = head;
-	};
-	const headUnder = (event: DragEvent<HTMLElement>): Element | null =>
-		change && event.dataTransfer.types.includes(SESSION_DRAG_TYPE) && event.target instanceof Element
-			? event.target.closest(".fr-rail-head")
-			: null;
-	const onDragOver = (event: DragEvent<HTMLElement>) => {
-		const head = headUnder(event);
-		markDrop(head);
-		if (!head) return;
-		event.preventDefault();
-		event.dataTransfer.dropEffect = "move";
-	};
-	const onDrop = (event: DragEvent<HTMLElement>) => {
-		const head = headUnder(event);
-		markDrop(null);
-		if (!head) return;
-		event.preventDefault();
-		const sessionId = draggedSessionId(event.dataTransfer);
-		const item = items.find(row => row.sessionRef?.sessionId === sessionId);
-		if (!item) return;
-		const marks = [...event.currentTarget.querySelectorAll('.fr-rail-head [data-slot="rail-group-mark"]')];
-		const at = marks.findIndex(mark => head.contains(mark));
-		const collection = at === -1 ? null : (filed[at]?.id ?? null);
-		if (collectionOf(collectionKey(item)) !== collection)
-			change?.({ kind: "file", sessions: [collectionKey(item)], collection });
-	};
+	const dropHandlers = useCollectionDrop({ change, items, filed, collectionOf });
 
 	const { identity } = facts;
+	const [emptyTitle, emptyHint] = emptyCopy(searching, archive);
 	const shown = menu?.kind === "collection" ? collections.find(({ id }) => id === menu.id) : undefined;
 	return (
 		<div
 			ref={railRef}
 			data-slot="chat-rail"
-			onDragOver={onDragOver}
-			onDragLeave={event => {
-				if (!event.currentTarget.contains(event.relatedTarget as Node | null)) markDrop(null);
-			}}
-			onDrop={onDrop}
+			{...dropHandlers}
 		>
 			<SessionRail
 				compact={compact}
@@ -667,20 +675,15 @@ export const ChatRailSection = memo(function ChatRailSection({ rail, actions, ca
 								onCommit={name => {
 									setCreating(false);
 									createdFrom.current = filed.length;
-									change?.({
-										kind: "create",
-										name,
-										color: leastUsedColor(collections),
-										icon: iconForName(name),
-									});
+									change?.(newCollection(collections, name));
 								}}
 								onCancel={() => setCreating(false)}
 							/>
 						) : null}
 						{fold.total === 0 && (searching || archive || filed.length === 0) && !compact ? (
 							<div className="er-empty">
-								<strong>{searching ? "No chats match" : archive ? "Nothing archived" : "No chats yet"}</strong>
-								{searching ? "Try a shorter search." : archive ? "Chats you archive are kept here." : "Start one and it will land here."}
+								<strong>{emptyTitle}</strong>
+								{emptyHint}
 							</div>
 						) : null}
 					</>

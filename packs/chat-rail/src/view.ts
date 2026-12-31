@@ -24,7 +24,7 @@ export interface RailView {
 }
 
 export const DEFAULT_VIEW: RailView = { show: "active", sort: "recent", rows: "5" };
-export const VIEW_KEY = "chat.rail.view.v1";
+const VIEW_KEY = "chat.rail.view.v1";
 
 /** Anything unreadable falls back to the default, field by field. Archived is never
  *  restored: a rail that opens without today's chats looks as if they were lost. */

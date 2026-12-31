@@ -49,6 +49,7 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 const ITEM_SELECTOR = '[role^="menuitem"]:not(:disabled)';
+const ARROW_STEPS: Readonly<Record<string, 1 | -1>> = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 };
 
 export function MenuShell({
 	anchor,
@@ -134,7 +135,7 @@ export function MenuShell({
 			return;
 		}
 		if (event.target instanceof HTMLInputElement && event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-		const move = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : 0;
+		const move = ARROW_STEPS[event.key] ?? 0;
 		const edge = event.key === "Home" ? 0 : event.key === "End" ? -1 : undefined;
 		if (move === 0 && edge === undefined) return;
 		const items = [...event.currentTarget.querySelectorAll<HTMLElement>(ITEM_SELECTOR)];

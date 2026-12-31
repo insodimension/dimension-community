@@ -182,6 +182,11 @@ function itemTime(item: RailItem): number {
 	return Number.isFinite(time) ? time : 0;
 }
 
+function compareIds(a: string, b: string): number {
+	if (a === b) return 0;
+	return a < b ? -1 : 1;
+}
+
 /** A row matches a query on its title, preview, or — for a folded handoff chain —
  *  any member's title, so a session the kit folded away is still findable by the
  *  name it once had. */
@@ -208,7 +213,10 @@ export function foldRail<Item extends RailItem>(items: readonly Item[], input: F
 		.filter(item => Boolean(item.archived) === (input.show === "archived") && matches(item, needle))
 		.map(item => ({ item, time: itemTime(item) }))
 		// Equal times fall back to the id so two rows never swap between renders.
-		.sort((a, b) => (input.sort === "name" ? a.item.title.localeCompare(b.item.title, undefined, { numeric: true }) : 0) || b.time - a.time || (a.item.id < b.item.id ? -1 : a.item.id > b.item.id ? 1 : 0))
+		.sort((a, b) => {
+			const byName = input.sort === "name" ? a.item.title.localeCompare(b.item.title, undefined, { numeric: true }) : 0;
+			return byName || b.time - a.time || compareIds(a.item.id, b.item.id);
+		})
 		.map(entry => entry.item);
 
 	const known = new Set(input.collections.map(collection => collection.id));

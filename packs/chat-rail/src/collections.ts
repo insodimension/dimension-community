@@ -90,13 +90,17 @@ const ICON_FOR_NAME: readonly (readonly [RegExp, CollectionIcon])[] = [
 	[/idea|creative|design/i, "spark"],
 ];
 
-export function iconForName(name: string): CollectionIcon {
+function iconForName(name: string): CollectionIcon {
 	return ICON_FOR_NAME.find(([pattern]) => pattern.test(name))?.[1] ?? "folder";
 }
 
 export function leastUsedColor(collections: readonly Collection[]): CollectionColor {
 	const uses = (color: CollectionColor) => collections.filter(collection => styleOf(collection).color === color).length;
 	return VIVID_COLORS.reduce((best, color) => (uses(color) < uses(best) ? color : best));
+}
+
+export function newCollection(collections: readonly Collection[], name: string): Extract<CollectionChange, { kind: "create" }> {
+	return { kind: "create", name, color: leastUsedColor(collections), icon: iconForName(name) };
 }
 
 function stableIndex(id: string, length: number): number {

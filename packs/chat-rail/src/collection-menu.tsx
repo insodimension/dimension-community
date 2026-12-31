@@ -33,6 +33,54 @@ const ICON_LABELS: Readonly<Record<(typeof COLLECTION_ICONS)[number], string>> =
 	memory: "Memory",
 };
 
+/** The one-field form a menu names a collection with. The draft stays with the
+ *  menu, so it survives "Back". */
+export function CollectionNameForm({
+	name,
+	placeholder,
+	selectOnFocus,
+	submitLabel,
+	onChange,
+	onSubmit,
+	onBack,
+}: {
+	readonly name: string;
+	readonly placeholder?: string;
+	readonly selectOnFocus?: boolean;
+	readonly submitLabel: string;
+	readonly onChange: (name: string) => void;
+	readonly onSubmit: () => void;
+	readonly onBack: () => void;
+}) {
+	const blank = name.trim() === "";
+	const submit = (event: FormEvent) => {
+		event.preventDefault();
+		if (!blank) onSubmit();
+	};
+	return (
+		<form className="erm-new" onSubmit={submit}>
+			<input
+				// biome-ignore lint/a11y/noAutofocus: the form exists only because the person just asked to name something
+				autoFocus
+				aria-label="Collection name"
+				placeholder={placeholder}
+				value={name}
+				maxLength={MAX_COLLECTION_NAME_LENGTH}
+				onFocus={selectOnFocus ? event => event.currentTarget.select() : undefined}
+				onChange={event => onChange(event.target.value)}
+			/>
+			<div className="erm-actions">
+				<button type="submit" className="erm-btn" disabled={blank}>
+					{submitLabel}
+				</button>
+				<button type="button" className="erm-btn" onClick={onBack}>
+					Back
+				</button>
+			</div>
+		</form>
+	);
+}
+
 export function CollectionMenu({
 	anchor,
 	collection,
@@ -61,33 +109,19 @@ export function CollectionMenu({
 	};
 	const label = `Options for ${collection.name}`;
 	if (step === "rename") {
-		const rename = (event: FormEvent) => {
-			event.preventDefault();
-			if (name.trim() === "") return;
-			change({ kind: "update", id: collection.id, name });
-			onClose();
-		};
 		return (
 			<MenuShell anchor={anchor} label={label} onClose={onClose}>
-				<form className="erm-new" onSubmit={rename}>
-					<input
-						// biome-ignore lint/a11y/noAutofocus: the person just chose "Rename"
-						autoFocus
-						aria-label="Collection name"
-						value={name}
-						maxLength={MAX_COLLECTION_NAME_LENGTH}
-						onFocus={event => event.currentTarget.select()}
-						onChange={event => setName(event.target.value)}
-					/>
-					<div className="erm-actions">
-						<button type="submit" className="erm-btn" disabled={name.trim() === ""}>
-							Save
-						</button>
-						<button type="button" className="erm-btn" onClick={() => setStep("options")}>
-							Back
-						</button>
-					</div>
-				</form>
+				<CollectionNameForm
+					name={name}
+					selectOnFocus
+					submitLabel="Save"
+					onChange={setName}
+					onSubmit={() => {
+						change({ kind: "update", id: collection.id, name });
+						onClose();
+					}}
+					onBack={() => setStep("options")}
+				/>
 			</MenuShell>
 		);
 	}

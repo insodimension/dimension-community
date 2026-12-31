@@ -55,6 +55,14 @@ function leastUsedColor(collections) {
 	const uses = (color) => collections.filter((collection) => styleOf(collection).color === color).length;
 	return VIVID_COLORS.reduce((best, color) => uses(color) < uses(best) ? color : best);
 }
+function newCollection(collections, name) {
+	return {
+		kind: "create",
+		name,
+		color: leastUsedColor(collections),
+		icon: iconForName(name)
+	};
+}
 function stableIndex(id, length) {
 	let hash = 0;
 	for (const char of id) hash = hash * 31 + char.charCodeAt(0) >>> 0;
@@ -171,6 +179,12 @@ function clamp(value, min, max) {
 	return Math.max(min, Math.min(value, Math.max(min, max)));
 }
 var ITEM_SELECTOR = "[role^=\"menuitem\"]:not(:disabled)";
+var ARROW_STEPS = {
+	ArrowDown: 1,
+	ArrowRight: 1,
+	ArrowUp: -1,
+	ArrowLeft: -1
+};
 function MenuShell({ anchor, label, onClose, children }) {
 	const ref = useRef(null);
 	const [place, setPlace] = useState(null);
@@ -234,7 +248,7 @@ function MenuShell({ anchor, label, onClose, children }) {
 			return;
 		}
 		if (event.target instanceof HTMLInputElement && event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-		const move = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : 0;
+		const move = ARROW_STEPS[event.key] ?? 0;
 		const edge = event.key === "Home" ? 0 : event.key === "End" ? -1 : void 0;
 		if (move === 0 && edge === void 0) return;
 		const items = [...event.currentTarget.querySelectorAll(ITEM_SELECTOR)];
@@ -327,6 +341,41 @@ var ICON_LABELS = {
 	compose: "Pencil",
 	memory: "Memory"
 };
+/** The one-field form a menu names a collection with. The draft stays with the
+*  menu, so it survives "Back". */
+function CollectionNameForm({ name, placeholder, selectOnFocus, submitLabel, onChange, onSubmit, onBack }) {
+	const blank = name.trim() === "";
+	const submit = (event) => {
+		event.preventDefault();
+		if (!blank) onSubmit();
+	};
+	return /* @__PURE__ */ jsxs("form", {
+		className: "erm-new",
+		onSubmit: submit,
+		children: [/* @__PURE__ */ jsx("input", {
+			autoFocus: true,
+			"aria-label": "Collection name",
+			placeholder,
+			value: name,
+			maxLength: 60,
+			onFocus: selectOnFocus ? (event) => event.currentTarget.select() : void 0,
+			onChange: (event) => onChange(event.target.value)
+		}), /* @__PURE__ */ jsxs("div", {
+			className: "erm-actions",
+			children: [/* @__PURE__ */ jsx("button", {
+				type: "submit",
+				className: "erm-btn",
+				disabled: blank,
+				children: submitLabel
+			}), /* @__PURE__ */ jsx("button", {
+				type: "button",
+				className: "erm-btn",
+				onClick: onBack,
+				children: "Back"
+			})]
+		})]
+	});
+}
 function CollectionMenu({ anchor, collection, collections, change, onClose, onChoosePicture }) {
 	const [step, setStep] = useState("options");
 	const [name, setName] = useState(collection.name);
@@ -343,48 +392,26 @@ function CollectionMenu({ anchor, collection, collections, change, onClose, onCh
 		onClose();
 	};
 	const label = `Options for ${collection.name}`;
-	if (step === "rename") {
-		const rename = (event) => {
-			event.preventDefault();
-			if (name.trim() === "") return;
-			change({
-				kind: "update",
-				id: collection.id,
-				name
-			});
-			onClose();
-		};
-		return /* @__PURE__ */ jsx(MenuShell, {
-			anchor,
-			label,
-			onClose,
-			children: /* @__PURE__ */ jsxs("form", {
-				className: "erm-new",
-				onSubmit: rename,
-				children: [/* @__PURE__ */ jsx("input", {
-					autoFocus: true,
-					"aria-label": "Collection name",
-					value: name,
-					maxLength: 60,
-					onFocus: (event) => event.currentTarget.select(),
-					onChange: (event) => setName(event.target.value)
-				}), /* @__PURE__ */ jsxs("div", {
-					className: "erm-actions",
-					children: [/* @__PURE__ */ jsx("button", {
-						type: "submit",
-						className: "erm-btn",
-						disabled: name.trim() === "",
-						children: "Save"
-					}), /* @__PURE__ */ jsx("button", {
-						type: "button",
-						className: "erm-btn",
-						onClick: () => setStep("options"),
-						children: "Back"
-					})]
-				})]
-			})
-		});
-	}
+	if (step === "rename") return /* @__PURE__ */ jsx(MenuShell, {
+		anchor,
+		label,
+		onClose,
+		children: /* @__PURE__ */ jsx(CollectionNameForm, {
+			name,
+			selectOnFocus: true,
+			submitLabel: "Save",
+			onChange: setName,
+			onSubmit: () => {
+				change({
+					kind: "update",
+					id: collection.id,
+					name
+				});
+				onClose();
+			},
+			onBack: () => setStep("options")
+		})
+	});
 	if (step === "delete") return /* @__PURE__ */ jsxs(MenuShell, {
 		anchor,
 		label,
@@ -584,6 +611,10 @@ function itemTime(item) {
 	const time = Date.parse(item.updatedAt ?? "");
 	return Number.isFinite(time) ? time : 0;
 }
+function compareIds(a, b) {
+	if (a === b) return 0;
+	return a < b ? -1 : 1;
+}
 /** A row matches a query on its title, preview, or — for a folded handoff chain —
 *  any member's title, so a session the kit folded away is still findable by the
 *  name it once had. */
@@ -607,7 +638,9 @@ function foldRail(items, input) {
 	const ranked = items.filter((item) => Boolean(item.archived) === (input.show === "archived") && matches(item, needle)).map((item) => ({
 		item,
 		time: itemTime(item)
-	})).sort((a, b) => (input.sort === "name" ? a.item.title.localeCompare(b.item.title, void 0, { numeric: true }) : 0) || b.time - a.time || (a.item.id < b.item.id ? -1 : a.item.id > b.item.id ? 1 : 0)).map((entry) => entry.item);
+	})).sort((a, b) => {
+		return (input.sort === "name" ? a.item.title.localeCompare(b.item.title, void 0, { numeric: true }) : 0) || b.time - a.time || compareIds(a.item.id, b.item.id);
+	}).map((entry) => entry.item);
 	const known = new Set(input.collections.map((collection) => collection.id));
 	const byCollection = /* @__PURE__ */ new Map();
 	const unfiled = [];
@@ -993,7 +1026,7 @@ function readView(raw) {
 }
 function savedView() {
 	try {
-		return readView(browserStorage()?.getItem("chat.rail.view.v1") ?? null);
+		return readView(browserStorage()?.getItem(VIEW_KEY) ?? null);
 	} catch {
 		return DEFAULT_VIEW;
 	}
@@ -1108,48 +1141,28 @@ function SessionMenu({ anchor, items, book, current, actions, onClose, onRename 
 		});
 		onClose();
 	};
-	const createAndFile = (event) => {
-		event.preventDefault();
-		if (name.trim() === "") return;
+	const createAndFile = () => {
 		change?.({
-			kind: "create",
-			name,
-			color: leastUsedColor(collections),
-			icon: iconForName(name),
+			...newCollection(collections, name),
 			sessions
 		});
 		onClose();
 	};
+	const canRename = single && actions.renameItem !== void 0;
+	const canArchive = actions.archiveSessions !== void 0 && !item.archived;
 	return /* @__PURE__ */ jsx(MenuShell, {
 		anchor,
 		label: single ? `Options for ${item.title}` : `Options for ${items.length} chats`,
 		onClose,
-		children: naming ? /* @__PURE__ */ jsxs("form", {
-			className: "erm-new",
+		children: naming ? /* @__PURE__ */ jsx(CollectionNameForm, {
+			name,
+			placeholder: "Collection name",
+			submitLabel: "Create and add",
+			onChange: setName,
 			onSubmit: createAndFile,
-			children: [/* @__PURE__ */ jsx("input", {
-				autoFocus: true,
-				"aria-label": "Collection name",
-				placeholder: "Collection name",
-				value: name,
-				maxLength: 60,
-				onChange: (event) => setName(event.target.value)
-			}), /* @__PURE__ */ jsxs("div", {
-				className: "erm-actions",
-				children: [/* @__PURE__ */ jsx("button", {
-					type: "submit",
-					className: "erm-btn",
-					disabled: name.trim() === "",
-					children: "Create and add"
-				}), /* @__PURE__ */ jsx("button", {
-					type: "button",
-					className: "erm-btn",
-					onClick: () => setNaming(false),
-					children: "Back"
-				})]
-			})]
+			onBack: () => setNaming(false)
 		}) : /* @__PURE__ */ jsxs(Fragment, { children: [
-			single && actions.renameItem ? /* @__PURE__ */ jsx(MenuItem, {
+			canRename ? /* @__PURE__ */ jsx(MenuItem, {
 				icon: "edit",
 				onSelect: () => {
 					onClose();
@@ -1157,7 +1170,7 @@ function SessionMenu({ anchor, items, book, current, actions, onClose, onRename 
 				},
 				children: "Rename"
 			}) : null,
-			actions.archiveSessions && !item.archived ? /* @__PURE__ */ jsx(MenuItem, {
+			canArchive ? /* @__PURE__ */ jsx(MenuItem, {
 				icon: "archive",
 				onSelect: () => {
 					onClose();
@@ -1165,7 +1178,7 @@ function SessionMenu({ anchor, items, book, current, actions, onClose, onRename 
 				},
 				children: "Archive"
 			}) : null,
-			single && actions.renameItem || actions.archiveSessions && !item.archived ? /* @__PURE__ */ jsx(MenuRule, {}) : null,
+			canRename || canArchive ? /* @__PURE__ */ jsx(MenuRule, {}) : null,
 			change ? /* @__PURE__ */ jsxs(Fragment, { children: [
 				/* @__PURE__ */ jsx(MenuHeading, { children: "Move to collection" }),
 				collections.map((collection) => /* @__PURE__ */ jsx(MenuItem, {
@@ -1200,6 +1213,12 @@ function SessionMenu({ anchor, items, book, current, actions, onClose, onRename 
 		] })
 	});
 }
+/** Why the list is empty, as a heading and what to do about it. */
+function emptyCopy(searching, archive) {
+	if (searching) return ["No chats match", "Try a shorter search."];
+	if (archive) return ["Nothing archived", "Chats you archive are kept here."];
+	return ["No chats yet", "Start one and it will land here."];
+}
 var ROWS_SHOWN_UNGROUPED = 30;
 var SESSION_DRAG_TYPE = "application/x-fraym-session";
 var NO_RAW = [];
@@ -1210,6 +1229,49 @@ function draggedSessionId(transfer) {
 	} catch {
 		return;
 	}
+}
+/** The kit's rows are already draggable; a collection's header is where they land. */
+function useCollectionDrop({ change, items, filed, collectionOf }) {
+	const dropHead = useRef(null);
+	const markDrop = (head) => {
+		if (dropHead.current === head) return;
+		dropHead.current?.removeAttribute("data-drop");
+		head?.setAttribute("data-drop", "");
+		dropHead.current = head;
+	};
+	const headUnder = (event) => change && event.dataTransfer.types.includes(SESSION_DRAG_TYPE) && event.target instanceof Element ? event.target.closest(".fr-rail-head") : null;
+	const onDragOver = (event) => {
+		const head = headUnder(event);
+		markDrop(head);
+		if (!head) return;
+		event.preventDefault();
+		event.dataTransfer.dropEffect = "move";
+	};
+	const onDrop = (event) => {
+		const head = headUnder(event);
+		markDrop(null);
+		if (!head) return;
+		event.preventDefault();
+		const sessionId = draggedSessionId(event.dataTransfer);
+		if (sessionId === void 0) return;
+		const item = items.find((row) => row.sessionRef?.sessionId === sessionId);
+		if (!item) return;
+		const at = [...event.currentTarget.querySelectorAll(".fr-rail-head [data-slot=\"rail-group-mark\"]")].findIndex((mark) => head.contains(mark));
+		const collection = at === -1 ? null : filed[at]?.id ?? null;
+		if (collectionOf(collectionKey(item)) !== collection) change?.({
+			kind: "file",
+			sessions: [collectionKey(item)],
+			collection
+		});
+	};
+	const onDragLeave = (event) => {
+		if (!event.currentTarget.contains(event.relatedTarget)) markDrop(null);
+	};
+	return {
+		onDragOver,
+		onDragLeave,
+		onDrop
+	};
 }
 var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilities, switcher }) {
 	const facts = useObservable(rail);
@@ -1252,7 +1314,9 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 	]);
 	const filed = useMemo(() => fold.sections.flatMap(({ collection }) => collection ? [collection] : []), [fold]);
 	const groups = useMemo(() => {
-		const limit = searching ? Number.POSITIVE_INFINITY : fold.grouped ? rowsShown === "all" ? Number.POSITIVE_INFINITY : Number(rowsShown) : ROWS_SHOWN_UNGROUPED;
+		const page = rowsShown === "all" ? Number.POSITIVE_INFINITY : Number(rowsShown);
+		const browsing = fold.grouped ? page : ROWS_SHOWN_UNGROUPED;
+		const limit = searching ? Number.POSITIVE_INFINITY : browsing;
 		const drawn = fold.sections.map(({ id, collection, items: rows }) => {
 			const base = {
 				branch: id,
@@ -1379,47 +1443,19 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 	const onSearchKey = useCallback((event) => {
 		if (event.key === "Escape") toggleSearch();
 	}, [toggleSearch]);
-	const dropHead = useRef(null);
-	const markDrop = (head) => {
-		if (dropHead.current === head) return;
-		dropHead.current?.removeAttribute("data-drop");
-		head?.setAttribute("data-drop", "");
-		dropHead.current = head;
-	};
-	const headUnder = (event) => change && event.dataTransfer.types.includes(SESSION_DRAG_TYPE) && event.target instanceof Element ? event.target.closest(".fr-rail-head") : null;
-	const onDragOver = (event) => {
-		const head = headUnder(event);
-		markDrop(head);
-		if (!head) return;
-		event.preventDefault();
-		event.dataTransfer.dropEffect = "move";
-	};
-	const onDrop = (event) => {
-		const head = headUnder(event);
-		markDrop(null);
-		if (!head) return;
-		event.preventDefault();
-		const sessionId = draggedSessionId(event.dataTransfer);
-		const item = items.find((row) => row.sessionRef?.sessionId === sessionId);
-		if (!item) return;
-		const at = [...event.currentTarget.querySelectorAll(".fr-rail-head [data-slot=\"rail-group-mark\"]")].findIndex((mark) => head.contains(mark));
-		const collection = at === -1 ? null : filed[at]?.id ?? null;
-		if (collectionOf(collectionKey(item)) !== collection) change?.({
-			kind: "file",
-			sessions: [collectionKey(item)],
-			collection
-		});
-	};
+	const dropHandlers = useCollectionDrop({
+		change,
+		items,
+		filed,
+		collectionOf
+	});
 	const { identity } = facts;
+	const [emptyTitle, emptyHint] = emptyCopy(searching, archive);
 	const shown = menu?.kind === "collection" ? collections.find(({ id }) => id === menu.id) : void 0;
 	return /* @__PURE__ */ jsxs("div", {
 		ref: railRef,
 		"data-slot": "chat-rail",
-		onDragOver,
-		onDragLeave: (event) => {
-			if (!event.currentTarget.contains(event.relatedTarget)) markDrop(null);
-		},
-		onDrop,
+		...dropHandlers,
 		children: [
 			/* @__PURE__ */ jsx(SessionRail, {
 				compact,
@@ -1496,17 +1532,12 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 					onCommit: (name) => {
 						setCreating(false);
 						createdFrom.current = filed.length;
-						change?.({
-							kind: "create",
-							name,
-							color: leastUsedColor(collections),
-							icon: iconForName(name)
-						});
+						change?.(newCollection(collections, name));
 					},
 					onCancel: () => setCreating(false)
 				}) : null, fold.total === 0 && (searching || archive || filed.length === 0) && !compact ? /* @__PURE__ */ jsxs("div", {
 					className: "er-empty",
-					children: [/* @__PURE__ */ jsx("strong", { children: searching ? "No chats match" : archive ? "Nothing archived" : "No chats yet" }), searching ? "Try a shorter search." : archive ? "Chats you archive are kept here." : "Start one and it will land here."]
+					children: [/* @__PURE__ */ jsx("strong", { children: emptyTitle }), emptyHint]
 				}) : null] }),
 				groups,
 				onSessionClick: actions.selectSession,

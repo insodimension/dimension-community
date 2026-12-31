@@ -6,7 +6,7 @@
 // it has a root of its own.
 export const STYLE_SLOT = "chat-rail-styles";
 
-export const CHAT_RAIL_CSS = `
+const CHAT_RAIL_CSS = `
 [data-slot="chat-rail"] {
 	display: flex;
 	min-height: 0;
