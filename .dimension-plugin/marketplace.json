@@ -653,8 +653,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/discord-v0.2.4/discord-0.2.4.tgz",
-				"sha256": "ea1efe497d237eb1f519a833347ab88c32c8bb87a89b5e930f02bdfa453b89ea",
-				"size": 26766
+				"sha256": "026355a7a58796e98e95d3564d61b84af2b2be2fe51dc6babdd3dbd3059e6f41",
+				"size": 26786
 			},
 			"pluginId": "discord",
 			"title": "Discord",
@@ -1094,8 +1094,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/gmail-v0.4.1/gmail-0.4.1.tgz",
-				"sha256": "1c156e2020c3932bc0439fdce61e484549e56c420071acf65855a2afa495b0e0",
-				"size": 57941
+				"sha256": "89b01d6b3cd29350b3c0d5474d62cba99af95514e13573baad7ed667b0369c91",
+				"size": 58033
 			},
 			"pluginId": "gmail",
 			"title": "Gmail",
@@ -1126,8 +1126,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/google-calendar-v0.1.11/google-calendar-0.1.11.tgz",
-				"sha256": "e874e018e5408f406a728f8e6b11453169310fa972916bbe813c7561fe4d84e3",
-				"size": 42891
+				"sha256": "5ecfdc03608e96e5e9e381575cd615bb7c8599827d5f1823b5579d64ceaf8a9f",
+				"size": 42914
 			},
 			"pluginId": "google-calendar",
 			"title": "Google Calendar",
@@ -1189,8 +1189,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/google-meet-v0.1.10/google-meet-0.1.10.tgz",
-				"sha256": "282abad4a113818742ee31e3ef7df4313f852015dfe23e6c87f7881846fc2d4a",
-				"size": 26871
+				"sha256": "cf2de765554dae0023466b5234d14de0579f0befcc79f7ea86117f2275f2f177",
+				"size": 26887
 			},
 			"pluginId": "google-meet",
 			"title": "Google Meet",
@@ -1222,8 +1222,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/google-workspace-v0.1.8/google-workspace-0.1.8.tgz",
-				"sha256": "14aab5e2affb095cd75dec020d52aa132e008a02dcb05b89fa4653d9bf8f4a96",
-				"size": 12645
+				"sha256": "d7e14c626c8b7d5a146ca8a6aa9406702465631a355f7addc9582d15b9003ad0",
+				"size": 12664
 			},
 			"pluginId": "google-workspace",
 			"title": "Google Workspace",
@@ -1496,8 +1496,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/newsletter-v0.1.2/newsletter-0.1.2.tgz",
-				"sha256": "1a5784033842c186a71cb273a1f477c24bcd0fa7395bfd0a956537de25d490a7",
-				"size": 21750
+				"sha256": "fc717c07996ce6d227eb250a9ad6ede14790d8c8711ef6d647eddd224de80f3b",
+				"size": 21754
 			},
 			"pluginId": "newsletter",
 			"title": "Newsletter",
@@ -1618,8 +1618,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/reddit-v0.2.3/reddit-0.2.3.tgz",
-				"sha256": "f73ad367cc6786987394f02916e6efa583be748879f3b1c8420819156b560129",
-				"size": 14192
+				"sha256": "455d3a34506a93fc3d960d27582e0bbd660e35984e3d286657a4c07c1a7dfc4a",
+				"size": 14321
 			},
 			"pluginId": "reddit",
 			"title": "Reddit",
@@ -1766,8 +1766,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/slack-v0.3.6/slack-0.3.6.tgz",
-				"sha256": "b4df8349cf9550cd98956348cf5d1513c179c4375280d3ef52e2d342b176df59",
-				"size": 68324
+				"sha256": "23fd791893c2ae6a324d603d174484c4a3814633545d042ee8dcd4d850638a16",
+				"size": 68330
 			},
 			"pluginId": "slack",
 			"title": "Slack",
@@ -2059,8 +2059,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/teams-v0.1.10/teams-0.1.10.tgz",
-				"sha256": "1340782858db1aa26626b5c503dc4275ff0a7a9a8ced6c3f9b529af4e9c42434",
-				"size": 13614
+				"sha256": "30fe8f7f1f39aba1ec87a17f5e39ed539946c93ffd18af7283ec9823f7813da2",
+				"size": 13636
 			},
 			"pluginId": "teams",
 			"title": "Microsoft Teams",
@@ -2091,8 +2091,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/telegram-v0.1.10/telegram-0.1.10.tgz",
-				"sha256": "199f2644cf9d4e8b625a8d8f1bd45ba53f5d2a1d9885fde0db12a0396c63fd9e",
-				"size": 10003
+				"sha256": "614cdfed2452376b010a4bd4a66adf797ef216ae152237fde02c8b3b9e786235",
+				"size": 10023
 			},
 			"pluginId": "telegram",
 			"title": "Telegram",
@@ -2383,8 +2383,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/watch-v0.3.8/watch-0.3.8.tgz",
-				"sha256": "868b6beab0b54ee232bdf7773a93d386a623ade9d40dee0c2b35f1018bd7022a",
-				"size": 71834
+				"sha256": "5cc1d57ddef74a52c13246cd8a7b5ca106ff68e723a0e9d99b404a56e9812bca",
+				"size": 72273
 			},
 			"pluginId": "watch",
 			"title": "Watch",
@@ -2413,8 +2413,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/whatsapp-v0.1.9/whatsapp-0.1.9.tgz",
-				"sha256": "3deb40d4e312bcebb4698616214ab32eb6146e60ed0303fe852d3398ec91de72",
-				"size": 8646
+				"sha256": "7b7c8e534849fe32e87db87038fd824c5f5d5ccece58fd823e12120f529e1f38",
+				"size": 8669
 			},
 			"pluginId": "whatsapp",
 			"title": "WhatsApp",
@@ -2444,8 +2444,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/x-v0.3.4/x-0.3.4.tgz",
-				"sha256": "1de0d91e585448d735c1bbf03eb7874e8ac607cc73b16f58b5d778f5a084c66c",
-				"size": 35572
+				"sha256": "51c45f9e4ca3c8e3e20fa4ffb71def9defbc94bd60f6f12c7c9dc67783cf8bda",
+				"size": 35594
 			},
 			"pluginId": "x",
 			"title": "X",
@@ -2476,8 +2476,8 @@
 			"release": {
 				"source": "release",
 				"url": "https://github.com/insodimension/dimension-community/releases/download/youtube-v0.6.4/youtube-0.6.4.tgz",
-				"sha256": "36090d62b0dad973b1073329e28610708222cc5aca1eecebdc6cce4a087410c1",
-				"size": 127811
+				"sha256": "6b1431d348557c86287109e5eca7007457ad978e00565c306f90d7e43eb27254",
+				"size": 127820
 			},
 			"pluginId": "youtube",
 			"title": "YouTube",
