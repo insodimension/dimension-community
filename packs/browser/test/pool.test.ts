@@ -2,7 +2,7 @@ import { ARTIFACTORY_HOST_CONTEXT_META_KEY } from "@dimension/sdk/artifactory";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { totalmem } from "node:os";
 import { join } from "node:path";
 import { RuntimeCodeBrowsers } from "../src/code/host/runtime-port";
@@ -28,7 +28,7 @@ interface Rig {
 	open(session: string, caller?: "model" | "app", signal?: AbortSignal): Promise<string>;
 }
 
-async function rig(pool?: PoolOptions, options: Partial<BrowserRuntimeOptions> = {}, launched?: Promise<void>): Promise<Rig> {
+async function rig(pool?: PoolOptions, options: Partial<BrowserRuntimeOptions> = {}, launched?: Promise<void>, prepare?: (driver: StandInDriver) => void): Promise<Rig> {
 	const drivers: StandInDriver[] = [];
 	const rootDir = await createRoot();
 	const runtime = newRuntime(rootDir, {
@@ -36,6 +36,7 @@ async function rig(pool?: PoolOptions, options: Partial<BrowserRuntimeOptions> =
 		testLaunchers: {
 			driver: async (_engine, options) => {
 				const driver = new StandInDriver(options);
+				prepare?.(driver);
 				drivers.push(driver);
 				await launched;
 				return driver;
@@ -231,7 +232,137 @@ async function abandonedWithTypedText(limit: number, waitMs = 300): Promise<Rig 
 	return { ...r, held };
 }
 
+/** A host that says of each chat in `sessions` what `activity` answers. */
+function hostOf(sessions: readonly string[], activity: (session: string) => Promise<"running" | undefined>): HostSessions {
+	const hosts = new HostSessions(({ sessionId }) => activity(sessionId));
+	for (const session of sessions) hosts.note(session, { [ARTIFACTORY_HOST_CONTEXT_META_KEY]: { sessionId: session, token: "t" } });
+	return hosts;
+}
+
+/** Repeatable uneven delays, up to `most` ms. */
+function unevenDelays(seed: number): (most: number) => Promise<void> {
+	let state = seed * 7_919 + 1;
+	return (most) => {
+		state = (state * 48_271) % 2_147_483_647;
+		return Bun.sleep(state % (most + 1));
+	};
+}
+
+const HOLDERS = 8;
+type Meanwhile = "nothing" | "a chat closes its own" | "a chat has closed its own" | "the first caller cancels" | "the first chat ends";
+
+/**
+ * `HOLDERS` abandoned pages with typed text fill the pool and `asking` chats open at once. `meanwhile` happens while the host has answered none of them; then its answers, each Chrome's
+ * exit and each new Chrome's first state arrive unevenly, and one that gave up is still waiting for its answer when the others are served. Returns how many of the abandoned browsers were closed.
+ */
+async function closedForACrowd(round: number, asking: number, meanwhile: Meanwhile): Promise<number> {
+	const uneven = unevenDelays(round + 1);
+	const r = await rig({ limit: HOLDERS, waitMs: 10_000 }, { throwawayIdleMs: IDLE_MS }, undefined, (driver) => {
+		driver.unsent = TYPED;
+		driver.close = async () => {
+			await uneven(30);
+			await StandInDriver.prototype.close.call(driver);
+		};
+		driver.seat = (key) => {
+			const page = StandInDriver.prototype.seat.call(driver, key);
+			const state = page.state;
+			if (!Object.hasOwn(page, "slowed")) Object.assign(page, { slowed: true, state: async () => (await uneven(15), await state()) });
+			return page;
+		};
+	});
+	const holders = Array.from({ length: HOLDERS }, (_, n) => `holder${n}`);
+	const askers = Array.from({ length: asking }, (_, n) => `asker${n}`);
+	const held: string[] = [];
+	for (const session of holders) held.push(await r.open(session));
+	await pastIdle();
+	const hostAnswers = Promise.withResolvers<void>();
+	let asked = 0;
+	r.runtime.hostSessions = hostOf([...holders, ...askers], async (session) => {
+		asked += 1;
+		const byTheFirst = asked <= HOLDERS;
+		await hostAnswers.promise;
+		await (byTheFirst && meanwhile.startsWith("the first") ? Bun.sleep(300) : uneven(12));
+		return askers.includes(session) ? "running" : undefined;
+	});
+	const cancel = new AbortController();
+	const opens = Promise.allSettled(askers.map((session, n) => r.open(session, "model", n === 0 ? cancel.signal : undefined)));
+	await settle();
+	expect(r.drivers.filter((driver) => driver.closed)).toHaveLength(0);
+	const own = meanwhile.startsWith("a chat") ? r.runtime.close(held[HOLDERS - 1] as string, "model", undefined, as(holders[HOLDERS - 1] as string)) : undefined;
+	if (meanwhile === "a chat has closed its own") await own;
+	if (meanwhile === "the first caller cancels") cancel.abort(new Error("cancelled"));
+	const ended = meanwhile === "the first chat ends" ? r.runtime.endProfileSession("asker0") : undefined;
+	await Bun.sleep(2);
+	hostAnswers.resolve();
+	const served = (await opens).filter((outcome) => outcome.status === "fulfilled").length;
+	await Promise.all([own, ended]);
+	expect(served).toBe(meanwhile.startsWith("the first") ? asking - 1 : asking);
+	expect(r.drivers.slice(HOLDERS).filter((driver) => driver.closed)).toHaveLength(0);
+	const closed = r.drivers.slice(0, HOLDERS).filter((driver) => driver.closed).length;
+	await r.runtime.dispose();
+	await rm(r.rootDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+	return closed;
+}
+
 describe("a full pool of browsers nobody came back to", () => {
+	for (const meanwhile of ["nothing", "a chat closes its own", "a chat has closed its own", "the first caller cancels", "the first chat ends"] as const) {
+		test(`chats asking at once cost exactly as many pages as they need, however unevenly the host answers (meanwhile: ${meanwhile})`, async () => {
+			const rounds = Array.from({ length: 25 }, (_, round) => ({ round, asking: 1 + (round % 5) }));
+			const closed = await Promise.all(rounds.map(({ round, asking }) => closedForACrowd(round, asking, meanwhile)));
+			expect(closed).toEqual(rounds.map(({ asking }) => (meanwhile.startsWith("the first") ? asking - 1 : asking)));
+		}, 30_000);
+	}
+
+	test("one its own chat is closing is waited for, and when that close fails the open takes another", async () => {
+		// Longer than the open may take below: the idle clock wakes those in line too, and it is the close that has to.
+		const idleMs = 1_000;
+		for (const exits of [true, false]) {
+			const r = await rig({ limit: 2, waitMs: 5_000 }, { throwawayIdleMs: idleMs });
+			const mine = await r.open("s1");
+			await r.open("s2");
+			const [leaving, kept] = r.drivers as [StandInDriver, StandInDriver];
+			leaving.unsent = kept.unsent = TYPED;
+			const mayExit = Promise.withResolvers<void>();
+			leaving.close = leaving.kill = async () => {
+				await mayExit.promise;
+				if (!exits) throw new Error("still running");
+				await StandInDriver.prototype.close.call(leaving);
+			};
+			await Bun.sleep(idleMs * 1.2);
+			const own = r.runtime.close(mine, "model", undefined, as("s1")).then(() => true, () => false);
+			await settle();
+			const third = r.open("s3");
+			await settle();
+			expect(kept.closed).toBe(false);
+			mayExit.resolve();
+			await within(400, "the open that waited for it", third);
+			expect(await own).toBe(exits);
+			expect(kept.closed).toBe(!exits);
+			leaving.close = leaving.kill = StandInDriver.prototype.close;
+		}
+	});
+
+	test("a host that fails to say whether a chat is at work costs that chat nothing: another's is taken, and it is not closed for being quiet", async () => {
+		const r = await rig({ limit: 2, waitMs: 300 }, { throwawayIdleMs: IDLE_MS });
+		let hostAnswers = false;
+		r.runtime.hostSessions = hostOf(["s1", "s2", "s3"], async (session) => {
+			if (session === "s1" && !hostAnswers) throw new Error("Request timed out");
+			return session === "s3" ? "running" : undefined;
+		});
+		await r.open("s1");
+		await r.open("s2");
+		(r.drivers[1] as StandInDriver).unsent = TYPED;
+		await pastIdle();
+		await r.open("s3");
+		expect(r.drivers.map((driver) => driver.closed)).toEqual([false, true, false]);
+		expect((await refusal(r.open("s4"))).code).toBe("too_many_browsers");
+		expect(r.drivers.map((driver) => driver.closed)).toEqual([false, true, false]);
+		hostAnswers = true;
+		await pastIdle();
+		await settle();
+		expect(r.drivers[0]?.closed).toBe(true);
+	});
+
 	test("gives a new agent the place of the one quiet longest, and its chat is told why, what was lost and how to open another", async () => {
 		const r = await abandonedWithTypedText(4);
 		await pastIdle();
@@ -302,14 +433,18 @@ describe("a full pool of browsers nobody came back to", () => {
 		unwatch();
 	});
 
-	test("the person's own Private browser goes only when no chat's can", async () => {
-		const r = await rig({ limit: 2, waitMs: 300 }, { throwawayIdleMs: IDLE_MS });
+	test("the person's own Private browser goes only when no chat's can, and not before the time a person is given to come back", async () => {
+		const r = await rig({ limit: 2, waitMs: 100 }, { throwawayIdleMs: IDLE_MS, viewGoneMs: 1_500 });
+		r.runtime.hostSessions = hostOf(["s2"], async () => "running");
 		await r.open("human", "app");
 		await r.open("s1");
-		(r.drivers[1] as StandInDriver).unsent = TYPED;
+		for (const driver of r.drivers) driver.unsent = TYPED;
 		await pastIdle();
 		await r.open("s2");
 		expect(r.drivers.map((driver) => driver.closed)).toEqual([false, true, false]);
+		expect((await refusal(r.open("s3"))).code).toBe("too_many_browsers");
+		expect(r.drivers.map((driver) => driver.closed)).toEqual([false, true, false]);
+		await Bun.sleep(1_500);
 		await r.open("s3");
 		expect(r.drivers.map((driver) => driver.closed)).toEqual([true, true, false, false]);
 	});
@@ -354,6 +489,23 @@ describe("an open waiting in line", () => {
 		expect(await r.runtime.close(browserId, "model", undefined, { ...as("new"), tool: "browser_open" })).toBe(true);
 		expect(r.drivers[1]?.closed).toBe(true);
 		await client.close();
+	});
+
+	test("a cell's browser is the one the session its chat went on in is shown, throwaway or saved profile", async () => {
+		for (const profile of [undefined, "work"]) {
+			const r = await rig({ limit: 1, waitMs: 5_000 });
+			if (profile !== undefined) await mkdir(join(r.rootDir, "profiles", profile), { recursive: true });
+			const only = await r.open("s1");
+			const port = new RuntimeCodeBrowsers(r.runtime.codeSeam());
+			const asked = port.acquire("old", { kind: { kind: "headless", headless: true }, ...(profile === undefined ? {} : { profile }) }, new AbortController().signal);
+			await settle();
+			r.runtime.continueProfileSession("old", "new");
+			await r.runtime.close(only);
+			const { browserId } = await within(1_000, "the cell's browser", asked);
+			expect(r.drivers[1]?.calls).toEqual(["new:resize"]);
+			expect(r.runtime.viewOf("old")).toBeUndefined();
+			expect(r.runtime.viewOf("new")).toBe(profile === undefined ? browserId : undefined);
+		}
 	});
 
 	test("the place kept after a refusal goes on with the chat too", async () => {

@@ -48,6 +48,7 @@ export class StandInDriver implements EngineDriver {
 				if (action.kind === "navigate" && action.url !== undefined) url = action.url;
 				return {};
 			},
+			resize: async () => said("resize"),
 			waitFor: (condition) => {
 				said("wait");
 				const { promise, resolve } = Promise.withResolvers<boolean>();

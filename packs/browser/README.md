@@ -533,7 +533,8 @@ for a throwaway (`DIMENSION_BROWSER_THROWAWAY_IDLE_MS`) and 30 minutes for a sav
 profile's browser, however it was opened, by a chat's `browser_open`, by a cell
 or by the person in the View (`DIMENSION_BROWSER_PROFILE_IDLE_MS`); one with a page
 that holds typed input nobody submitted, or whose chat is running a turn or waiting
-on the person (asked of the host, `ai.insodimension/host-context/read`), is kept past
+on the person (asked of the host, `ai.insodimension/host-context/read`; an answer that
+fails counts as yes), is kept past
 that limit, up to 12 hours (`DIMENSION_BROWSER_HELD_IDLE_MS`), or (3) nobody
 holds it any more, because the host said its last holder's session ended or the
 last chat closed it while a View was watching: it is closed once it has had no
@@ -558,7 +559,9 @@ its idle limit, the one quiet longest, even when a page of it still holds typed
 text (its chat is told what went with it). It never takes one that was used more
 recently, has a call or a task running, is joined by a View or taken over by the
 person, was opened with `persist`, or whose chat is running a turn or waiting on
-the person; a Private browser the person opened goes only when no chat's can. When
+the person (or cannot be asked: a failed answer counts as yes); a Private browser the person
+opened goes only when no chat's can, and only after 30 minutes. It closes no more
+than the opens in line need, counting those already closing. When
 there is none, the open waits in line for up to 15 s and takes the next place that
 comes free, first come first served; then it is refused (`too_many_browsers`), naming the browsers the asking chat
 holds and only those, and a chat that asks again within 2 minutes keeps its place.

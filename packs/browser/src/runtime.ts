@@ -448,7 +448,9 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	private readonly viewBySession = new Map<string, string>();
 	/** In-flight launches, so a second open cannot race a first one. */
 	private readonly opening = new Map<string, Promise<{ entry: Entry; state: BrowserState }>>();
-	private readonly opensUnderWay = new Set<{ opener: BrowserOpener; sessionEnded: boolean }>();
+	/** The openers of each launch whose browser is not in `byId` yet, so the pool counts every browser once. */
+	private readonly starting = new Set<Map<string, BrowserOpener>>();
+	private readonly opensUnderWay = new Set<{ opener: BrowserOpener; sessionEnded: boolean; leaveLine(): void }>();
 	private readonly pool: BrowserPool;
 	/**
 	 * browser_read's headless reader (no profile; a fresh incognito context per
@@ -498,7 +500,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 
 	constructor(options: BrowserRuntimeOptions = {}) {
 		this.options = options;
-		this.pool = new BrowserPool(() => this.byId.size, () => this.opening.size, options.testPool);
+		this.pool = new BrowserPool(() => this.byId.size, () => this.starting.size, options.testPool);
 		this.idleMs = timerMs("throwawayIdleMs", options.throwawayIdleMs, THROWAWAY_IDLE_MS);
 		this.profileIdleMs = timerMs("profileIdleMs", options.profileIdleMs, PROFILE_IDLE_MS);
 		this.unheldIdleMs = timerMs("unheldIdleMs", options.unheldIdleMs, UNHELD_IDLE_MS);
@@ -578,8 +580,11 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		};
 		let whyFull = "none can be closed to make room: each was used recently, belongs to a chat at work or waiting on the person, is running a task, has a call in progress, is open in a View, is one the person has taken over, is still shutting down, or is a saved profile's";
 		let mayReclaim = true;
-		const underWay = { opener, sessionEnded: false };
+		const underWay = { opener, sessionEnded: false, leaveLine };
 		this.opensUnderWay.add(underWay);
+		// A caller that cancels stops counting for those behind it at once, not when the host has answered.
+		signal?.addEventListener("abort", leaveLine, { once: true });
+		const stillNeedsPlace = (): boolean => !this.disposed && signal?.aborted !== true && !underWay.sessionEnded && place !== undefined && this.pool.needsOneClosed(place, this.leaving());
 		let started: Promise<{ entry: Entry; state: BrowserState }>;
 		try {
 			for (;;) {
@@ -615,7 +620,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 				if (ownsProcess(engine, attach)) this.assertMachineHoldAdmits("browser");
 				place ??= this.pool.join(person, opener.session);
 				if (mayReclaim) {
-					const reclaimed = await this.reclaimAbandoned();
+					const reclaimed = await this.reclaimAbandoned(stillNeedsPlace);
 					signal?.throwIfAborted();
 					if (reclaimed === "stuck") {
 						mayReclaim = false;
@@ -632,6 +637,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			const slot = profile ?? `ephemeral:${randomBytes(8).toString("hex")}`;
 			// The chats on their way up on this slot. Joiners above add themselves to it, and it becomes the entry's own set of openers.
 			const openers = new Map<string, BrowserOpener>([[openerKey(opener), opener]]);
+			this.starting.add(openers);
 			started = this.launch(profile, options.create === true || profile === DEFAULT_PROFILE || profile === RELAY_PROFILE, engine, viewport, openers, code, attach)
 				.then(async (entry) => {
 					try {
@@ -659,6 +665,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 					}
 				})
 				.finally(() => {
+					this.starting.delete(openers);
 					this.opening.delete(slot);
 					this.openers.delete(slot);
 					this.pool.changed();
@@ -667,6 +674,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			this.openers.set(slot, openers);
 		} finally {
 			this.opensUnderWay.delete(underWay);
+			signal?.removeEventListener("abort", leaveLine);
 			leaveLine();
 		}
 		return (await started).state;
@@ -733,6 +741,7 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			this.seatOf(entry, launchingSeat);
 			if (profile !== null && profile !== RELAY_PROFILE) entry.notice = this.touchProfile(profile, driver.app);
 			this.byId.set(entry.browserId, entry);
+			this.starting.delete(openers);
 			if (profile !== null) this.byProfile.set(profile, entry);
 			const chatsOwnClock = (profile === null || code !== undefined) && opener.caller !== "app";
 			if (isSavedProfile(entry) || chatsOwnClock) this.watchIdle(entry, this.idleOf(entry));
@@ -1142,23 +1151,33 @@ export class BrowserRuntime implements BrowserRuntimePort {
 		return false;
 	}
 
-	private async reclaimAbandoned(): Promise<"closed" | "stuck" | "none"> {
-		const entries = [...this.byId.values()];
-		if (entries.some((entry) => entry.retiring !== undefined)) return "none";
+	/** Browsers on their way out, whoever closes them. One whose close failed has nothing pending between retries and is not counted. */
+	private leaving(): number {
+		let count = 0;
+		for (const entry of this.byId.values()) if (entry.retiring !== undefined || (entry.closed && entry.pending > 0)) count += 1;
+		return count;
+	}
+
+	private async reclaimAbandoned(needed: () => boolean): Promise<"closed" | "stuck" | "none"> {
+		if (!needed()) return "none";
+		// A person who hid the app to fetch a sign-in code has no View joined: their own browser gets as long as the wheel does.
+		const quietLimit = (entry: Entry): number => (personallyOpen(entry.openers) ? Math.max(this.idleOf(entry), this.viewGoneMs) : this.idleOf(entry));
 		const abandoned = (entry: Entry): boolean =>
-			entry.profile === null && !entry.closed && entry.retiring === undefined && !this.occupied(entry) && performance.now() - entry.lastUsed >= this.idleOf(entry);
+			entry.profile === null && !entry.closed && entry.retiring === undefined && !this.occupied(entry) && performance.now() - entry.lastUsed >= quietLimit(entry);
 		const chatsFirstThenLongestQuiet = (a: Entry, b: Entry): number => Number(personallyOpen(a.openers)) - Number(personallyOpen(b.openers)) || a.lastUsed - b.lastUsed;
-		for (const entry of entries.filter(abandoned).sort(chatsFirstThenLongestQuiet)) {
-			if ((await this.chatAtWork(entry)) || !abandoned(entry)) continue;
-			try {
-				await this.retire(entry, this.madeRoom(entry));
-				return "closed";
-			} catch (error) {
-				console.error("A throwaway browser was not closed to make room:", describe(error));
-				return "stuck";
-			}
+		const candidates = [...this.byId.values()].filter(abandoned).sort(chatsFirstThenLongestQuiet);
+		// Asked all at once: a host that does not answer costs one timeout, not one per browser.
+		const atWork = await Promise.all(candidates.map((entry) => this.chatAtWork(entry)));
+		const chosen = candidates.find((entry, index) => atWork[index] === false && abandoned(entry));
+		// Places may have come free, and others may have closed browsers, while the host was asked.
+		if (chosen === undefined || !needed()) return "none";
+		try {
+			await this.retire(chosen, this.madeRoom(chosen));
+			return "closed";
+		} catch (error) {
+			console.error("A throwaway browser was not closed to make room:", describe(error));
+			return "stuck";
 		}
-		return "none";
 	}
 
 	private madeRoom(entry: Entry): string {
@@ -1501,7 +1520,11 @@ export class BrowserRuntime implements BrowserRuntimePort {
 	}
 
 	async endProfileSession(sessionId: string): Promise<void> {
-		for (const underWay of this.opensUnderWay) if (underWay.opener.session === sessionId) underWay.sessionEnded = true;
+		for (const underWay of this.opensUnderWay) {
+			if (underWay.opener.session !== sessionId) continue;
+			underWay.sessionEnded = true;
+			underWay.leaveLine();
+		}
 		this.pool.changed();
 		for (const entry of [...this.byId.values()]) {
 			if (entry.worker && entry.taskSession === sessionId) await this.stopTask(entry);
@@ -2689,6 +2712,8 @@ export class BrowserRuntime implements BrowserRuntimePort {
 			} finally {
 				entry.pending -= 1;
 				entry.lastUsed = performance.now();
+				// A close that failed frees no place: an open that waited for it looks again.
+				if (entry.closed) this.pool.changed();
 			}
 		};
 	}

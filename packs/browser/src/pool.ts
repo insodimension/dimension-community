@@ -61,6 +61,12 @@ export class BrowserPool {
 		return this.#open() + this.#starting() < this.limit() + (person && extra ? PLACES_ONLY_FOR_THE_PERSON : 0);
 	}
 
+	/** Whether `place` still needs a browser closed for it: those `leaving` free their places by themselves, and everyone ahead of it takes one first. */
+	needsOneClosed(place: Place, leaving: number): boolean {
+		const ahead = this.#line.indexOf(place);
+		return ahead >= 0 && this.#open() - leaving + this.#starting() + ahead >= this.limit() + (place.person ? PLACES_ONLY_FOR_THE_PERSON : 0);
+	}
+
 	join(person: boolean, session: string | undefined): Place {
 		const now = performance.now();
 		for (const [key, kept] of this.#kept) if (kept.until <= now) this.#kept.delete(key);

@@ -83,11 +83,11 @@ export class HostSessions {
 		return (session === undefined ? undefined : this.#sessions.get(session)?.region) ?? {};
 	}
 
-	/** Whether the chat is running a turn or waiting on the person right now. A host that cannot say has not said so. */
+	/** Whether the chat is running a turn or waiting on the person right now. A host that does not offer the question has not said so; a question that failed counts as at work, because closing its browser would lose what it is doing. */
 	async busy(session: string): Promise<boolean> {
 		const context = this.#sessions.get(session)?.context;
 		if (context === undefined) return false;
-		return (await this.#readActivity(context).catch(() => undefined)) !== undefined;
+		return await this.#readActivity(context).then((activity) => activity !== undefined, () => true);
 	}
 
 	#keep(session: string, facts: HostSession): void {
