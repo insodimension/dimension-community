@@ -62,6 +62,8 @@ import {
 } from "./model";
 import { PICTURE_TYPES, pictureOf } from "./picture";
 import { ensureStyles } from "./styles";
+import { DEFAULT_VIEW, useRailView } from "./view";
+import { ViewMenu } from "./view-menu";
 
 // ── The channels, restated structurally ─────────────────────────────────────
 //
@@ -305,7 +307,7 @@ function SessionMenu({
 							Rename
 						</MenuItem>
 					) : null}
-					{actions.archiveSessions ? (
+					{actions.archiveSessions && !item.archived ? (
 						<MenuItem
 							icon="archive"
 							onSelect={() => {
@@ -316,7 +318,7 @@ function SessionMenu({
 							Archive
 						</MenuItem>
 					) : null}
-					{(single && actions.renameItem) || actions.archiveSessions ? <MenuRule /> : null}
+					{(single && actions.renameItem) || (actions.archiveSessions && !item.archived) ? <MenuRule /> : null}
 					{change ? (
 						<>
 					<MenuHeading>Move to collection</MenuHeading>
@@ -364,7 +366,6 @@ function SessionMenu({
 
 // ── The rail ────────────────────────────────────────────────────────────────
 
-const ROWS_SHOWN = 5;
 const ROWS_SHOWN_UNGROUPED = 30;
 const SESSION_DRAG_TYPE = "application/x-fraym-session";
 
@@ -372,7 +373,8 @@ type RailGroup = ComponentProps<typeof SessionRail>["groups"][number];
 
 type MenuState =
 	| { readonly anchor: MenuAnchor; readonly kind: "sessions"; readonly items: readonly [RailRow, ...RailRow[]] }
-	| { readonly anchor: MenuAnchor; readonly kind: "collection"; readonly id: string };
+	| { readonly anchor: MenuAnchor; readonly kind: "collection"; readonly id: string }
+	| { readonly anchor: MenuAnchor; readonly kind: "view" };
 
 const NO_RAW: readonly RawRow[] = [];
 
@@ -409,16 +411,19 @@ export const ChatRailSection = memo(function ChatRailSection({ rail, actions, ca
 	const minute = useMinute();
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `activeId` is the ref's value; `minute` refreshes the relative times
 	const items = useMemo(() => railItemsOf<RailRow>(sessionGroupsFromCatalog(scoped, activeRef)), [scoped, activeId, minute]);
+	const [view, setView] = useRailView();
+	const { show, sort, rows: rowsShown } = view;
+	const archive = show === "archived";
 	const fold = useMemo(
-		() => foldRail(items, { collections, collectionOf, query }),
-		[items, collections, collectionOf, query],
+		() => foldRail(items, { collections, collectionOf, query, show, sort }),
+		[items, collections, collectionOf, query, show, sort],
 	);
 	const filed = useMemo(() => fold.sections.flatMap(({ collection }) => (collection ? [collection] : [])), [fold]);
 	const groups = useMemo((): RailGroup[] => {
-		const limit = searching ? Number.POSITIVE_INFINITY : fold.grouped ? ROWS_SHOWN : ROWS_SHOWN_UNGROUPED;
+		const limit = searching ? Number.POSITIVE_INFINITY : fold.grouped ? (rowsShown === "all" ? Number.POSITIVE_INFINITY : Number(rowsShown)) : ROWS_SHOWN_UNGROUPED;
 		const drawn = fold.sections.map(({ id, collection, items: rows }) => {
 			const base = { branch: id, dot: "", items: rows, collapseAfter: limit };
-			if (!collection) return { ...base, repo: "Recents", icon: "chat" };
+			if (!collection) return { ...base, repo: archive ? "Archived" : "Recents", icon: archive ? "archive" : "chat" };
 			const { color, icon } = styleOf(collection);
 			return {
 				...base,
@@ -431,7 +436,7 @@ export const ChatRailSection = memo(function ChatRailSection({ rail, actions, ca
 		}) as RailGroup[];
 		// A new chat starts unfiled, so what is unfiled leads.
 		return [...drawn.filter(({ branch }) => branch === UNFILED_ID), ...drawn.filter(({ branch }) => branch !== UNFILED_ID)];
-	}, [fold, searching]);
+	}, [fold, searching, rowsShown, archive]);
 
 	const sessionPresence = useRailSessionPresence(facts.presence);
 	const spaceActions = useRailActionSet(
@@ -626,6 +631,17 @@ export const ChatRailSection = memo(function ChatRailSection({ rail, actions, ca
 										title={facts.search.open ? "Close search" : "Search chats"}
 										onClick={toggleSearch}
 									/>
+									<MiniButton
+										icon="sliders"
+										aria-label="View"
+										title="View"
+										aria-haspopup="menu"
+										active={show !== DEFAULT_VIEW.show || sort !== DEFAULT_VIEW.sort || rowsShown !== DEFAULT_VIEW.rows}
+										onClick={event => {
+											const rect = event.currentTarget.getBoundingClientRect();
+											setMenu({ anchor: { x: rect.left, y: rect.bottom + 4 }, kind: "view" });
+										}}
+									/>
 									{change ? (
 										<MiniButton
 											icon="plus"
@@ -661,10 +677,10 @@ export const ChatRailSection = memo(function ChatRailSection({ rail, actions, ca
 								onCancel={() => setCreating(false)}
 							/>
 						) : null}
-						{fold.total === 0 && (searching || filed.length === 0) && !compact ? (
+						{fold.total === 0 && (searching || archive || filed.length === 0) && !compact ? (
 							<div className="er-empty">
-								<strong>{searching ? "No chats match" : "No chats yet"}</strong>
-								{searching ? "Try a shorter search." : "Start one and it will land here."}
+								<strong>{searching ? "No chats match" : archive ? "Nothing archived" : "No chats yet"}</strong>
+								{searching ? "Try a shorter search." : archive ? "Chats you archive are kept here." : "Start one and it will land here."}
 							</div>
 						) : null}
 					</>
@@ -708,6 +724,9 @@ export const ChatRailSection = memo(function ChatRailSection({ rail, actions, ca
 					onClose={closeMenu}
 					onRename={item => setRenamingId(item.id)}
 				/>
+			) : null}
+			{menu?.kind === "view" ? (
+				<ViewMenu anchor={menu.anchor} view={view} grouped={collections.length > 0} onChange={setView} onClose={closeMenu} />
 			) : null}
 			{menu && change && shown ? (
 				<CollectionMenu

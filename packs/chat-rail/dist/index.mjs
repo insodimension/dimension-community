@@ -539,17 +539,29 @@ function narrowToDesk(rows, desk) {
 	};
 	return rows.every(belongs) ? rows : rows.filter(belongs);
 }
+var PLAIN = {
+	plain: true,
+	tag: void 0,
+	project: void 0,
+	placedFor: void 0,
+	harnessLabel: void 0,
+	harnessIcon: void 0,
+	metadata: void 0
+};
 /** The rows a person would call "my sessions" out of the kit's grouped fold.
-*  The kit keeps archived rows in the list (its own filter hides them), lists a
-*  room's seat only to carry an ask, and parks unregistered-folder rows in a
-*  search-only bucket — none of which belong on this rail. */
+*  The kit lists a room's seat only to carry an ask, and parks unregistered-folder rows in a
+*  search-only bucket — neither belongs on this rail. A chat's row is its title and
+*  time: the tag, project and engine badges a coding row wears are taken off. */
 function railItemsOf(groups) {
 	const out = [];
 	for (const group of groups) {
 		if (group.searchOnly) continue;
 		for (const item of group.items) {
-			if (item.archived || item.askOnly || item.kind === "room") continue;
-			out.push(item);
+			if (item.askOnly || item.kind === "room") continue;
+			out.push({
+				...item,
+				...PLAIN
+			});
 		}
 	}
 	return out;
@@ -580,22 +592,22 @@ function matches(item, needle) {
 	return `${item.title} ${item.preview ?? ""} ${item.lineage?.text ?? ""}`.toLowerCase().includes(needle);
 }
 /**
-* Newest first (`updatedAt`, descending — not live-first, not pinned-first: the
-* rail is one honest recency list), partitioned into the user's collections.
+* Newest first, or by name, partitioned into the user's collections.
 *
 * A session whose collection no longer exists falls to Unfiled: the store
 * unassigns on delete, but a stale or hand-edited blob must degrade to "not
 * filed", never to "not shown".
 *
 * Empty collections are drawn while browsing (a place to file into, and a thing
-* to delete) and dropped while searching (a header over nothing is noise).
+* to delete) and dropped while searching or in the archive (a header over nothing
+* is noise).
 */
 function foldRail(items, input) {
 	const needle = input.query.trim().toLowerCase();
-	const ranked = items.filter((item) => matches(item, needle)).map((item) => ({
+	const ranked = items.filter((item) => Boolean(item.archived) === (input.show === "archived") && matches(item, needle)).map((item) => ({
 		item,
 		time: itemTime(item)
-	})).sort((a, b) => b.time - a.time || (a.item.id < b.item.id ? -1 : a.item.id > b.item.id ? 1 : 0)).map((entry) => entry.item);
+	})).sort((a, b) => (input.sort === "name" ? a.item.title.localeCompare(b.item.title, void 0, { numeric: true }) : 0) || b.time - a.time || (a.item.id < b.item.id ? -1 : a.item.id > b.item.id ? 1 : 0)).map((entry) => entry.item);
 	const known = new Set(input.collections.map((collection) => collection.id));
 	const byCollection = /* @__PURE__ */ new Map();
 	const unfiled = [];
@@ -610,7 +622,7 @@ function foldRail(items, input) {
 	const sections = [];
 	for (const collection of input.collections) {
 		const rows = byCollection.get(collection.id) ?? [];
-		if (needle !== "" && rows.length === 0) continue;
+		if ((needle !== "" || input.show === "archived") && rows.length === 0) continue;
 		sections.push({
 			id: collection.id,
 			collection,
@@ -888,6 +900,40 @@ var CHAT_RAIL_CSS = `
 	box-shadow: 0 0 0 1px var(--fr-accent-line);
 }
 
+[data-slot="chat-rail-menu"] .erm-line {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 20px;
+	padding: 3px 3px 3px 8px;
+	white-space: nowrap;
+}
+[data-slot="chat-rail-menu"] .erm-choices {
+	display: flex;
+	gap: 1px;
+}
+[data-slot="chat-rail-menu"] .erm-choice {
+	border: 0;
+	border-radius: calc(var(--fr-r) - 4px);
+	padding: 4px 8px;
+	background: transparent;
+	font: inherit;
+	color: var(--fr-text-2);
+	cursor: pointer;
+}
+[data-slot="chat-rail-menu"] .erm-choice:hover,
+[data-slot="chat-rail-menu"] .erm-choice:focus-visible {
+	color: var(--fr-text);
+	background: var(--fr-surface-2);
+	outline: none;
+}
+[data-slot="chat-rail-menu"] .erm-choice:focus-visible {
+	box-shadow: 0 0 0 1px var(--fr-accent-line);
+}
+[data-slot="chat-rail-menu"] .erm-choice[aria-checked="true"] {
+	color: var(--fr-text);
+	background: var(--fr-surface-3);
+}
 [data-slot="chat-rail-menu"] .erm-ask {
 	max-width: 240px;
 	margin: 0;
@@ -912,6 +958,89 @@ function ensureStyles() {
 	style.dataset.slot = STYLE_SLOT;
 	style.textContent = CHAT_RAIL_CSS;
 	document.head.appendChild(style);
+}
+//#endregion
+//#region src/view.ts
+var CHOICES = {
+	show: [["active", "Active"], ["archived", "Archived"]],
+	sort: [["recent", "Recent"], ["name", "Name"]],
+	rows: [
+		["5", "5"],
+		["10", "10"],
+		["all", "All"]
+	]
+};
+var DEFAULT_VIEW = {
+	show: "active",
+	sort: "recent",
+	rows: "5"
+};
+var VIEW_KEY = "chat.rail.view.v1";
+/** Anything unreadable falls back to the default, field by field. Archived is never
+*  restored: a rail that opens without today's chats looks as if they were lost. */
+function readView(raw) {
+	let saved;
+	try {
+		saved = JSON.parse(raw ?? "null");
+	} catch {
+		saved = null;
+	}
+	return {
+		show: DEFAULT_VIEW.show,
+		sort: CHOICES.sort.find(([value]) => value === saved?.sort)?.[0] ?? DEFAULT_VIEW.sort,
+		rows: CHOICES.rows.find(([value]) => value === saved?.rows)?.[0] ?? DEFAULT_VIEW.rows
+	};
+}
+function savedView() {
+	try {
+		return readView(browserStorage()?.getItem("chat.rail.view.v1") ?? null);
+	} catch {
+		return DEFAULT_VIEW;
+	}
+}
+function useRailView() {
+	const [view, setView] = useState(savedView);
+	return [view, useCallback((next) => {
+		setView(next);
+		try {
+			browserStorage()?.setItem(VIEW_KEY, JSON.stringify(next));
+		} catch (error) {
+			console.warn("[chat-rail] the view was not saved", error);
+		}
+	}, [])];
+}
+//#endregion
+//#region src/view-menu.tsx
+function ViewMenu({ anchor, view, grouped, onChange, onClose }) {
+	const line = (key, label) => /* @__PURE__ */ jsxs("div", {
+		className: "erm-line",
+		role: "group",
+		"aria-label": label,
+		children: [/* @__PURE__ */ jsx("span", { children: label }), /* @__PURE__ */ jsx("span", {
+			className: "erm-choices",
+			children: CHOICES[key].map(([value, text]) => /* @__PURE__ */ jsx("button", {
+				type: "button",
+				role: "menuitemradio",
+				"aria-checked": view[key] === value,
+				className: "erm-choice",
+				onClick: () => onChange({
+					...view,
+					[key]: value
+				}),
+				children: text
+			}, value))
+		})]
+	});
+	return /* @__PURE__ */ jsxs(MenuShell, {
+		anchor,
+		label: "View",
+		onClose,
+		children: [
+			line("show", "Show"),
+			line("sort", "Sort by"),
+			grouped ? line("rows", "Per collection") : null
+		]
+	});
 }
 //#endregion
 //#region src/index.tsx
@@ -1028,7 +1157,7 @@ function SessionMenu({ anchor, items, book, current, actions, onClose, onRename 
 				},
 				children: "Rename"
 			}) : null,
-			actions.archiveSessions ? /* @__PURE__ */ jsx(MenuItem, {
+			actions.archiveSessions && !item.archived ? /* @__PURE__ */ jsx(MenuItem, {
 				icon: "archive",
 				onSelect: () => {
 					onClose();
@@ -1036,7 +1165,7 @@ function SessionMenu({ anchor, items, book, current, actions, onClose, onRename 
 				},
 				children: "Archive"
 			}) : null,
-			single && actions.renameItem || actions.archiveSessions ? /* @__PURE__ */ jsx(MenuRule, {}) : null,
+			single && actions.renameItem || actions.archiveSessions && !item.archived ? /* @__PURE__ */ jsx(MenuRule, {}) : null,
 			change ? /* @__PURE__ */ jsxs(Fragment, { children: [
 				/* @__PURE__ */ jsx(MenuHeading, { children: "Move to collection" }),
 				collections.map((collection) => /* @__PURE__ */ jsx(MenuItem, {
@@ -1071,7 +1200,6 @@ function SessionMenu({ anchor, items, book, current, actions, onClose, onRename 
 		] })
 	});
 }
-var ROWS_SHOWN = 5;
 var ROWS_SHOWN_UNGROUPED = 30;
 var SESSION_DRAG_TYPE = "application/x-fraym-session";
 var NO_RAW = [];
@@ -1105,19 +1233,26 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 		activeRef ? `${activeRef.workspaceId}\u0000${activeRef.sessionId}` : "",
 		useMinute()
 	]);
+	const [view, setView] = useRailView();
+	const { show, sort, rows: rowsShown } = view;
+	const archive = show === "archived";
 	const fold = useMemo(() => foldRail(items, {
 		collections,
 		collectionOf,
-		query
+		query,
+		show,
+		sort
 	}), [
 		items,
 		collections,
 		collectionOf,
-		query
+		query,
+		show,
+		sort
 	]);
 	const filed = useMemo(() => fold.sections.flatMap(({ collection }) => collection ? [collection] : []), [fold]);
 	const groups = useMemo(() => {
-		const limit = searching ? Number.POSITIVE_INFINITY : fold.grouped ? ROWS_SHOWN : ROWS_SHOWN_UNGROUPED;
+		const limit = searching ? Number.POSITIVE_INFINITY : fold.grouped ? rowsShown === "all" ? Number.POSITIVE_INFINITY : Number(rowsShown) : ROWS_SHOWN_UNGROUPED;
 		const drawn = fold.sections.map(({ id, collection, items: rows }) => {
 			const base = {
 				branch: id,
@@ -1127,8 +1262,8 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 			};
 			if (!collection) return {
 				...base,
-				repo: "Recents",
-				icon: "chat"
+				repo: archive ? "Archived" : "Recents",
+				icon: archive ? "archive" : "chat"
 			};
 			const { color, icon } = styleOf(collection);
 			return {
@@ -1144,7 +1279,12 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 			};
 		});
 		return [...drawn.filter(({ branch }) => branch === UNFILED_ID), ...drawn.filter(({ branch }) => branch !== UNFILED_ID)];
-	}, [fold, searching]);
+	}, [
+		fold,
+		searching,
+		rowsShown,
+		archive
+	]);
 	const sessionPresence = useRailSessionPresence(facts.presence);
 	const spaceActions = useRailActionSet(facts.spaces, facts.mode.app);
 	const [menu, setMenu] = useState(null);
@@ -1310,17 +1450,37 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 						onChange: (event) => actions.setSearch(event.target.value),
 						onKeyDown: onSearchKey
 					}) : "Chats",
-					actions: compact ? null : /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx(MiniButton, {
-						icon: facts.search.open ? "x" : "search",
-						"aria-label": facts.search.open ? "Close search" : "Search chats",
-						title: facts.search.open ? "Close search" : "Search chats",
-						onClick: toggleSearch
-					}), change ? /* @__PURE__ */ jsx(MiniButton, {
-						icon: "plus",
-						"aria-label": "New collection",
-						title: "New collection",
-						onClick: () => setCreating(true)
-					}) : null] })
+					actions: compact ? null : /* @__PURE__ */ jsxs(Fragment, { children: [
+						/* @__PURE__ */ jsx(MiniButton, {
+							icon: facts.search.open ? "x" : "search",
+							"aria-label": facts.search.open ? "Close search" : "Search chats",
+							title: facts.search.open ? "Close search" : "Search chats",
+							onClick: toggleSearch
+						}),
+						/* @__PURE__ */ jsx(MiniButton, {
+							icon: "sliders",
+							"aria-label": "View",
+							title: "View",
+							"aria-haspopup": "menu",
+							active: show !== DEFAULT_VIEW.show || sort !== DEFAULT_VIEW.sort || rowsShown !== DEFAULT_VIEW.rows,
+							onClick: (event) => {
+								const rect = event.currentTarget.getBoundingClientRect();
+								setMenu({
+									anchor: {
+										x: rect.left,
+										y: rect.bottom + 4
+									},
+									kind: "view"
+								});
+							}
+						}),
+						change ? /* @__PURE__ */ jsx(MiniButton, {
+							icon: "plus",
+							"aria-label": "New collection",
+							title: "New collection",
+							onClick: () => setCreating(true)
+						}) : null
+					] })
 				}),
 				notice: /* @__PURE__ */ jsxs(Fragment, { children: [creating ? /* @__PURE__ */ jsx(InlineInput, {
 					initial: "",
@@ -1344,9 +1504,9 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 						});
 					},
 					onCancel: () => setCreating(false)
-				}) : null, fold.total === 0 && (searching || filed.length === 0) && !compact ? /* @__PURE__ */ jsxs("div", {
+				}) : null, fold.total === 0 && (searching || archive || filed.length === 0) && !compact ? /* @__PURE__ */ jsxs("div", {
 					className: "er-empty",
-					children: [/* @__PURE__ */ jsx("strong", { children: searching ? "No chats match" : "No chats yet" }), searching ? "Try a shorter search." : "Start one and it will land here."]
+					children: [/* @__PURE__ */ jsx("strong", { children: searching ? "No chats match" : archive ? "Nothing archived" : "No chats yet" }), searching ? "Try a shorter search." : archive ? "Chats you archive are kept here." : "Start one and it will land here."]
 				}) : null] }),
 				groups,
 				onSessionClick: actions.selectSession,
@@ -1387,6 +1547,13 @@ var ChatRailSection = memo(function ChatRailSection({ rail, actions, capabilitie
 				actions,
 				onClose: closeMenu,
 				onRename: (item) => setRenamingId(item.id)
+			}) : null,
+			menu?.kind === "view" ? /* @__PURE__ */ jsx(ViewMenu, {
+				anchor: menu.anchor,
+				view,
+				grouped: collections.length > 0,
+				onChange: setView,
+				onClose: closeMenu
 			}) : null,
 			menu && change && shown ? /* @__PURE__ */ jsx(CollectionMenu, {
 				anchor: menu.anchor,

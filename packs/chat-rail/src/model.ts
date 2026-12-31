@@ -96,22 +96,32 @@ export interface RailItem {
 	readonly active?: boolean;
 }
 
+const PLAIN = {
+	plain: true,
+	tag: undefined,
+	project: undefined,
+	placedFor: undefined,
+	harnessLabel: undefined,
+	harnessIcon: undefined,
+	metadata: undefined,
+} as const;
+
 interface ItemGroup<Item extends RailItem> {
 	readonly items: readonly Item[];
 	readonly searchOnly?: boolean;
 }
 
 /** The rows a person would call "my sessions" out of the kit's grouped fold.
- *  The kit keeps archived rows in the list (its own filter hides them), lists a
- *  room's seat only to carry an ask, and parks unregistered-folder rows in a
- *  search-only bucket — none of which belong on this rail. */
+ *  The kit lists a room's seat only to carry an ask, and parks unregistered-folder rows in a
+ *  search-only bucket — neither belongs on this rail. A chat's row is its title and
+ *  time: the tag, project and engine badges a coding row wears are taken off. */
 export function railItemsOf<Item extends RailItem>(groups: readonly ItemGroup<Item>[]): Item[] {
 	const out: Item[] = [];
 	for (const group of groups) {
 		if (group.searchOnly) continue;
 		for (const item of group.items) {
-			if (item.archived || item.askOnly || item.kind === "room") continue;
-			out.push(item);
+			if (item.askOnly || item.kind === "room") continue;
+			out.push({ ...item, ...PLAIN });
 		}
 	}
 	return out;
@@ -163,6 +173,8 @@ export interface FoldInput {
 	readonly collections: readonly Collection[];
 	readonly collectionOf: (sessionKey: string) => string | null;
 	readonly query: string;
+	readonly show: "active" | "archived";
+	readonly sort: "recent" | "name";
 }
 
 function itemTime(item: RailItem): number {
@@ -180,23 +192,23 @@ function matches(item: RailItem, needle: string): boolean {
 }
 
 /**
- * Newest first (`updatedAt`, descending — not live-first, not pinned-first: the
- * rail is one honest recency list), partitioned into the user's collections.
+ * Newest first, or by name, partitioned into the user's collections.
  *
  * A session whose collection no longer exists falls to Unfiled: the store
  * unassigns on delete, but a stale or hand-edited blob must degrade to "not
  * filed", never to "not shown".
  *
  * Empty collections are drawn while browsing (a place to file into, and a thing
- * to delete) and dropped while searching (a header over nothing is noise).
+ * to delete) and dropped while searching or in the archive (a header over nothing
+ * is noise).
  */
 export function foldRail<Item extends RailItem>(items: readonly Item[], input: FoldInput): RailFold<Item> {
 	const needle = input.query.trim().toLowerCase();
 	const ranked = items
-		.filter(item => matches(item, needle))
+		.filter(item => Boolean(item.archived) === (input.show === "archived") && matches(item, needle))
 		.map(item => ({ item, time: itemTime(item) }))
 		// Equal times fall back to the id so two rows never swap between renders.
-		.sort((a, b) => b.time - a.time || (a.item.id < b.item.id ? -1 : a.item.id > b.item.id ? 1 : 0))
+		.sort((a, b) => (input.sort === "name" ? a.item.title.localeCompare(b.item.title, undefined, { numeric: true }) : 0) || b.time - a.time || (a.item.id < b.item.id ? -1 : a.item.id > b.item.id ? 1 : 0))
 		.map(entry => entry.item);
 
 	const known = new Set(input.collections.map(collection => collection.id));
@@ -216,7 +228,7 @@ export function foldRail<Item extends RailItem>(items: readonly Item[], input: F
 	const sections: RailSection<Item>[] = [];
 	for (const collection of input.collections) {
 		const rows = byCollection.get(collection.id) ?? [];
-		if (needle !== "" && rows.length === 0) continue;
+		if ((needle !== "" || input.show === "archived") && rows.length === 0) continue;
 		sections.push({ id: collection.id, collection, items: rows });
 	}
 	if (unfiled.length > 0) sections.push({ id: UNFILED_ID, collection: null, items: unfiled });

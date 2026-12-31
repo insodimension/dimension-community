@@ -3,6 +3,7 @@ import { expect, mock, test } from "bun:test";
 mock.module("@fraym/ui", () => ({}));
 
 const { importLegacyCollections, LEGACY_COLLECTIONS_KEY, leastUsedColor, styleOf } = await import("../src/collections");
+const { DEFAULT_VIEW, readView } = await import("../src/view");
 
 function storageHolding(raw: string) {
 	const held: Record<string, string> = { [LEGACY_COLLECTIONS_KEY]: raw };
@@ -74,4 +75,10 @@ test("a collection nobody styled still gets a color and an icon that fits its na
 test("a new collection takes a color no other one wears while any is free", () => {
 	const worn = ["amber", "coral", "violet", "blue"].map((color, at) => ({ id: `${at}`, name: "x", color, createdAt: 0 }));
 	expect(leastUsedColor(worn)).toBe("green");
+});
+
+test("a saved view comes back field by field, and never opens on the archive", () => {
+	expect(readView(JSON.stringify({ show: "archived", sort: "name", rows: "10" }))).toEqual({ show: "active", sort: "name", rows: "10" });
+	expect(readView(JSON.stringify({ sort: "size", rows: "all" }))).toEqual({ show: "active", sort: "recent", rows: "all" });
+	for (const raw of [null, "{", "null"]) expect(readView(raw)).toEqual(DEFAULT_VIEW);
 });

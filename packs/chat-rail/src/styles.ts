@@ -245,6 +245,40 @@ export const CHAT_RAIL_CSS = `
 	box-shadow: 0 0 0 1px var(--fr-accent-line);
 }
 
+[data-slot="chat-rail-menu"] .erm-line {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 20px;
+	padding: 3px 3px 3px 8px;
+	white-space: nowrap;
+}
+[data-slot="chat-rail-menu"] .erm-choices {
+	display: flex;
+	gap: 1px;
+}
+[data-slot="chat-rail-menu"] .erm-choice {
+	border: 0;
+	border-radius: calc(var(--fr-r) - 4px);
+	padding: 4px 8px;
+	background: transparent;
+	font: inherit;
+	color: var(--fr-text-2);
+	cursor: pointer;
+}
+[data-slot="chat-rail-menu"] .erm-choice:hover,
+[data-slot="chat-rail-menu"] .erm-choice:focus-visible {
+	color: var(--fr-text);
+	background: var(--fr-surface-2);
+	outline: none;
+}
+[data-slot="chat-rail-menu"] .erm-choice:focus-visible {
+	box-shadow: 0 0 0 1px var(--fr-accent-line);
+}
+[data-slot="chat-rail-menu"] .erm-choice[aria-checked="true"] {
+	color: var(--fr-text);
+	background: var(--fr-surface-3);
+}
 [data-slot="chat-rail-menu"] .erm-ask {
 	max-width: 240px;
 	margin: 0;

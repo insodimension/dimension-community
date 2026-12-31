@@ -17,6 +17,7 @@ Anyone on Dimension 0.12.44 or later, on either release ring (`requires.dimensio
 - **Collections are kept by the engine**, per space (`facts.collections`, changed through `actions.changeCollections`), so every window shows the same ones and the space's default agent can arrange them with `control_collections`. A host without that action shows no collection controls.
 - **Collections made before 0.2.0** were in the webview's `localStorage`. The rail hands them to the engine once and keeps a copy under `chat.collections.v1.imported`.
 - A picture is cut to its middle square and kept at 128 px with the collection.
+- **The view menu has three lines:** Show (Active, Archived), Sort by (Recent, Name) and Per collection (5, 10, All). Rows carry a title and a time: no branch, tag, project or engine badge.
 - It lists sessions the host gives it and nothing else: no files, no repositories.
 
 ## Build and test

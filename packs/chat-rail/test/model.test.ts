@@ -98,23 +98,24 @@ describe("resolveDesk", () => {
 describe("railItemsOf", () => {
 	const item = (id: string, over: Partial<RailItem> = {}): RailItem => ({ id, title: id, ...over });
 
-	test("keeps browsable rows and drops archived, ask-only, room and search-only ones", () => {
+	test("drops ask-only, room and search-only rows", () => {
 		const groups = [
-			{
-				items: [
-					item("live"),
-					item("archived", { archived: true }),
-					item("seat", { askOnly: true }),
-					item("room", { kind: "room" }),
-				],
-			},
+			{ items: [item("live"), item("seat", { askOnly: true }), item("room", { kind: "room" })] },
 			{ items: [item("elsewhere")], searchOnly: true },
 		];
 		expect(ids(railItemsOf(groups))).toEqual(["live"]);
 	});
+
+	test("a chat's row carries none of a coding row's badges", () => {
+		const coding = { ...item("a"), tag: "v2", harnessLabel: "Codex", project: { name: "inso" }, metadata: ["branch"] };
+		const [row] = railItemsOf([{ items: [coding] }]);
+		expect(row).toMatchObject({ title: "a", plain: true });
+		for (const badge of ["tag", "harnessLabel", "project", "metadata"] as const) expect(row?.[badge]).toBeUndefined();
+	});
 });
 
 describe("foldRail", () => {
+	const VIEW = { show: "active", sort: "recent" } as const;
 	const HOUR = 60 * 60 * 1000;
 	const NOW = Date.UTC(2026, 8, 30, 12);
 	const at = (hoursAgo: number) => new Date(NOW - hoursAgo * HOUR).toISOString();
@@ -126,7 +127,7 @@ describe("foldRail", () => {
 		...over,
 	});
 	const collection = (id: string, name = id): Collection => ({ id, name, createdAt: 1 });
-	const nothingFiled = { collections: [] as Collection[], collectionOf: () => null, query: "" };
+	const nothingFiled = { collections: [] as Collection[], collectionOf: () => null, query: "", ...VIEW };
 
 	test("orders newest first, and sorts a row with no usable time last", () => {
 		const items = [
@@ -152,6 +153,7 @@ describe("foldRail", () => {
 			collections: [collection("trips"), collection("taxes")],
 			collectionOf: key => filed[key] ?? null,
 			query: "",
+			...VIEW,
 		});
 		expect(fold.grouped).toBe(true);
 		expect(fold.sections.map(section => [section.id, ids(section.items)])).toEqual([
@@ -167,6 +169,7 @@ describe("foldRail", () => {
 			// The blob still names "deleted-collection" for `orphan`.
 			collectionOf: key => (key === "orphan" ? "deleted-collection" : key === "kept" ? "trips" : null),
 			query: "",
+			...VIEW,
 		});
 		expect(fold.sections.map(section => [section.id, ids(section.items)])).toEqual([
 			["trips", ["kept"]],
@@ -175,7 +178,7 @@ describe("foldRail", () => {
 	});
 
 	test("browsing shows an empty collection; searching drops it", () => {
-		const input = { collections: [collection("empty"), collection("trips")], collectionOf: () => null, query: "" };
+		const input = { collections: [collection("empty"), collection("trips")], collectionOf: () => null, query: "", ...VIEW };
 		const browsing = foldRail([session("a", 1)], input);
 		expect(browsing.sections.map(section => section.id)).toEqual(["empty", "trips", UNFILED_ID]);
 
@@ -203,6 +206,7 @@ describe("foldRail", () => {
 			collections: [collection("trips")],
 			collectionOf: key => (key === "a" ? "trips" : null),
 			query: "lisbon",
+			...VIEW,
 		});
 		expect(fold.total).toBe(2);
 		expect(fold.sections.map(section => [section.id, ids(section.items)])).toEqual([
@@ -220,8 +224,31 @@ describe("foldRail", () => {
 			collections: [collection("trips")],
 			collectionOf: key => (key === "chain-root" ? "trips" : null),
 			query: "",
+			...VIEW,
 		});
 		expect(ids(fold.sections[0]?.items ?? [])).toEqual(["tail-after-handoff"]);
 		expect(fold.sections[0]?.id).toBe("trips");
+	});
+
+	test("archived chats are listed only in the archive, under the collections that hold any", () => {
+		const items = [session("live", 1), session("old", 2, { archived: true })];
+		const input = {
+			collections: [collection("trips"), collection("money")],
+			collectionOf: (key: string) => (key === "old" ? "trips" : "money"),
+			query: "",
+		};
+		const shown = (show: "active" | "archived") =>
+			foldRail(items, { ...input, ...VIEW, show }).sections.map(section => [section.id, ids(section.items)]);
+		expect(shown("active")).toEqual([
+			["trips", []],
+			["money", ["live"]],
+		]);
+		expect(shown("archived")).toEqual([["trips", ["old"]]]);
+	});
+
+	test("by name counts numbers as numbers", () => {
+		const items = [session("10", 1), session("2", 2), session("1", 3)];
+		const fold = foldRail(items, { ...nothingFiled, sort: "name" });
+		expect(ids(fold.sections[0]?.items ?? [])).toEqual(["1", "2", "10"]);
 	});
 });
