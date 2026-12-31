@@ -54,7 +54,7 @@ a `present` card or an Open button, and the Viewer is not a tool the model calls
 
 ## Limits and risks
 
-- **`present` writes only a copy, into the engine's blob store.** Its approval class is `read`. It refuses secrets (credential folders such
+- **`present` writes only a copy, into the engine's blob store or, above 25 MiB, `<engine home>/presented/blobs`.** Its approval class is `read`. It refuses secrets (credential folders such
   as `.ssh`, `.aws`, `.git` and any folder named `locker`, `.env` files, private keys, token and cookie
   stores, the engine's own state; on Windows also network, device and alternate-data-stream paths), on
   the path as written and on its real path, naming a category and never content. The Viewer uses the
@@ -62,16 +62,25 @@ a `present` card or an Open button, and the Viewer is not a tool the model calls
   recording that was never finalised, which no player opens), found by reading its top-level box headers only (a handful of small reads, never the
   whole file; WebM, Matroska and AVI are not checked); paths past the first 12 are reported, not
   presented; a file is read for its first block, an image whole up to 25 MiB and 25 megapixels, and any
-  file that gets a copy whole up to 25 MiB.
+  file that gets a copy whole up to 25 MiB; a larger one is streamed to its copy through 1 MiB of memory.
 - **A card opens the file as it was presented.** Each file of at most 25 MiB (100 MiB per call) is copied
   into the session blob store (`<agent>/blobs/<sha256>.<ext>`), so an agent that later overwrites the path
   does not change what an older card opens. The copy carries the file's own extension, and only one the
-  Viewer will lend: a larger file, one with no extension or an odd one (a space, more than 32
+  Viewer will lend: a file with no extension or an odd one (a space, more than 32
   characters), a database (`.db`, `.sqlite`, `.sqlite3` and their journals), and a durable copy (`.bak`,
   `.corrupt-*`) get no copy and are not read for one; they open as they are when clicked, like a file
-  whose copy failed (the model's line says why).
+  whose copy failed. Whenever a file is only linked, the model's line says so and why, and once that file is
+  gone, opening its card says it is not there any more.
   The Viewer lends a copy only as the exact file a click lent, never because a folder in `VIEWER_ROOTS`
   covers the engine home. `omp gc` removes a copy once no session refers to it.
+- **A film is copied too, within limits.** A file above 25 MiB is copied to `<engine home>/presented/blobs`, up to 2 GiB
+  each and 4 GiB per call; an HTML page that large is only linked, because it plays the recordings beside it. All
+  these copies together take at most 10 GiB, and a copy always leaves 10 GiB free on the disk. When a new one does not
+  fit, the copies presented or played longest ago are removed first, never one from the last hour, and the model's line
+  says how many. A recording open in the Viewer counts as played for as long as it is open, so a film is not removed
+  while it plays. Opening the card of a removed copy says the file is not there any more, even if the original still
+  is. If removing them would not be enough, none is removed and the new file is only linked. The call waits while the
+  copy is written. The Library keeps such a file as a link to the original, not to the copy.
 - **The Viewer reads only what it is lent**: the vault, folders in `VIEWER_ROOTS`, the one file a person clicks
   Open on, and the recordings an HTML page it opened names by a relative path, from the page's own folder (for a
   presented page, the folder of the file it was copied from), never from a home, Downloads, Desktop or drive root.
