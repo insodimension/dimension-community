@@ -504,7 +504,8 @@ class PuppeteerReader implements PageReader {
 	}
 
 	async read(url: string, limit: number, timeoutMs: number, policy: ReadPolicy, signal?: AbortSignal): Promise<ReadOutcome> {
-		const context = await this.#browser.createBrowserContext();
+		// Nothing a page serves is written to disk. Said on the browser's own connection: two reads that each open and close a session on the browser at once make puppeteer lose the browser's target for good.
+		const context = await this.#browser.createBrowserContext({ downloadBehavior: { policy: "deny" } });
 		try {
 			return await this.#readIn(context, url, limit, timeoutMs, policy, signal);
 		} finally {
@@ -517,13 +518,6 @@ class PuppeteerReader implements PageReader {
 	}
 
 	async #readIn(context: BrowserContext, url: string, limit: number, timeoutMs: number, policy: ReadPolicy, signal: AbortSignal | undefined): Promise<ReadOutcome> {
-		// Nothing a page serves is written to disk.
-		const cdp = await this.#browser.target().createCDPSession();
-		try {
-			await cdp.send("Browser.setDownloadBehavior", { behavior: "deny", ...(context.id ? { browserContextId: context.id } : {}) });
-		} finally {
-			await cdp.detach().catch(() => undefined);
-		}
 		// One tab: any other page in the context (a popup the blocker let
 		// through) is closed the moment it appears.
 		let primary: Target | undefined;
