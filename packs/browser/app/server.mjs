@@ -14509,7 +14509,7 @@ function freeBytesInVmStat(output) {
   const bytes = pages * pageBytes;
   return Number.isFinite(bytes) ? bytes : void 0;
 }
-function macFreeBytes(vmStat = () => execFileSync("/usr/bin/vm_stat", { encoding: "utf8", timeout: VM_STAT_TIMEOUT_MS, stdio: ["ignore", "pipe", "ignore"] }), whenUnreadable = () => process.availableMemory(), clock = () => performance.now()) {
+function macFreeBytes(vmStat = () => execFileSync("/usr/bin/vm_stat", { encoding: "utf8", timeout: VM_STAT_TIMEOUT_MS, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }), whenUnreadable = () => process.availableMemory(), clock = () => performance.now()) {
   let kept;
   const read2 = () => {
     try {
@@ -14840,7 +14840,16 @@ async function resolveReason(host, resolve9) {
 }
 
 // ../../../omp/packages/utils/src/machine-hold.ts
-import { existsSync as existsSync6, readFileSync as readFileSync7, watch } from "node:fs";
+import {
+  existsSync as existsSync6,
+  mkdirSync as mkdirSync9,
+  readdirSync as readdirSync6,
+  readFileSync as readFileSync7,
+  renameSync as renameSync5,
+  rmSync as rmSync6,
+  watch,
+  writeFileSync as writeFileSync3
+} from "node:fs";
 import * as path5 from "node:path";
 
 // ../../../omp/packages/utils/src/log-relay.ts
@@ -14911,6 +14920,8 @@ function describeMachineHold(hold2) {
 }
 var MachineHoldRefusal = class extends Error {
   hold;
+  /** The refused process is parked and starts again when the hold ends, so nobody has to start it then. */
+  resumesByItself = false;
   constructor(hold2, what) {
     super(
       `No ${what} was started: ${describeMachineHold(hold2)}. A stop hold keeps new heavy work an agent starts from running; start it again once the hold ends. Only the person can end it sooner, from the Jobs panel.`
