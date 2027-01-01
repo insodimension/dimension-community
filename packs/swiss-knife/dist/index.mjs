@@ -123,6 +123,7 @@ var INSO_METHODS = {
    *  path the first `session/prompt` takes, once the session is adopted; it never
    *  starts a turn. Idempotent, and a racing prompt joins the same build. */
   sessionActivate: wireMethod("session/activate"),
+  sessionRestartStart: wireMethod("session/restartStart"),
   sessionDetach: wireMethod("session/detach"),
   sessionIntent: wireMethod("session/intent"),
   sessionSetSpace: wireMethod("session/setSpace"),
@@ -186,6 +187,7 @@ var INSO_METHODS = {
   controlEditSpace: wireMethod("control/editSpace"),
   controlCreateWorkspace: wireMethod("control/createWorkspace"),
   controlEditWorkspaces: wireMethod("control/editWorkspaces"),
+  controlManageCollections: wireMethod("control/manageCollections"),
   // --- Rooms (doc 80 §3.4, R3) — Sidecar→HOST, served in the host for BOTH
   // transports (`SessionHost.#serveRoom`), never forwarded to a client. The
   // caller names ITS OWN session; the author is whatever member `room_work`
@@ -331,6 +333,10 @@ var INSO_METHODS = {
   environmentsMoveApprove: wireMethod("environments/moveApprove"),
   environmentsStartOn: wireMethod("environments/startOn"),
   environmentsStartOnCancel: wireMethod("environments/startOnCancel"),
+  environmentsSetupPlan: wireMethod("environments/setupPlan"),
+  environmentsSetupMemories: wireMethod("environments/setupMemories"),
+  environmentsSetupStart: wireMethod("environments/setupStart"),
+  environmentsSetupStatus: wireMethod("environments/setupStatus"),
   environmentsChanged: wireMethod("environments/changed"),
   peerDescribe: wireMethod("peer/describe"),
   peerRevokeSelf: wireMethod("peer/revokeSelf"),
@@ -345,6 +351,10 @@ var INSO_METHODS = {
   peerMemoryScope: wireMethod("peer/memoryScope"),
   peerPrimaryAssign: wireMethod("peer/primaryAssign"),
   peerCredentialGrant: wireMethod("peer/credentialGrant"),
+  peerSetupPlan: wireMethod("peer/setupPlan"),
+  peerSetupMemories: wireMethod("peer/setupMemories"),
+  peerSetupStart: wireMethod("peer/setupStart"),
+  peerSetupStatus: wireMethod("peer/setupStatus"),
   // --- streamed-UI asset lane (doc 94 §4.7; host-answered in-process for a
   // connected phone — the wire contract is `assets.ts`) ---------------------
   /** `{}` → `{ v, minShellApi, ui: { manifest, signature } | null, packs }`: the Ed25519-signed first-party UI manifest (the exact signed text) and the environment's live pack registry. */
@@ -472,6 +482,9 @@ var INSO_METHODS = {
    *  finds the pack by `pluginId` in its install registry — no path travels —
    *  and answers `null` for no README, an unknown id or an unreadable file. */
   resourcesPluginReadme: wireMethod("resources/pluginReadme"),
+  /** `{ workspace, filePath }` → `{ content: string | null }`: one skill's instructions, for a client whose snapshot
+   *  leaves them out (`resource-view.ts`). `filePath` only picks a skill the snapshot lists; `null` when it lists none. */
+  resourcesSkillContent: wireMethod("resources/skillContent"),
   // --- fraym client-config lane (⚙️ client drawer; doc 22 §9) -------------
   fraymConfigLoad: wireMethod("fraym-config/load"),
   fraymConfigSetValue: wireMethod("fraym-config/setValue"),
@@ -758,6 +771,9 @@ var INSO_METHODS = {
   jobsCancel: wireMethod("jobs/cancel"),
   /** `{ level: "throttle" | "stop", until: ISO, reason }` or `{ clear: true }` → `{ hold }` — the person's machine hold (doc 105 §11.5). */
   jobsHold: wireMethod("jobs/hold"),
+  collectionsSnapshot: wireMethod("collections/snapshot"),
+  collectionsFact: wireMethod("collections/fact"),
+  collectionsChange: wireMethod("collections/change"),
   // --- analytics lane (existing fork surface) -----------------------------
   analyticsGetWorkspaceAnalytics: wireMethod("analytics/getWorkspaceAnalytics"),
   analyticsRefreshWorkspaceAnalytics: wireMethod("analytics/refreshWorkspaceAnalytics"),

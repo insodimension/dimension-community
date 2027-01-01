@@ -2021,12 +2021,12 @@
 			},
 			"newer": [
 				{
-					"version": "0.8.6",
+					"version": "0.8.7",
 					"release": {
 						"source": "release",
-						"url": "https://github.com/insodimension/dimension-community/releases/download/swiss-knife-v0.8.6/swiss-knife-0.8.6.tgz",
-						"sha256": "b29feb19623cfcc5ed4dab02166f3d021f526a6dba81622d9ba16ce13a697fc1",
-						"size": 2217329
+						"url": "https://github.com/insodimension/dimension-community/releases/download/swiss-knife-v0.8.7/swiss-knife-0.8.7.tgz",
+						"sha256": "ecc3f5595eef32a9facfb0f3118484bfe2bb64c89cc57407bbf918efaf6c47e0",
+						"size": 2217898
 					},
 					"requires": {
 						"dimension": ">=0.12.37"
