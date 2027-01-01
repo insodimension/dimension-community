@@ -17,7 +17,7 @@ export function freeBytesInVmStat(output: string): number | undefined {
 }
 
 export function macFreeBytes(
-	vmStat = (): string => execFileSync("/usr/bin/vm_stat", { encoding: "utf8", timeout: VM_STAT_TIMEOUT_MS, stdio: ["ignore", "pipe", "ignore"] }),
+	vmStat = (): string => execFileSync("/usr/bin/vm_stat", { encoding: "utf8", timeout: VM_STAT_TIMEOUT_MS, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }),
 	whenUnreadable = (): number => process.availableMemory(),
 	clock = (): number => performance.now(),
 ): FreeBytes {
